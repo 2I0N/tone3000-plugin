@@ -113,6 +113,22 @@ public:
   void cancelAutoOffset() override;
   juce::var pollAutoOffset() override;
 
+  juce::var getVst3PluginList() override;
+  void startVst3Scan() override;
+  void cancelVst3Scan() override;
+  juce::var getVst3ScanState() override;
+  bool addVst3SearchFolder(const juce::File& folder) override;
+  bool removeVst3SearchFolder(const juce::File& folder) override;
+  void setVst3Favorite(const juce::String& identifier, bool favorite) override;
+  std::string loadVst3Plugin(const juce::String& identifier,
+                             const std::string& targetInsertId) override;
+  bool swapVst3Plugin(const std::string& blockId, const juce::String& identifier) override;
+  bool reloadVst3Plugin(const std::string& blockId) override;
+  bool openVst3Editor(const std::string& blockId) override;
+  bool closeVst3Editor(const std::string& blockId) override;
+  juce::Image getVst3Thumbnail(const juce::String& identifier) override;
+  void deleteVst3Thumbnail(const juce::String& identifier) override;
+
   juce::String pluginVersion() override;
   juce::String uniqueDeviceId() override;
   void setAccessToken(const juce::String& token) override;

@@ -15,11 +15,12 @@
 #include "NamEngine.h"
 
 // Chain block types
-enum class ChainBlockType { NAM, IR, INSERT };
+enum class ChainBlockType { NAM, IR, VST3, INSERT };
 
 inline juce::String chainBlockTypeToString(ChainBlockType type) {
   switch (type) {
     case ChainBlockType::NAM: return "nam";
+    case ChainBlockType::VST3: return "vst3";
     case ChainBlockType::INSERT: return "insert";
     case ChainBlockType::IR: break;
   }
@@ -28,6 +29,7 @@ inline juce::String chainBlockTypeToString(ChainBlockType type) {
 
 inline ChainBlockType chainBlockTypeFromString(const juce::String& s) {
   if (s == "nam") return ChainBlockType::NAM;
+  if (s == "vst3") return ChainBlockType::VST3;
   if (s == "insert") return ChainBlockType::INSERT;
   return ChainBlockType::IR;
 }
@@ -163,8 +165,15 @@ struct ChainBlock {
   // Is this block the given tone's block? A restore keeps a live block (and
   // everything loaded on it) for a snapshot entry with the same id when this
   // holds; insert slots carry no tone.
-  bool holdsTone(ChainBlockType otherType, int otherToneId) const {
-    return type == otherType && (type == ChainBlockType::INSERT || toneId == otherToneId);
+  bool holdsTone(ChainBlockType otherType, int otherToneId,
+                 const juce::String& otherVst3Id = {}) const {
+    if (type != otherType)
+      return false;
+    if (type == ChainBlockType::INSERT)
+      return true;
+    if (type == ChainBlockType::VST3)
+      return vst3Identifier == otherVst3Id;
+    return toneId == otherToneId;
   }
 
   // True when the block's stored tone can still name this model: it is the
@@ -334,6 +343,38 @@ struct ChainBlock {
   // Spectrum analyzer for the EQ editor backdrop. Only fed by the audio thread
   // while the UI has this block's EQ view open (atomic enabled flag).
   BlockSpectrum spectrum;
+
+  // Hosted third-party VST3 effect state (ChainBlockType::VST3).
+  // Kept at kChainBaseSampleRate behind vst3BaseRateIsland (zero-cost bypass
+  // when oversampling is x1). Instances are created, edited, state-serialized,
+  // and destroyed exclusively on the message thread.
+  juce::String vst3Identifier;
+  juce::String vst3Name;
+  juce::String vst3Manufacturer;
+  juce::String vst3Version;
+  juce::String vst3Category;
+  juce::String vst3FilePath;
+  juce::String vst3PluginXml;
+  juce::MemoryBlock vst3StateData;
+  bool vst3Missing{false};
+  juce::String vst3Error;
+  bool vst3HasEditor{false};
+  std::unique_ptr<juce::AudioPluginInstance> vst3Instance;
+  std::unique_ptr<juce::AudioProcessorListener> vst3Listener;
+  ChainOversampler vst3BaseRateIsland;
+  juce::AudioBuffer<float> vst3Scratch;
+  juce::MidiBuffer vst3MidiBuffer;
+  int vst3NumInChannels{2};
+  int vst3NumOutChannels{2};
+  std::atomic<int> vst3LatencySamples{0};
+  std::atomic<bool> vst3EditorOpen{false};
+
+  void resetVst3() {
+    if (vst3Instance != nullptr)
+      vst3Instance->reset();
+    vst3BaseRateIsland.reset();
+    vst3Scratch.clear();
+  }
 
   void resetIr() {
     for (auto* convolver : {convolverMono.get(), convolverStereo.get()})

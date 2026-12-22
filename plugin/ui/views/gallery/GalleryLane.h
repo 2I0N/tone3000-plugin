@@ -70,7 +70,7 @@ public:
   GalleryTile* tileFor(const std::string& blockId) const;
   int indexOf(const std::string& blockId) const;
 
-  std::function<void(const std::string& blockId)> onOpen, onSwap, onAdd;
+  std::function<void(const std::string& blockId)> onOpen, onSwap, onAdd, onAddVst3;
   std::function<void(int index)> onPaste;
   std::function<void(const std::string& afterBlockId)> onSetBranch, onSetMerge;
 

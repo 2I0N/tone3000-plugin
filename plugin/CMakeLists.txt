@@ -403,6 +403,8 @@ target_sources(${PROJECT_NAME}
         src/TunerDetector.cpp
         include/PitchShift.h
         src/PitchShift.cpp
+        include/Vst3Host.h
+        src/Vst3Host.cpp
 )
 
 # Include GUI for Desktop builds
@@ -542,6 +544,19 @@ add_dependencies(${PROJECT_NAME} NAM)
 # and relinked after it: an archive named in a flag isn't a link dependency,
 # so a change to NAM alone would leave the old binaries in place.
 set_property(TARGET ${PROJECT_NAME} APPEND PROPERTY LINK_DEPENDS $<TARGET_FILE:NAM>)
+
+if (NOT HEADLESS AND NOT T3K_IOS)
+    # Native VST3 effect hosting for the standalone application. Runtime
+    # hosting is gated to the standalone wrapper so DAW plugin builds never
+    # recurse as VST3 hosts.
+    target_compile_definitions(${PROJECT_NAME}
+        PUBLIC
+            JUCE_PLUGINHOST_VST3=1
+            T3K_VST3_HOSTING=1
+    )
+else()
+    target_compile_definitions(${PROJECT_NAME} PUBLIC T3K_VST3_HOSTING=0)
+endif()
 
 # No browser engine anywhere in the plugin: the UI is drawn by JUCE, so
 # juce_gui_extra's WebBrowserComponent (and its WebKitGTK / WebView2 runtime

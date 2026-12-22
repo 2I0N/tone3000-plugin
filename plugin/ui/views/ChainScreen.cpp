@@ -9,6 +9,9 @@ ChainScreen::ChainScreen(Services& services) : services_(services), gallery_(ser
   gallery_.onSelectTone = [this](ChainSide side, const std::string& id) {
     if (onSelectTone) onSelectTone(side, id);
   };
+  gallery_.onSelectVst3 = [this](ChainSide side, const std::string& id, bool isSwap) {
+    if (onSelectVst3) onSelectVst3(side, id, isSwap);
+  };
   addAndMakeVisible(gallery_);
 
   // Reopen the card a swap / OAuth round trip left behind, unless its block
@@ -26,6 +29,10 @@ ChainScreen::ChainScreen(Services& services) : services_(services), gallery_(ser
 ChainScreen::~ChainScreen() = default;
 
 void ChainScreen::openDetail(const std::string& blockId) {
+  if (const auto* item = services_.chain.state().findBlock(blockId); item != nullptr && item->isVst3()) {
+    services_.backend.openVst3Editor(blockId);
+    return;
+  }
   services_.prefs.session[UiPrefs::kDetailBlockId] = juce::String(blockId);
   detail_ = std::make_unique<BlockDetail>(services_, blockId);
   // The card may ask to close from inside a chain listener callback (its
@@ -36,8 +43,12 @@ void ChainScreen::openDetail(const std::string& blockId) {
     });
   };
   detail_->onSwap = [this](const std::string& id) {
-    // The swap keeps the block id; the detail id stays saved for the return.
-    if (onSelectTone) onSelectTone(services_.chain.state().sideOf(id).value_or(ChainSide::left), id);
+    const auto side = services_.chain.state().sideOf(id).value_or(ChainSide::left);
+    if (const auto* item = services_.chain.state().findBlock(id); item != nullptr && item->isVst3()) {
+      if (onSelectVst3) onSelectVst3(side, id, true);
+    } else if (onSelectTone) {
+      onSelectTone(side, id);
+    }
   };
   addAndMakeVisible(*detail_);
   gallery_.setVisible(false);

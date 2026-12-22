@@ -120,4 +120,22 @@ bool ToneLoadFlow::pickAuditioned(const Tone& tone) {
   return true;
 }
 
+void ToneLoadFlow::selectVst3(const juce::String& identifier) {
+  audition_.stop();
+  const auto swapId = std::exchange(pendingSwapId_, {});
+  const auto insertId = std::exchange(pendingInsertId_, {});
+  if (onShowBrowser) onShowBrowser(false);
+
+  if (!swapId.empty()) {
+    if (!chain_.swapVst3Plugin(swapId, identifier)) {
+      help::announce("Could not replace VST3 plugin.");
+    }
+    return;
+  }
+  const auto blockId = chain_.loadVst3Plugin(identifier, insertId);
+  if (blockId.empty()) {
+    help::announce("Could not load VST3 plugin.");
+  }
+}
+
 }  // namespace t3k::ui

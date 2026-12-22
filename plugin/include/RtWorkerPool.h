@@ -295,7 +295,14 @@ private:
       int expected = static_cast<int>(SlotState::Armed);
       if (slot.state.compare_exchange_strong(expected, static_cast<int>(SlotState::Claimed),
                                              std::memory_order_acquire)) {
+        const auto t0 = juce::Time::getHighResolutionTicks();
         slot.fn(slot.ctx);
+        const auto t1 = juce::Time::getHighResolutionTicks();
+        const double ms = 1000.0 * static_cast<double>(t1 - t0) / static_cast<double>(juce::Time::getHighResolutionTicksPerSecond());
+        workerJobCount.fetch_add(1, std::memory_order_relaxed);
+        double curMax = workerMaxDurationMs.load(std::memory_order_relaxed);
+        while (ms > curMax && !workerMaxDurationMs.compare_exchange_weak(curMax, ms, std::memory_order_relaxed)) {}
+
         slot.state.store(static_cast<int>(SlotState::Done), std::memory_order_release);
         return true;
       }
@@ -408,6 +415,10 @@ private:
   juce::SpinLock workgroupLock;
   juce::AudioWorkgroup pendingWorkgroup;
   std::atomic<int> workgroupEpoch{0};
+
+public:
+  std::atomic<uint64_t> workerJobCount{0};
+  std::atomic<double> workerMaxDurationMs{0.0};
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(RtWorkerPool)
 };

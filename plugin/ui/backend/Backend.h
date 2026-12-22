@@ -151,6 +151,22 @@ public:
   virtual void cancelAutoOffset() = 0;
   virtual juce::var pollAutoOffset() = 0;
 
+  // Native VST3 effect hosting (standalone only).
+  virtual juce::var getVst3PluginList() { return juce::Array<juce::var>(); }
+  virtual void startVst3Scan() {}
+  virtual void cancelVst3Scan() {}
+  virtual juce::var getVst3ScanState() { return {}; }
+  virtual bool addVst3SearchFolder(const juce::File&) { return false; }
+  virtual bool removeVst3SearchFolder(const juce::File&) { return false; }
+  virtual std::string loadVst3Plugin(const juce::String&, const std::string&) { return {}; }
+  virtual bool swapVst3Plugin(const std::string&, const juce::String&) { return false; }
+  virtual bool reloadVst3Plugin(const std::string&) { return false; }
+  virtual bool openVst3Editor(const std::string&) { return false; }
+  virtual bool closeVst3Editor(const std::string&) { return false; }
+  virtual void setVst3Favorite(const juce::String&, bool) {}
+  virtual juce::Image getVst3Thumbnail(const juce::String&) { return {}; }
+  virtual void deleteVst3Thumbnail(const juce::String&) {}
+
   // Misc
   virtual juce::String pluginVersion() = 0;
   virtual juce::String uniqueDeviceId() = 0;

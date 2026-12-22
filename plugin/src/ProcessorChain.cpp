@@ -826,6 +826,13 @@ bool TONE3000Processor::removeChainBlock(const std::string& blockId) {
     return false;
   }
 
+  closeAndReleaseVst3Block(std::move(removed));
+  {
+    juce::ScopedLock lock(chainMutex);
+    refreshVst3LatencyCompensation();
+  }
+  updateLatency();
+
   DBG("Removed chain block: " << blockId);
   return true;
 }
@@ -933,6 +940,7 @@ bool TONE3000Processor::moveBlockToChain(const std::string& blockId, const juce:
 
   alignLaneLengths();
 
+  refreshVst3LatencyCompensation();
   bumpChainRevision();
   DBG("Moved block " << blockId << " to the " << side << " lane at index " << index);
   return true;
@@ -963,16 +971,23 @@ void TONE3000Processor::markBlockLoadFailed(const std::string& blockId) {
 // background loader is cache-first, so this only hits the network for the
 // bytes that actually failed to arrive.
 bool TONE3000Processor::retryModelLoad(const std::string& blockId) {
-  juce::ScopedLock lock(chainMutex);
-  ChainBlock* block = findBlockById(blockId);
-  if (block == nullptr || block->type == ChainBlockType::INSERT || !block->loadFailed)
-    return false;
-
-  block->loadFailed = false;
-  block->modelLoading = true;
-  bumpChainRevision();  // back to the loading state in the UI
-  queueActiveModelLoad(*block);
-  return true;
+  bool isVst3 = false;
+  {
+    juce::ScopedLock lock(chainMutex);
+    ChainBlock* block = findBlockById(blockId);
+    if (block == nullptr || block->type == ChainBlockType::INSERT || !block->loadFailed)
+      return false;
+    if (block->type == ChainBlockType::VST3) {
+      isVst3 = true;
+    } else {
+      block->loadFailed = false;
+      block->modelLoading = true;
+      bumpChainRevision();  // back to the loading state in the UI
+      queueActiveModelLoad(*block);
+      return true;
+    }
+  }
+  return isVst3 ? reloadVst3Plugin(blockId) : false;
 }
 
 void TONE3000Processor::loadToneInBackground(const std::string& blockId, int firstModelId,
@@ -1181,6 +1196,13 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     juce::var eq;
     bool rtFailed = false;
     juce::String irImage;  // loaded IR blocks only
+    bool isVst3 = false;
+    juce::String vst3Identifier;
+    bool vst3Missing = false;
+    juce::String vst3Error;
+    bool vst3EditorOpen = false;
+    int vst3LatencySamples = 0;
+    bool vst3HasEditor = false;
   };
 
   juce::uint32 revision = 0;
@@ -1281,6 +1303,15 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
         row.outputGain = block->outputGainNormalized;
         row.mix = block->mixNormalized;
         row.eq = block->eq.toVar();
+        if (block->type == ChainBlockType::VST3) {
+          row.isVst3 = true;
+          row.vst3Identifier = block->vst3Identifier;
+          row.vst3Missing = block->vst3Missing;
+          row.vst3Error = block->vst3Error;
+          row.vst3EditorOpen = block->vst3EditorOpen.load();
+          row.vst3LatencySamples = block->vst3LatencySamples.load();
+          row.vst3HasEditor = block->vst3HasEditor;
+        }
         out.push_back(std::move(row));
       }
     };
@@ -1358,6 +1389,16 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
         item->setProperty("inputLevelDbu", row.inputDbu);
       if (row.hasOutputDbu)
         item->setProperty("outputLevelDbu", row.outputDbu);
+
+      if (row.isVst3) {
+        item->setProperty("vst3Identifier", row.vst3Identifier);
+        item->setProperty("vst3Missing", row.vst3Missing);
+        if (row.vst3Error.isNotEmpty())
+          item->setProperty("vst3Error", row.vst3Error);
+        item->setProperty("vst3EditorOpen", row.vst3EditorOpen);
+        item->setProperty("vst3LatencySamples", row.vst3LatencySamples);
+        item->setProperty("vst3HasEditor", row.vst3HasEditor);
+      }
 
       juce::DynamicObject::Ptr params = new juce::DynamicObject();
       params->setProperty("enabled", row.enabled);
@@ -1451,6 +1492,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   // chain domain, so the drawn curve must use the live chain rate (48 kHz x
   // oversampling factor), not the host rate (see ChainDomain.h).
   state->setProperty("sampleRate", chainSampleRate());
+  state->setProperty("vst3HostingEnabled", isVst3HostingEnabled());
   return state.get();
 }
 
@@ -1532,6 +1574,7 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   // Make sure the right chain's engines are ready to run in the chain domain.
   if (enabled)
     prepareChain(right);
+  refreshVst3LatencyCompensation();
 
   // Dual mono only applies to a mono chain, so with it selected the mode
   // switch moves the NAM voice requirement (see wantedNamVoices): rebuild
@@ -1719,6 +1762,7 @@ bool TONE3000Processor::swapChains() {
   chainBranch.home = otherSide(chainBranch.home);
   chainMerge.home = otherSide(chainMerge.home);
   alignLaneLengths();
+  refreshVst3LatencyCompensation();
 
   // Polarity flips describe the captures, so they travel with their lanes
   // (pans stay put: they're image placement, not chain state).
@@ -1756,6 +1800,10 @@ bool TONE3000Processor::setBlockParam(const std::string& blockId, const juce::St
 
   if (param == "enabled") {
     block->enabled = value > 0.5;
+    if (block->type == ChainBlockType::VST3) {
+      refreshVst3LatencyCompensation();
+      triggerAsyncUpdate();
+    }
   } else if (param == "normalize") {
     block->normalizeEnabled = value > 0.5;
   } else if (param == "inputGain") {
@@ -1977,4 +2025,497 @@ void TONE3000Processor::setAccessToken(const juce::String& token, const juce::St
 juce::String TONE3000Processor::getAccessToken() const {
   juce::ScopedLock lock(accessTokenMutex);
   return accessToken;
+}
+
+// #############################
+// NATIVE VST3 EFFECT HOSTING
+// #############################
+
+namespace {
+
+class Vst3LatencyListener : public juce::AudioProcessorListener {
+public:
+  Vst3LatencyListener(ChainBlock& block, std::function<void()> onLatencyChanged)
+      : block_(block), onLatencyChanged_(std::move(onLatencyChanged)) {}
+
+  void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+
+  void audioProcessorChanged(juce::AudioProcessor* proc, const ChangeDetails& details) override {
+    if (proc == nullptr)
+      return;
+    if (details.latencyChanged) {
+      block_.vst3LatencySamples.store(juce::jmax(0, proc->getLatencySamples()));
+      if (onLatencyChanged_)
+        onLatencyChanged_();
+    }
+  }
+
+private:
+  ChainBlock& block_;
+  std::function<void()> onLatencyChanged_;
+};
+
+}  // namespace
+
+bool TONE3000Processor::isVst3HostingEnabled() const {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  return vst3Host_ != nullptr &&
+         (wrapperType == wrapperType_Standalone || wrapperType == wrapperType_Undefined);
+#else
+  return false;
+#endif
+}
+
+juce::var TONE3000Processor::getVst3PluginList() const {
+  if (vst3Host_ == nullptr)
+    return juce::Array<juce::var>();
+  return vst3Host_->getPluginsVar(/*effectsOnly=*/true);
+}
+
+void TONE3000Processor::startVst3Scan() {
+  if (vst3Host_ == nullptr)
+    return;
+  vst3Host_->startScan([this] { bumpChainRevision(); });
+}
+
+void TONE3000Processor::cancelVst3Scan() {
+  if (vst3Host_ != nullptr)
+    vst3Host_->cancelScan();
+}
+
+juce::var TONE3000Processor::getVst3ScanState() const {
+  juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+  if (vst3Host_ == nullptr) {
+    obj->setProperty("scanning", false);
+    obj->setProperty("progress", 0.0);
+    obj->setProperty("foundCount", 0);
+    obj->setProperty("failedCount", 0);
+    obj->setProperty("currentPlugin", "");
+    obj->setProperty("lastError", "VST3 hosting unavailable");
+    obj->setProperty("customFolders", juce::Array<juce::var>());
+    return obj.get();
+  }
+  const auto s = vst3Host_->getScanState();
+  obj->setProperty("scanning", s.scanning);
+  obj->setProperty("progress", s.progress);
+  obj->setProperty("foundCount", s.foundCount);
+  obj->setProperty("failedCount", s.failedCount);
+  obj->setProperty("currentPlugin", s.currentPlugin);
+  obj->setProperty("lastError", s.lastError);
+  obj->setProperty("customFolders", s.customFolders);
+  return obj.get();
+}
+
+bool TONE3000Processor::addVst3SearchFolder(const juce::File& folder) {
+  if (vst3Host_ == nullptr)
+    return false;
+  return vst3Host_->addCustomFolder(folder);
+}
+
+bool TONE3000Processor::removeVst3SearchFolder(const juce::File& folder) {
+  if (vst3Host_ == nullptr)
+    return false;
+  return vst3Host_->removeCustomFolder(folder);
+}
+
+void TONE3000Processor::setVst3Favorite(const juce::String& identifier, bool favorite) {
+  if (vst3Host_ != nullptr)
+    vst3Host_->setFavorite(identifier, favorite);
+}
+
+void TONE3000Processor::applyVst3MetadataToSummary(ChainBlock& block) {
+  juce::DynamicObject::Ptr summary = new juce::DynamicObject();
+  summary->setProperty("id", 0);
+  summary->setProperty("title", block.vst3Name.isNotEmpty() ? block.vst3Name : "VST3 Effect");
+  summary->setProperty("format", "vst3");
+  summary->setProperty("gear", "plugin");
+  summary->setProperty("local", true);
+  summary->setProperty("models", juce::Array<juce::var>());
+  if (block.vst3Manufacturer.isNotEmpty()) {
+    juce::DynamicObject::Ptr user = new juce::DynamicObject();
+    user->setProperty("username", block.vst3Manufacturer);
+    summary->setProperty("user", juce::var(user.get()));
+  }
+  block.toneSummary = juce::var(summary.get());
+}
+
+void TONE3000Processor::attachVst3LatencyListener(ChainBlock& block) {
+  if (block.vst3Instance == nullptr)
+    return;
+  if (block.vst3Listener != nullptr)
+    block.vst3Instance->removeListener(block.vst3Listener.get());
+  block.vst3Listener = std::make_unique<Vst3LatencyListener>(block, [this] {
+    triggerAsyncUpdate();
+  });
+  block.vst3Instance->addListener(block.vst3Listener.get());
+}
+
+void TONE3000Processor::prepareVst3Block(ChainBlock& block) {
+  const int baseBlockSize = juce::jmax(1, chainBaseBlockSize());
+  block.vst3BaseRateIsland.prepare(chainOversampleFactor.load(), baseBlockSize);
+
+  if (block.vst3Instance == nullptr) {
+    block.vst3LatencySamples.store(0);
+    return;
+  }
+
+  const int numIn = juce::jmax(1, block.vst3Instance->getTotalNumInputChannels());
+  const int numOut = juce::jmax(1, block.vst3Instance->getTotalNumOutputChannels());
+  const int scratchCh = juce::jmax(2, juce::jmax(numIn, numOut));
+  block.vst3NumInChannels = numIn;
+  block.vst3NumOutChannels = numOut;
+  block.vst3Scratch.setSize(scratchCh, baseBlockSize, false, true, true);
+  block.vst3MidiBuffer.ensureSize(2048);
+
+  block.vst3Instance->setRateAndBufferSizeDetails(kChainBaseSampleRate, baseBlockSize);
+  block.vst3Instance->prepareToPlay(kChainBaseSampleRate, baseBlockSize);
+  block.vst3LatencySamples.store(juce::jmax(0, block.vst3Instance->getLatencySamples()));
+}
+
+void TONE3000Processor::refreshVst3LatencyCompensation() {
+  auto laneLatencyBase = [](const Lane& l) {
+    int sum = 0;
+    for (const auto& b : l)
+      if (b && b->type == ChainBlockType::VST3 && b->loaded && b->enabled &&
+          b->vst3Instance != nullptr)
+        sum += juce::jmax(0, b->vst3LatencySamples.load());
+    return sum;
+  };
+
+  if (stereoEnabled.load()) {
+    const int latL = laneLatencyBase(lane(ChainSide::Left));
+    const int latR = laneLatencyBase(lane(ChainSide::Right));
+    if (latL > latR) {
+      vst3CompDelayL.setDelay(0);
+      vst3CompDelayR.setDelay(latL - latR);
+    } else if (latR > latL) {
+      vst3CompDelayL.setDelay(latR - latL);
+      vst3CompDelayR.setDelay(0);
+    } else {
+      vst3CompDelayL.setDelay(0);
+      vst3CompDelayR.setDelay(0);
+    }
+  } else {
+    vst3CompDelayL.setDelay(0);
+    vst3CompDelayR.setDelay(0);
+  }
+
+  const int head = laneLatencyBase(lane(ChainSide::Head));
+  const int left = laneLatencyBase(lane(ChainSide::Left));
+  const int right = stereoEnabled.load() ? laneLatencyBase(lane(ChainSide::Right)) : 0;
+  const int tail = laneLatencyBase(lane(ChainSide::Tail));
+  const int totalBase = head + std::max(left, right) + tail;
+
+  const double ratio = hostSampleRate > 0.0 ? (hostSampleRate / kChainBaseSampleRate) : 1.0;
+  vst3TotalLatencyHostSamples.store(static_cast<int>(std::lround(totalBase * ratio)));
+}
+
+int TONE3000Processor::computeVst3LatencySamples() const {
+  return vst3TotalLatencyHostSamples.load();
+}
+
+void TONE3000Processor::captureVst3StatesUnderLock() {
+  for (const auto& l : lanes) {
+    for (const auto& b : l) {
+      if (b && b->type == ChainBlockType::VST3 && b->vst3Instance != nullptr) {
+        juce::MemoryBlock state;
+        try {
+          b->vst3Instance->getStateInformation(state);
+          b->vst3StateData = std::move(state);
+        } catch (...) {
+          juce::Logger::writeToLog("[VST3] Failed to capture state for '" + b->vst3Name + "'");
+        }
+      }
+    }
+  }
+}
+
+void TONE3000Processor::closeAndReleaseVst3Block(std::unique_ptr<ChainBlock> block) {
+  if (block == nullptr)
+    return;
+  if (block->type == ChainBlockType::VST3) {
+    if (vst3Host_ != nullptr)
+      vst3Host_->closeEditor(block->id);
+    block->vst3EditorOpen.store(false);
+    if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+      block->vst3Instance->removeListener(block->vst3Listener.get());
+      block->vst3Listener.reset();
+    }
+  }
+  block.reset();
+}
+
+std::string TONE3000Processor::loadVst3Plugin(const juce::String& identifier,
+                                              const std::string& targetInsertId) {
+  if (vst3Host_ == nullptr)
+    return {};
+
+  t3k::vst3::PluginEntry entry;
+  if (!vst3Host_->findByIdentifier(identifier, entry)) {
+    juce::Logger::writeToLog("[VST3] Cannot load unknown plugin: " + identifier);
+    return {};
+  }
+
+  juce::String error;
+  const int baseBlock = juce::jmax(1, chainBaseBlockSize());
+  auto instance = vst3Host_->createInstance(entry, kChainBaseSampleRate, baseBlock, error);
+  if (instance == nullptr) {
+    juce::Logger::writeToLog("[VST3] Failed to load '" + entry.name + "': " + error);
+    return {};
+  }
+
+  auto block = std::make_unique<ChainBlock>(juce::Uuid().toString().toStdString(),
+                                            ChainBlockType::VST3);
+  block->vst3Identifier = entry.identifier;
+  block->vst3Name = entry.name;
+  block->vst3Manufacturer = entry.manufacturer;
+  block->vst3Version = entry.version;
+  block->vst3Category = entry.category;
+  block->vst3FilePath = entry.filePath;
+  block->vst3PluginXml = entry.pluginXml;
+  block->vst3HasEditor = instance->hasEditor();
+  block->vst3Missing = false;
+  block->vst3Error.clear();
+  block->vst3Instance = std::move(instance);
+  block->loaded = true;
+  block->loadFailed = false;
+  block->modelLoading = false;
+  block->enabled = true;
+  block->mixNormalized = 1.0f;
+  applyVst3MetadataToSummary(*block);
+  attachVst3LatencyListener(*block);
+
+  std::string newId;
+  {
+    juce::ScopedLock lock(chainMutex);
+    prepareVst3Block(*block);
+    prepareBlockForChainRate(*block);
+    const double chainRate = chainSampleRate();
+    block->inputGainSmoother.reset(chainRate, 0.05f);
+    block->outputGainSmoother.reset(chainRate, 0.05f);
+    block->mixSmoother.reset(chainRate, 0.05f);
+    block->inputGainSmoother.setCurrentAndTargetValue(1.0f);
+    block->outputGainSmoother.setCurrentAndTargetValue(1.0f);
+    block->mixSmoother.setCurrentAndTargetValue(1.0f);
+    block->wetFadeGain.reset(chainRate, kWetFadeSeconds);
+    block->wetFadeGain.setCurrentAndTargetValue(0.0f);
+    block->swapWetMuteGain.reset(chainRate, kSwitchFadeSeconds);
+    block->swapWetMuteGain.setCurrentAndTargetValue(1.0f);
+
+    pushChainHistory();
+    ChainBlock& placed = placeToneBlock(std::move(block), targetInsertId);
+    newId = placed.id;
+    alignLaneLengths();
+    refreshVst3LatencyCompensation();
+    bumpChainRevision();
+  }
+
+  updateLatency();
+  return newId;
+}
+
+bool TONE3000Processor::swapVst3Plugin(const std::string& blockId,
+                                       const juce::String& identifier) {
+  if (vst3Host_ == nullptr)
+    return false;
+
+  t3k::vst3::PluginEntry entry;
+  if (!vst3Host_->findByIdentifier(identifier, entry))
+    return false;
+
+  juce::String error;
+  const int baseBlock = juce::jmax(1, chainBaseBlockSize());
+  auto newInstance = vst3Host_->createInstance(entry, kChainBaseSampleRate, baseBlock, error);
+  if (newInstance == nullptr) {
+    juce::Logger::writeToLog("[VST3] Swap failed for '" + entry.name + "': " + error);
+    return false;
+  }
+
+  vst3Host_->closeEditor(blockId);
+  requestSwapFadeAndWait(blockId, true);
+
+  std::unique_ptr<juce::AudioPluginInstance> oldInstance;
+  std::unique_ptr<juce::AudioProcessorListener> oldListener;
+  {
+    juce::ScopedLock lock(chainMutex);
+    ChainBlock* block = findBlockById(blockId);
+    if (block == nullptr || block->type != ChainBlockType::VST3)
+      return false;
+
+    pushChainHistory();
+    if (block->vst3Instance != nullptr && block->vst3Listener != nullptr)
+      block->vst3Instance->removeListener(block->vst3Listener.get());
+    oldInstance = std::move(block->vst3Instance);
+    oldListener = std::move(block->vst3Listener);
+
+    block->vst3Identifier = entry.identifier;
+    block->vst3Name = entry.name;
+    block->vst3Manufacturer = entry.manufacturer;
+    block->vst3Version = entry.version;
+    block->vst3Category = entry.category;
+    block->vst3FilePath = entry.filePath;
+    block->vst3PluginXml = entry.pluginXml;
+    block->vst3StateData.reset();
+    block->vst3HasEditor = newInstance->hasEditor();
+    block->vst3Missing = false;
+    block->vst3Error.clear();
+    block->vst3EditorOpen.store(false);
+    block->vst3Instance = std::move(newInstance);
+    block->loaded = true;
+    block->loadFailed = false;
+    block->modelLoading = false;
+    block->swapFadePending.store(false);
+    applyVst3MetadataToSummary(*block);
+    attachVst3LatencyListener(*block);
+    prepareVst3Block(*block);
+    refreshVst3LatencyCompensation();
+    bumpChainRevision();
+  }
+
+  oldListener.reset();
+  oldInstance.reset();
+  updateLatency();
+  return true;
+}
+
+bool TONE3000Processor::reloadVst3Plugin(const std::string& blockId) {
+  if (vst3Host_ == nullptr)
+    return false;
+
+  juce::String id, xml, filePath;
+  juce::MemoryBlock stateCopy;
+  {
+    juce::ScopedLock lock(chainMutex);
+    ChainBlock* block = findBlockById(blockId);
+    if (block == nullptr || block->type != ChainBlockType::VST3)
+      return false;
+    id = block->vst3Identifier;
+    xml = block->vst3PluginXml;
+    filePath = block->vst3FilePath;
+    stateCopy = block->vst3StateData;
+  }
+
+  bool missing = false;
+  juce::String error;
+  const int baseBlock = juce::jmax(1, chainBaseBlockSize());
+  auto instance = vst3Host_->createInstanceByIdentifier(
+      id, xml, filePath, kChainBaseSampleRate, baseBlock, missing, error);
+
+  if (instance == nullptr) {
+    juce::ScopedLock lock(chainMutex);
+    if (ChainBlock* block = findBlockById(blockId)) {
+      block->loaded = false;
+      block->modelLoading = false;
+      block->loadFailed = true;
+      block->vst3Missing = missing;
+      block->vst3Error = error;
+      bumpChainRevision();
+    }
+    juce::Logger::writeToLog("[VST3] Reload failed for block " + juce::String(blockId) + ": " +
+                             error);
+    return false;
+  }
+
+  if (stateCopy.getSize() > 0) {
+    try {
+      instance->setStateInformation(stateCopy.getData(), static_cast<int>(stateCopy.getSize()));
+    } catch (...) {
+      juce::Logger::writeToLog("[VST3] Failed to restore state for '" + instance->getName() + "'");
+    }
+  }
+
+  vst3Host_->closeEditor(blockId);
+  std::unique_ptr<juce::AudioPluginInstance> oldInstance;
+  std::unique_ptr<juce::AudioProcessorListener> oldListener;
+  {
+    juce::ScopedLock lock(chainMutex);
+    ChainBlock* block = findBlockById(blockId);
+    if (block == nullptr || block->type != ChainBlockType::VST3)
+      return false;
+
+    if (block->vst3Instance != nullptr && block->vst3Listener != nullptr)
+      block->vst3Instance->removeListener(block->vst3Listener.get());
+    oldInstance = std::move(block->vst3Instance);
+    oldListener = std::move(block->vst3Listener);
+
+    block->vst3HasEditor = instance->hasEditor();
+    block->vst3Missing = false;
+    block->vst3Error.clear();
+    block->vst3Instance = std::move(instance);
+    block->loaded = true;
+    block->loadFailed = false;
+    block->modelLoading = false;
+    block->swapFadePending.store(false);
+    applyVst3MetadataToSummary(*block);
+    attachVst3LatencyListener(*block);
+    prepareVst3Block(*block);
+    refreshVst3LatencyCompensation();
+    bumpChainRevision();
+  }
+
+  oldListener.reset();
+  oldInstance.reset();
+  updateLatency();
+  return true;
+}
+
+bool TONE3000Processor::openVst3Editor(const std::string& blockId) {
+  if (vst3Host_ == nullptr)
+    return false;
+
+  juce::AudioPluginInstance* instance = nullptr;
+  juce::String title;
+  {
+    juce::ScopedLock lock(chainMutex);
+    ChainBlock* block = findBlockById(blockId);
+    if (block == nullptr || block->type != ChainBlockType::VST3 || block->vst3Instance == nullptr)
+      return false;
+    instance = block->vst3Instance.get();
+    title = block->vst3Name.isNotEmpty() ? block->vst3Name : instance->getName();
+  }
+
+  const bool opened = vst3Host_->openEditor(blockId, title, instance, [this, blockId] {
+    juce::ScopedLock lock(chainMutex);
+    if (ChainBlock* block = findBlockById(blockId)) {
+      block->vst3EditorOpen.store(false);
+      bumpChainRevision();
+    }
+  });
+  if (opened) {
+    juce::ScopedLock lock(chainMutex);
+    if (ChainBlock* block = findBlockById(blockId)) {
+      block->vst3EditorOpen.store(true);
+      bumpChainRevision();
+    }
+  }
+  return opened;
+}
+
+bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
+  if (vst3Host_ == nullptr)
+    return false;
+  const bool closed = vst3Host_->closeEditor(blockId);
+  if (closed) {
+    juce::ScopedLock lock(chainMutex);
+    if (ChainBlock* block = findBlockById(blockId)) {
+      block->vst3EditorOpen.store(false);
+      bumpChainRevision();
+    }
+  }
+  return closed;
+}
+
+juce::Image TONE3000Processor::getVst3Thumbnail(const juce::String& identifier) const {
+  if (vst3Host_ == nullptr)
+    return {};
+  return vst3Host_->getThumbnail(identifier);
+}
+
+void TONE3000Processor::deleteVst3Thumbnail(const juce::String& identifier) {
+  if (vst3Host_ != nullptr)
+    vst3Host_->deleteThumbnail(identifier);
+}
+
+bool TONE3000Processor::isVst3EditorOpen(const std::string& blockId) const {
+  return vst3Host_ != nullptr && vst3Host_->isEditorOpen(blockId);
 }

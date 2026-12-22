@@ -147,7 +147,7 @@ BlockCard::BlockCard(Services& services, const ChainItem& block, bool namDownstr
   // Expand: orphan nothing yet, fetch the latest tone in the background
   // (metadata re-sync + info pre-warm).
   if (inCatalog() && authenticated()) fetchInfo(/*background=*/true);
-  fetchModels();
+  if (!isVst3()) fetchModels();
 
   setSize(kWidth, kHeight);
 }
@@ -271,6 +271,29 @@ void BlockCard::buildBody() {
   selectWrap_.addAndMakeVisible(select_);
   body_.addAndMakeVisible(selectWrap_);
 
+  vst3EditorBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2c5aa0));
+  vst3EditorBtn_.setColour(juce::TextButton::textColourOffId, theme::kWhite);
+  vst3EditorBtn_.onClick = [this] {
+    if (block_.vst3EditorOpen)
+      services_.backend.closeVst3Editor(block_.blockId);
+    else
+      services_.backend.openVst3Editor(block_.blockId);
+    services_.chain.refresh();
+  };
+  body_.addChildComponent(vst3EditorBtn_);
+
+  vst3ReloadBtn_.setColour(juce::TextButton::buttonColourId, juce::Colour(0xff2b2b31));
+  vst3ReloadBtn_.setColour(juce::TextButton::textColourOffId, theme::kWhite);
+  vst3ReloadBtn_.onClick = [this] {
+    services_.backend.reloadVst3Plugin(block_.blockId);
+    services_.chain.refresh();
+  };
+  body_.addChildComponent(vst3ReloadBtn_);
+
+  vst3StatusLabel_.setColour(juce::Label::textColourId, theme::kGray);
+  vst3StatusLabel_.setFont(juce::FontOptions(12.0f));
+  body_.addChildComponent(vst3StatusLabel_);
+
   body_.addChildComponent(infoBusy_);
 }
 
@@ -308,7 +331,7 @@ void BlockCard::setBlock(const ChainItem& raw, bool namDownstream) {
     // With the info panel already open (swap from the detail view) the fetch
     // runs foreground so the panel shows its loading / error UI.
     if (inCatalog() && authenticated()) fetchInfo(/*background=*/!showInfo_);
-    fetchModels();
+    if (!isVst3()) fetchModels();
   }
   syncFromBlock();
 }
@@ -354,6 +377,33 @@ void BlockCard::syncFromBlock() {
   image_.setAlpha(busy ? kImageBusyOpacity : 1.0f);
   loading_.setVisible(busy && !block_.loadFailed);
   retry_.setVisible(block_.loadFailed);
+
+  const bool vst3 = isVst3();
+  selectWrap_.setVisible(!vst3);
+  vst3EditorBtn_.setVisible(vst3 && body() == Body::tone);
+  vst3EditorBtn_.setEnabled(block_.loaded && !block_.vst3Missing);
+  vst3EditorBtn_.setButtonText(block_.vst3EditorOpen ? "Close Plugin GUI" : "Open Plugin GUI");
+  vst3ReloadBtn_.setVisible(vst3 && body() == Body::tone && (block_.vst3Missing || block_.loadFailed));
+  vst3StatusLabel_.setVisible(vst3 && body() == Body::tone);
+  if (vst3) {
+    if (block_.vst3Missing) {
+      vst3StatusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffe05252));
+      vst3StatusLabel_.setText(block_.vst3Error.isNotEmpty() ? block_.vst3Error : "VST3 plugin missing",
+                               juce::dontSendNotification);
+    } else if (block_.vst3Error.isNotEmpty()) {
+      vst3StatusLabel_.setColour(juce::Label::textColourId, juce::Colour(0xffe05252));
+      vst3StatusLabel_.setText(block_.vst3Error, juce::dontSendNotification);
+    } else {
+      vst3StatusLabel_.setColour(juce::Label::textColourId, theme::kGray);
+      const double sr = services_.chain.state().sampleRate > 0 ? services_.chain.state().sampleRate : 48000.0;
+      const double ms = block_.vst3LatencySamples * 1000.0 / sr;
+      vst3StatusLabel_.setText(block_.vst3LatencySamples > 0
+                                   ? "Latency: " + juce::String(block_.vst3LatencySamples) +
+                                         " samples (" + juce::String(ms, 1) + " ms)"
+                                   : "Latency: 0 samples",
+                               juce::dontSendNotification);
+    }
+  }
 
   if (eqEditor_) {
     eqEditor_->setBands(block_.params.eq.bands);
@@ -683,6 +733,17 @@ void BlockCard::layoutToneBody(juce::Rectangle<int> body) {
   const int centreW = mixX - kBodyGap - centreX;
   selectWrap_.setBounds(centreX, bottom - kSelectHeight, centreW, kSelectHeight);
   select_.setBounds(selectWrap_.getLocalBounds());
+
+  if (isVst3()) {
+    auto vst3Row = juce::Rectangle<int>(centreX, bottom - kSelectHeight, centreW, kSelectHeight);
+    vst3EditorBtn_.setBounds(vst3Row.removeFromLeft(148));
+    vst3Row.removeFromLeft(8);
+    if (vst3ReloadBtn_.isVisible()) {
+      vst3ReloadBtn_.setBounds(vst3Row.removeFromLeft(78));
+      vst3Row.removeFromLeft(8);
+    }
+    vst3StatusLabel_.setBounds(vst3Row);
+  }
 
   const int metaX = centreX + kImageSize + kBodyGap;
   const int metaW = centreW - kImageSize - kBodyGap;

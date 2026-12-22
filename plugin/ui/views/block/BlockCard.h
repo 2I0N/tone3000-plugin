@@ -100,11 +100,12 @@ private:
   void setShowInfo(bool show);
 
   bool isNam() const { return block_.tone.isNam(); }
+  bool isVst3() const { return block_.isVst3(); }
   // The models are the user's own files (the picker lists them, nothing
   // downloads); a local tone can still be a TONE3000 tone (inCatalog).
   bool isLocal() const { return block_.tone.local; }
   // The tone has a TONE3000 page: info, share and favorite apply.
-  bool inCatalog() const { return block_.tone.inCatalog(); }
+  bool inCatalog() const { return !isVst3() && block_.tone.inCatalog(); }
   bool authenticated() const { return services_.session.authenticated(); }
   bool modelBusy() const { return block_.modelLoading || (!block_.loaded && !block_.loadFailed); }
   bool showsNormalize() const;
@@ -161,6 +162,9 @@ private:
   ToneMeta meta_;
   juce::Component selectWrap_;
   ModelSelect select_;
+  juce::TextButton vst3EditorBtn_{"Open Plugin GUI"};
+  juce::TextButton vst3ReloadBtn_{"Reload"};
+  juce::Label vst3StatusLabel_;
   BusyOverlay infoBusy_{BusyOverlay::Align::centre};
   std::unique_ptr<BlockEqView> eqEditor_;
 

@@ -196,7 +196,16 @@ juce::ValueTree TONE3000Processor::serializeBlockSettings(const ChainBlock& bloc
   blockState.setProperty("outputGain", block.outputGainNormalized, nullptr);
   blockState.setProperty("mix", block.mixNormalized, nullptr);
 
-  if (block.type != ChainBlockType::INSERT) {
+  if (block.type == ChainBlockType::VST3) {
+    blockState.setProperty("vst3Identifier", block.vst3Identifier, nullptr);
+    blockState.setProperty("vst3Name", block.vst3Name, nullptr);
+    blockState.setProperty("vst3Manufacturer", block.vst3Manufacturer, nullptr);
+    blockState.setProperty("vst3Version", block.vst3Version, nullptr);
+    blockState.setProperty("vst3Category", block.vst3Category, nullptr);
+    blockState.setProperty("vst3FilePath", block.vst3FilePath, nullptr);
+    blockState.setProperty("vst3PluginXml", block.vst3PluginXml, nullptr);
+    blockState.appendChild(block.eq.toValueTree(), nullptr);
+  } else if (block.type != ChainBlockType::INSERT) {
     blockState.setProperty("toneId", block.toneId, nullptr);
     blockState.setProperty("toneJson", block.toneJson, nullptr);
     blockState.setProperty("activeModelId", block.activeModelId, nullptr);
@@ -223,7 +232,18 @@ void TONE3000Processor::applyBlockSettings(ChainBlock& block, const juce::ValueT
   if (block.namEngine != nullptr)
     block.namEngine->setSlimmableSize(block.namSlimSize);
 
-  if (block.type != ChainBlockType::INSERT) {
+  if (block.type == ChainBlockType::VST3) {
+    block.vst3Identifier = blockState.getProperty("vst3Identifier").toString();
+    block.vst3Name = blockState.getProperty("vst3Name").toString();
+    block.vst3Manufacturer = blockState.getProperty("vst3Manufacturer").toString();
+    block.vst3Version = blockState.getProperty("vst3Version").toString();
+    block.vst3Category = blockState.getProperty("vst3Category").toString();
+    block.vst3FilePath = blockState.getProperty("vst3FilePath").toString();
+    block.vst3PluginXml = blockState.getProperty("vst3PluginXml").toString();
+    block.eq.restoreFromValueTree(blockState.getChildWithName("Eq"));
+    prepareBlockForChainRate(block);
+    applyVst3MetadataToSummary(block);
+  } else if (block.type != ChainBlockType::INSERT) {
     // A missing Eq child restores as flat. The restored bands are then
     // designed for the live chain rate: this is the creation funnel for
     // duplicated, pasted and undo/preset-restored blocks, none of which
@@ -244,7 +264,13 @@ void TONE3000Processor::serializeChainToTree(
       continue;
     juce::ValueTree blockState = serializeBlockSettings(*block);
 
-    if (includeModelData && block->type != ChainBlockType::INSERT) {
+    if (includeModelData && block->type == ChainBlockType::VST3) {
+      if (block->vst3StateData.getSize() > 0) {
+        juce::ValueTree vst3State("Vst3State");
+        vst3State.setProperty("data", juce::var(block->vst3StateData), nullptr);
+        blockState.appendChild(vst3State, nullptr);
+      }
+    } else if (includeModelData && block->type != ChainBlockType::INSERT) {
       juce::ValueTree cacheState("ModelCache");
       for (const auto& [modelId, modelData] : block->modelCache) {
         // Only models the block's tone still references are persisted: the
@@ -305,6 +331,7 @@ void TONE3000Processor::getStateInformation(juce::MemoryBlock& destData) {
 
   {
     juce::ScopedLock lock(chainMutex);
+    captureVst3StatesUnderLock();
     state.setProperty("activePresetId", activePresetId, nullptr);
     state.setProperty("activePresetName", activePresetName, nullptr);
     // The same ChainSnapshot tree that undo and presets use, with the

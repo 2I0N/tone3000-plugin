@@ -84,7 +84,7 @@ void ToneTile::toneIdentityChanged() {
 void ToneTile::syncState() {
   const bool busy = block_.modelLoading || (!block_.loaded && !block_.loadFailed);
   const bool armed = dropArmed();
-  image_.setVisible(!armed);
+  image_.setVisible(!armed && !block_.isVst3());
   imageFade_.animateTo(enabled_ && !busy && !block_.loadFailed ? 1.0f : kDimmedImage, kImageFadeMs);
   dots_.setVisible(!armed && busy && !block_.loadFailed);
   retry_.setVisible(!armed && block_.loadFailed);
@@ -106,10 +106,29 @@ void ToneTile::open() {
 }
 
 std::vector<ContextMenu::Item> ToneTile::menuItems() {
-  std::vector<ContextMenu::Item> items{
-      {"Copy", Icon::Copy, help::Key::copyBlock,
-       [this] { this->services().chain.copyBlock(blockId()); }},
-  };
+  std::vector<ContextMenu::Item> items;
+  if (block_.isVst3()) {
+    items.push_back({block_.vst3EditorOpen ? "Close Plugin GUI" : "Open Plugin GUI",
+                     Icon::ExternalLink, help::Key{}, [this] {
+                       if (block_.vst3EditorOpen)
+                         this->services().backend.closeVst3Editor(blockId());
+                       else
+                         this->services().backend.openVst3Editor(blockId());
+                       this->services().chain.refresh();
+                     },
+                     /*disabled=*/!block_.loaded});
+    items.push_back({"Replace VST3...", Icon::ArrowLeftRight, help::Key::swapTone,
+                     [this] { if (onSwap) onSwap(blockId()); }});
+    if (block_.loadFailed || block_.vst3Missing) {
+      items.push_back({"Reload Plugin", Icon::RotateCcw, help::Key{}, [this] {
+                         this->services().backend.reloadVst3Plugin(blockId());
+                         this->services().chain.refresh();
+                       }});
+    }
+    return items;
+  }
+  items.push_back({"Copy", Icon::Copy, help::Key::copyBlock,
+                   [this] { this->services().chain.copyBlock(blockId()); }});
   for (auto& item : localLoadItems()) items.push_back(std::move(item));
   return items;
 }
@@ -149,10 +168,39 @@ void ToneTile::resized() {
 }
 
 void ToneTile::paint(juce::Graphics& g) {
-  paint::fill(g, getLocalBounds().toFloat(), gallery::kTileCorner, theme::kSurface);
+  const auto box = getLocalBounds().toFloat();
+  paint::fill(g, box, gallery::kTileCorner,
+              block_.isVst3() ? juce::Colour(0xff1a1d24) : theme::kSurface);
   if (dropArmed()) {
     const float s = gallery::kFileDropGlyphSize;
-    Icons::draw(g, Icon::Upload, getLocalBounds().toFloat().withSizeKeepingCentre(s, s), theme::kGray);
+    Icons::draw(g, Icon::Upload, box.withSizeKeepingCentre(s, s), theme::kGray);
+    return;
+  }
+  if (block_.isVst3()) {
+    const auto accent = block_.vst3Missing || block_.loadFailed
+                            ? juce::Colour(0xffe05252)
+                            : (enabled_ ? juce::Colour(0xff5b9cff) : theme::kGray);
+    paint::border(g, box, gallery::kTileCorner, accent.withAlpha(0.55f), 1.5f);
+    // Pill badge
+    const auto badge = juce::Rectangle<float>(box.getX() + 10.0f, box.getBottom() - 26.0f,
+                                              block_.vst3Missing ? 62.0f : 42.0f, 16.0f);
+    paint::fill(g, badge, 4.0f, accent.withAlpha(0.20f));
+    g.setColour(accent);
+    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
+    g.drawText(block_.vst3Missing ? "MISSING" : "VST3", badge, juce::Justification::centred, false);
+
+    // Plugin name & vendor
+    auto textArea = getLocalBounds().reduced(12, 36);
+    g.setColour(enabled_ ? theme::kWhite : theme::kGray);
+    g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
+    g.drawFittedText(block_.tone.title, textArea.withTrimmedBottom(20),
+                     juce::Justification::centred, 3);
+    if (block_.tone.user && block_.tone.user->username.isNotEmpty()) {
+      g.setColour(theme::kGray);
+      g.setFont(juce::FontOptions(11.0f));
+      g.drawText(block_.tone.user->username, textArea.removeFromBottom(18),
+                 juce::Justification::centred, true);
+    }
   }
 }
 

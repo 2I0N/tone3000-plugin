@@ -1,0 +1,821 @@
+#include "Vst3Host.h"
+
+#include "AppData.h"
+#include "DarkLookAndFeel.h"
+
+#include <algorithm>
+
+namespace t3k::vst3 {
+
+namespace {
+
+constexpr auto kPluginListFileName = "vst3-plugins.xml";
+constexpr auto kSettingsAppName = "vst3-host";
+constexpr auto kCustomFoldersKey = "customFolders";
+constexpr auto kFavoritesKey = "favoritePlugins";
+
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+juce::VST3PluginFormat* findVst3Format(juce::AudioPluginFormatManager& fm) {
+  for (int i = 0; i < fm.getNumFormats(); ++i)
+    if (auto* vst3 = dynamic_cast<juce::VST3PluginFormat*>(fm.getFormat(i)))
+      return vst3;
+  return nullptr;
+}
+#endif
+
+// Configure a newly instantiated plugin for the requested channel layout:
+// prefer stereo (2 in / 2 out), fall back to mono (1 in / 1 out), or accept
+// whatever default layout the plugin exposes if neither negotiates cleanly.
+void configurePreferredBuses(juce::AudioPluginInstance& instance) {
+  juce::AudioProcessor::BusesLayout stereo;
+  stereo.inputBuses.add(juce::AudioChannelSet::stereo());
+  stereo.outputBuses.add(juce::AudioChannelSet::stereo());
+  if (instance.checkBusesLayoutSupported(stereo) && instance.setBusesLayout(stereo))
+    return;
+
+  juce::AudioProcessor::BusesLayout mono;
+  mono.inputBuses.add(juce::AudioChannelSet::mono());
+  mono.outputBuses.add(juce::AudioChannelSet::mono());
+  if (instance.checkBusesLayoutSupported(mono))
+    instance.setBusesLayout(mono);
+}
+
+}  // namespace
+
+juce::var PluginEntry::toVar() const {
+  juce::DynamicObject::Ptr obj = new juce::DynamicObject();
+  obj->setProperty("identifier", identifier);
+  obj->setProperty("name", name);
+  obj->setProperty("manufacturer", manufacturer);
+  obj->setProperty("version", version);
+  obj->setProperty("category", category);
+  obj->setProperty("filePath", filePath);
+  obj->setProperty("isInstrument", isInstrument);
+  obj->setProperty("isFavorite", isFavorite);
+  obj->setProperty("hasThumbnail", hasThumbnail);
+  return juce::var(obj.get());
+}
+
+bool HostManager::descriptionFromXml(const juce::String& xmlString,
+                                     juce::PluginDescription& out) {
+  if (xmlString.isEmpty())
+    return false;
+  if (auto xml = juce::XmlDocument::parse(xmlString))
+    return out.loadFromXml(*xml);
+  return false;
+}
+
+juce::String HostManager::descriptionToXml(const juce::PluginDescription& desc) {
+  if (auto xml = desc.createXml())
+    return xml->toString(juce::XmlElement::TextFormat().singleLine());
+  return {};
+}
+
+PluginEntry HostManager::entryFromDescription(const juce::PluginDescription& desc) {
+  PluginEntry entry;
+  entry.identifier = desc.createIdentifierString();
+  entry.name = desc.name;
+  entry.manufacturer = desc.manufacturerName;
+  entry.version = desc.version;
+  entry.category = desc.category;
+  entry.filePath = desc.fileOrIdentifier;
+  entry.pluginXml = descriptionToXml(desc);
+  entry.isInstrument = desc.isInstrument;
+  entry.hasThumbnail = getThumbnailFile(entry.identifier).existsAsFile();
+  return entry;
+}
+
+// Native floating window hosting a third-party VST3 editor (or JUCE's generic
+// editor when the plugin doesn't ship one).
+class HostManager::EditorWindow : public juce::DocumentWindow {
+public:
+  EditorWindow(const juce::String& title, juce::AudioProcessorEditor* editor,
+               std::function<void()> onClose)
+      : juce::DocumentWindow(title, juce::Colour(0xff141416),
+                             juce::DocumentWindow::closeButton |
+                                 juce::DocumentWindow::minimiseButton),
+        onClose_(std::move(onClose)) {
+    setUsingNativeTitleBar(true);
+    setContentOwned(editor, true);
+    setResizable(editor->isResizable(), false);
+    if (editor->isResizable()) {
+      setResizeLimits(200, 120, 4096, 4096);
+    }
+    centreWithSize(getWidth(), getHeight());
+    setVisible(true);
+    toFront(true);
+  }
+
+  ~EditorWindow() override { clearContentComponent(); }
+
+  void closeButtonPressed() override {
+    if (auto cb = onClose_)
+      cb();
+  }
+
+private:
+  std::function<void()> onClose_;
+  JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EditorWindow)
+};
+
+// Background thread that scans VST3 bundles without blocking the message thread.
+// NOTE: Some Windows VST3 plugins are finicky about initialization off the
+// message thread; scanning in a dedicated thread using PluginDirectoryScanner
+// keeps the UI responsive and skips dead-mans-pedal crashes.
+class HostManager::ScanThread : public juce::Thread {
+public:
+  ScanThread(HostManager& owner, juce::FileSearchPath searchPath,
+             std::function<void()> onChanged)
+      : juce::Thread("TONE3000 VST3 Scanner"),
+        owner_(owner),
+        searchPath_(std::move(searchPath)),
+        onChanged_(std::move(onChanged)) {}
+
+  void run() override {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+    juce::VST3PluginFormat format;
+    const juce::StringArray files = format.searchPathsForPlugins(searchPath_, true, false);
+    const int total = files.size();
+
+    juce::Logger::writeToLog("[VST3] Scan started (" + juce::String(total) + " candidates)");
+
+    int found = 0;
+    int failed = 0;
+
+    for (int i = 0; i < total; ++i) {
+      if (threadShouldExit() || owner_.cancelRequested_.load())
+        break;
+
+      const juce::String& filePath = files[i];
+      const juce::String displayName = juce::File(filePath).getFileNameWithoutExtension();
+
+      {
+        juce::ScopedLock lock(owner_.lock_);
+        owner_.scanProgress_ = total > 0 ? static_cast<float>(i) / static_cast<float>(total) : 1.0f;
+        owner_.scanCurrentPlugin_ = displayName;
+      }
+
+      // Skip plugins that are already known and unchanged on disk.
+      bool needsScan = true;
+      {
+        juce::ScopedLock lock(owner_.lock_);
+        const auto fileMod = juce::File(filePath).getLastModificationTime();
+        int cachedForFile = 0;
+        bool allFresh = true;
+        for (const auto& t : owner_.knownPlugins_.getTypes()) {
+          if (t.fileOrIdentifier == filePath) {
+            ++cachedForFile;
+            if (t.lastFileModTime != fileMod)
+              allFresh = false;
+          }
+        }
+        if (cachedForFile > 0 && allFresh) {
+          needsScan = false;
+          found += cachedForFile;
+          owner_.scanFoundCount_ = found;
+        }
+      }
+
+      if (!needsScan)
+        continue;
+
+      juce::OwnedArray<juce::PluginDescription> results;
+      try {
+        format.findAllTypesForFile(results, filePath);
+      } catch (const std::exception& e) {
+        juce::Logger::writeToLog("[VST3] Scan exception for " + filePath + ": " + e.what());
+        ++failed;
+        juce::ScopedLock lock(owner_.lock_);
+        owner_.scanFailedCount_ = failed;
+        owner_.scanLastError_ = "Failed to scan " + displayName;
+        continue;
+      } catch (...) {
+        juce::Logger::writeToLog("[VST3] Unknown scan exception for " + filePath);
+        ++failed;
+        juce::ScopedLock lock(owner_.lock_);
+        owner_.scanFailedCount_ = failed;
+        owner_.scanLastError_ = "Failed to scan " + displayName;
+        continue;
+      }
+
+      if (results.isEmpty()) {
+        ++failed;
+        juce::ScopedLock lock(owner_.lock_);
+        owner_.scanFailedCount_ = failed;
+      } else {
+        juce::ScopedLock lock(owner_.lock_);
+        for (auto* desc : results) {
+          if (desc != nullptr) {
+            desc->lastFileModTime = juce::File(filePath).getLastModificationTime();
+            owner_.knownPlugins_.addType(*desc);
+            ++found;
+          }
+        }
+        owner_.scanFoundCount_ = found;
+      }
+    }
+
+    {
+      juce::ScopedLock lock(owner_.lock_);
+      owner_.scanProgress_ = 1.0f;
+      owner_.scanCurrentPlugin_.clear();
+      owner_.knownPlugins_.sort(juce::KnownPluginList::sortAlphabetically, true);
+    }
+
+    owner_.savePluginList();
+    owner_.scanning_.store(false);
+    owner_.cancelRequested_.store(false);
+
+    juce::Logger::writeToLog("[VST3] Scan finished: " + juce::String(found) + " found, " +
+                             juce::String(failed) + " skipped/failed");
+
+    if (auto cb = onChanged_)
+      juce::MessageManager::callAsync(cb);
+#else
+    owner_.scanning_.store(false);
+#endif
+  }
+
+private:
+  HostManager& owner_;
+  juce::FileSearchPath searchPath_;
+  std::function<void()> onChanged_;
+};
+
+HostManager::HostManager() {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  formatManager_.addFormat(std::make_unique<juce::VST3PluginFormat>());
+#endif
+  loadCustomFolders();
+  loadPluginList();
+  loadFavorites();
+}
+
+HostManager::~HostManager() {
+  cancelScan();
+  if (scanThread_ != nullptr) {
+    scanThread_->stopThread(5000);
+    scanThread_.reset();
+  }
+  closeAllEditors();
+}
+
+juce::File HostManager::getPluginListFile() {
+  return t3k::appdata::root().getChildFile(kPluginListFileName);
+}
+
+juce::File HostManager::getSettingsFile() {
+  juce::PropertiesFile::Options options;
+  options.applicationName = kSettingsAppName;
+  options.filenameSuffix = ".settings";
+  options.osxLibrarySubFolder = "Application Support";
+  options.folderName = t3k::appdata::root().getFullPathName();
+  return options.getDefaultFile();
+}
+
+void HostManager::loadCustomFolders() {
+  juce::PropertiesFile::Options options;
+  options.applicationName = kSettingsAppName;
+  options.filenameSuffix = ".settings";
+  options.osxLibrarySubFolder = "Application Support";
+  options.folderName = t3k::appdata::root().getFullPathName();
+  juce::PropertiesFile prefs(options);
+
+  juce::ScopedLock lock(lock_);
+  customFolders_.clear();
+  const juce::String raw = prefs.getValue(kCustomFoldersKey);
+  if (raw.isNotEmpty())
+    customFolders_.addLines(raw);
+  customFolders_.removeEmptyStrings(true);
+}
+
+void HostManager::saveCustomFolders() const {
+  juce::PropertiesFile::Options options;
+  options.applicationName = kSettingsAppName;
+  options.filenameSuffix = ".settings";
+  options.osxLibrarySubFolder = "Application Support";
+  options.folderName = t3k::appdata::root().getFullPathName();
+  juce::PropertiesFile prefs(options);
+
+  juce::String raw;
+  {
+    juce::ScopedLock lock(lock_);
+    raw = customFolders_.joinIntoString("\n");
+  }
+  prefs.setValue(kCustomFoldersKey, raw);
+  prefs.saveIfNeeded();
+}
+
+juce::StringArray HostManager::getCustomFolders() const {
+  juce::ScopedLock lock(lock_);
+  return customFolders_;
+}
+
+bool HostManager::addCustomFolder(const juce::File& folder) {
+  if (!folder.isDirectory())
+    return false;
+  const juce::String path = folder.getFullPathName();
+  {
+    juce::ScopedLock lock(lock_);
+    if (customFolders_.contains(path))
+      return false;
+    customFolders_.add(path);
+  }
+  saveCustomFolders();
+  return true;
+}
+
+bool HostManager::removeCustomFolder(const juce::File& folder) {
+  const juce::String path = folder.getFullPathName();
+  bool removed = false;
+  {
+    juce::ScopedLock lock(lock_);
+    const int idx = customFolders_.indexOf(path);
+    if (idx >= 0) {
+      customFolders_.remove(idx);
+      removed = true;
+    }
+  }
+  if (removed)
+    saveCustomFolders();
+  return removed;
+}
+
+void HostManager::loadFavorites() {
+  juce::PropertiesFile::Options options;
+  options.applicationName = kSettingsAppName;
+  options.filenameSuffix = ".settings";
+  options.osxLibrarySubFolder = "Application Support";
+  options.folderName = t3k::appdata::root().getFullPathName();
+  juce::PropertiesFile prefs(options);
+
+  juce::ScopedLock lock(lock_);
+  favoriteIdentifiers_.clear();
+  const juce::String raw = prefs.getValue(kFavoritesKey);
+  if (raw.isNotEmpty()) {
+    juce::StringArray arr;
+    arr.addLines(raw);
+    arr.removeEmptyStrings(true);
+    for (const auto& id : arr)
+      favoriteIdentifiers_.insert(id.trim());
+  }
+}
+
+void HostManager::saveFavorites() const {
+  juce::PropertiesFile::Options options;
+  options.applicationName = kSettingsAppName;
+  options.filenameSuffix = ".settings";
+  options.osxLibrarySubFolder = "Application Support";
+  options.folderName = t3k::appdata::root().getFullPathName();
+  juce::PropertiesFile prefs(options);
+
+  juce::StringArray arr;
+  {
+    juce::ScopedLock lock(lock_);
+    for (const auto& id : favoriteIdentifiers_)
+      arr.add(id);
+  }
+  prefs.setValue(kFavoritesKey, arr.joinIntoString("\n"));
+  prefs.saveIfNeeded();
+}
+
+std::vector<juce::String> HostManager::getFavorites() const {
+  juce::ScopedLock lock(lock_);
+  std::vector<juce::String> out;
+  out.reserve(favoriteIdentifiers_.size());
+  for (const auto& id : favoriteIdentifiers_)
+    out.push_back(id);
+  return out;
+}
+
+bool HostManager::isFavorite(const juce::String& identifier) const {
+  if (identifier.isEmpty())
+    return false;
+  juce::ScopedLock lock(lock_);
+  return favoriteIdentifiers_.find(identifier) != favoriteIdentifiers_.end();
+}
+
+void HostManager::setFavorite(const juce::String& identifier, bool favorite) {
+  if (identifier.isEmpty())
+    return;
+  {
+    juce::ScopedLock lock(lock_);
+    if (favorite)
+      favoriteIdentifiers_.insert(identifier);
+    else
+      favoriteIdentifiers_.erase(identifier);
+  }
+  saveFavorites();
+}
+
+juce::FileSearchPath HostManager::getSearchPath() const {
+  juce::FileSearchPath path;
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  juce::VST3PluginFormat format;
+  path = format.getDefaultLocationsToSearch();
+#endif
+  juce::ScopedLock lock(lock_);
+  for (const auto& folder : customFolders_) {
+    juce::File dir(folder);
+    if (dir.isDirectory())
+      path.addIfNotAlreadyThere(dir);
+  }
+  return path;
+}
+
+void HostManager::loadPluginList() {
+  const juce::File file = getPluginListFile();
+  if (!file.existsAsFile())
+    return;
+
+  if (auto xml = juce::XmlDocument::parse(file)) {
+    juce::ScopedLock lock(lock_);
+    knownPlugins_.recreateFromXml(*xml);
+    juce::Logger::writeToLog("[VST3] Loaded " + juce::String(knownPlugins_.getNumTypes()) +
+                             " cached plugins from " + file.getFullPathName());
+  }
+}
+
+void HostManager::savePluginList() const {
+  const juce::File file = getPluginListFile();
+  const juce::File parent = file.getParentDirectory();
+  if (!parent.isDirectory())
+    parent.createDirectory();
+
+  std::unique_ptr<juce::XmlElement> xml;
+  {
+    juce::ScopedLock lock(lock_);
+    xml = knownPlugins_.createXml();
+  }
+  if (xml != nullptr) {
+    if (!xml->writeTo(file))
+      juce::Logger::writeToLog("[VST3] Failed to save plugin cache to " + file.getFullPathName());
+  }
+}
+
+void HostManager::startScan(std::function<void()> onChanged) {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  if (scanning_.load())
+    return;
+
+  if (scanThread_ != nullptr) {
+    scanThread_->stopThread(2000);
+    scanThread_.reset();
+  }
+
+  {
+    juce::ScopedLock lock(lock_);
+    scanProgress_ = 0.0f;
+    scanFoundCount_ = 0;
+    scanFailedCount_ = 0;
+    scanCurrentPlugin_.clear();
+    scanLastError_.clear();
+  }
+
+  cancelRequested_.store(false);
+  scanning_.store(true);
+  scanThread_ = std::make_unique<ScanThread>(*this, getSearchPath(), std::move(onChanged));
+  scanThread_->startThread(juce::Thread::Priority::low);
+#else
+  juce::ignoreUnused(onChanged);
+#endif
+}
+
+void HostManager::cancelScan() {
+  cancelRequested_.store(true);
+  if (scanThread_ != nullptr)
+    scanThread_->signalThreadShouldExit();
+}
+
+ScanState HostManager::getScanState() const {
+  ScanState state;
+  state.scanning = scanning_.load();
+  juce::ScopedLock lock(lock_);
+  state.progress = scanProgress_;
+  state.foundCount = scanFoundCount_;
+  state.failedCount = scanFailedCount_;
+  state.currentPlugin = scanCurrentPlugin_;
+  state.lastError = scanLastError_;
+  for (const auto& f : customFolders_)
+    state.customFolders.add(f);
+  return state;
+}
+
+bool HostManager::scanFile(const juce::File& vst3File, std::vector<PluginEntry>* outEntries) {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  auto* format = findVst3Format(formatManager_);
+  if (format == nullptr || !vst3File.exists())
+    return false;
+
+  juce::OwnedArray<juce::PluginDescription> results;
+  try {
+    format->findAllTypesForFile(results, vst3File.getFullPathName());
+  } catch (...) {
+    return false;
+  }
+
+  if (results.isEmpty())
+    return false;
+
+  juce::ScopedLock lock(lock_);
+  for (auto* desc : results) {
+    if (desc != nullptr) {
+      knownPlugins_.addType(*desc);
+      if (outEntries != nullptr)
+        outEntries->push_back(entryFromDescription(*desc));
+    }
+  }
+  knownPlugins_.sort(juce::KnownPluginList::sortAlphabetically, true);
+  return true;
+#else
+  juce::ignoreUnused(vst3File, outEntries);
+  return false;
+#endif
+}
+
+std::vector<PluginEntry> HostManager::getPlugins(bool effectsOnly) const {
+  std::vector<PluginEntry> out;
+  juce::ScopedLock lock(lock_);
+  const auto types = knownPlugins_.getTypes();
+  out.reserve(static_cast<size_t>(types.size()));
+  for (const auto& desc : types) {
+    if (effectsOnly && desc.isInstrument)
+      continue;
+    auto entry = entryFromDescription(desc);
+    entry.isFavorite = favoriteIdentifiers_.find(entry.identifier) != favoriteIdentifiers_.end();
+    out.push_back(std::move(entry));
+  }
+  return out;
+}
+
+juce::var HostManager::getPluginsVar(bool effectsOnly) const {
+  juce::Array<juce::var> arr;
+  for (const auto& entry : getPlugins(effectsOnly))
+    arr.add(entry.toVar());
+  return juce::var(arr);
+}
+
+bool HostManager::findByIdentifier(const juce::String& identifier, PluginEntry& out) const {
+  if (identifier.isEmpty())
+    return false;
+  juce::ScopedLock lock(lock_);
+  if (auto desc = knownPlugins_.getTypeForIdentifierString(identifier)) {
+    out = entryFromDescription(*desc);
+    return true;
+  }
+  return false;
+}
+
+std::unique_ptr<juce::AudioPluginInstance> HostManager::createInstance(
+    const PluginEntry& entry, double sampleRate, int maxBlockSize, juce::String& outError) {
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  juce::PluginDescription desc;
+  bool haveDesc = false;
+
+  {
+    juce::ScopedLock lock(lock_);
+    if (auto found = knownPlugins_.getTypeForIdentifierString(entry.identifier)) {
+      desc = *found;
+      haveDesc = true;
+    }
+  }
+
+  if (!haveDesc)
+    haveDesc = descriptionFromXml(entry.pluginXml, desc);
+
+  if (!haveDesc) {
+    outError = "Plugin description not found for " + entry.name;
+    return nullptr;
+  }
+
+  if (desc.fileOrIdentifier.isNotEmpty() && !juce::File(desc.fileOrIdentifier).exists()) {
+    outError = "Plugin file missing: " + desc.fileOrIdentifier;
+    return nullptr;
+  }
+
+  std::unique_ptr<juce::AudioPluginInstance> instance;
+  try {
+    instance = formatManager_.createPluginInstance(
+        desc, sampleRate > 0.0 ? sampleRate : 48000.0, juce::jmax(1, maxBlockSize), outError);
+  } catch (const std::exception& e) {
+    outError = juce::String("Exception loading plugin: ") + e.what();
+    return nullptr;
+  } catch (...) {
+    outError = "Unknown error loading plugin";
+    return nullptr;
+  }
+
+  if (instance == nullptr) {
+    if (outError.isEmpty())
+      outError = "Failed to instantiate " + desc.name;
+    return nullptr;
+  }
+
+  configurePreferredBuses(*instance);
+  instance->setRateAndBufferSizeDetails(sampleRate > 0.0 ? sampleRate : 48000.0,
+                                        juce::jmax(1, maxBlockSize));
+  instance->prepareToPlay(sampleRate > 0.0 ? sampleRate : 48000.0, juce::jmax(1, maxBlockSize));
+
+  juce::Logger::writeToLog(
+      "[VST3] Loaded '" + instance->getName() + "' (" +
+      juce::String(instance->getTotalNumInputChannels()) + "in/" +
+      juce::String(instance->getTotalNumOutputChannels()) + "out, latency=" +
+      juce::String(instance->getLatencySamples()) + " samples)");
+
+  return instance;
+#else
+  juce::ignoreUnused(entry, sampleRate, maxBlockSize);
+  outError = "VST3 hosting is not enabled in this build";
+  return nullptr;
+#endif
+}
+
+std::unique_ptr<juce::AudioPluginInstance> HostManager::createInstanceByIdentifier(
+    const juce::String& identifier, const juce::String& fallbackXml,
+    const juce::String& fallbackFilePath, double sampleRate, int maxBlockSize,
+    bool& outMissing, juce::String& outError) {
+  outMissing = false;
+  outError.clear();
+
+  PluginEntry entry;
+  if (findByIdentifier(identifier, entry)) {
+    if (entry.filePath.isNotEmpty() && !juce::File(entry.filePath).exists()) {
+      outMissing = true;
+      outError = "Plugin file not found: " + entry.filePath;
+      return nullptr;
+    }
+    return createInstance(entry, sampleRate, maxBlockSize, outError);
+  }
+
+  // Fallback to persisted description XML (works even if the plugin cache was
+  // cleared, as long as the .vst3 bundle still exists on disk).
+  juce::PluginDescription desc;
+  if (descriptionFromXml(fallbackXml, desc)) {
+    if (desc.fileOrIdentifier.isNotEmpty() && !juce::File(desc.fileOrIdentifier).exists()) {
+      outMissing = true;
+      outError = "Plugin file not found: " + desc.fileOrIdentifier;
+      return nullptr;
+    }
+    entry = entryFromDescription(desc);
+    return createInstance(entry, sampleRate, maxBlockSize, outError);
+  }
+
+  // Final fallback: scan the saved file path directly.
+  if (fallbackFilePath.isNotEmpty()) {
+    const juce::File file(fallbackFilePath);
+    if (!file.exists()) {
+      outMissing = true;
+      outError = "Plugin file not found: " + fallbackFilePath;
+      return nullptr;
+    }
+    std::vector<PluginEntry> scanned;
+    if (scanFile(file, &scanned) && !scanned.empty()) {
+      for (const auto& candidate : scanned) {
+        if (candidate.identifier == identifier)
+          return createInstance(candidate, sampleRate, maxBlockSize, outError);
+      }
+      return createInstance(scanned[0], sampleRate, maxBlockSize, outError);
+    }
+  }
+
+  outMissing = true;
+  outError = "Plugin not found: " + identifier;
+  return nullptr;
+}
+
+bool HostManager::openEditor(const std::string& blockId, const juce::String& title,
+                             juce::AudioPluginInstance* instance,
+                             std::function<void()> onClose) {
+  if (instance == nullptr)
+    return false;
+
+  auto existing = editorWindows_.find(blockId);
+  if (existing != editorWindows_.end()) {
+    existing->second->setVisible(true);
+    existing->second->toFront(true);
+    return true;
+  }
+
+  juce::AudioProcessorEditor* editor = nullptr;
+  if (instance->hasEditor())
+    editor = instance->createEditorIfNeeded();
+  if (editor == nullptr)
+    editor = new juce::GenericAudioProcessorEditor(*instance);
+
+  if (instance != nullptr) {
+    juce::PluginDescription desc;
+    instance->fillInPluginDescription(desc);
+    const juce::String identifier = desc.createIdentifierString();
+    if (identifier.isNotEmpty() && !hasThumbnail(identifier)) {
+      if (editor != nullptr) {
+        juce::MessageManager::callAsync([this, identifier, editorPtr = juce::Component::SafePointer<juce::Component>(editor)] {
+          if (editorPtr != nullptr && !hasThumbnail(identifier)) {
+            juce::Image snap = editorPtr->createComponentSnapshot(editorPtr->getLocalBounds());
+            if (!snap.isNull() && snap.getWidth() > 0 && snap.getHeight() > 0) {
+              bool blank = true;
+              const int w = snap.getWidth();
+              const int h = snap.getHeight();
+              juce::Colour first = snap.getPixelAt(0, 0);
+              for (int y = 0; y < h; y += std::max(1, h / 10)) {
+                for (int x = 0; x < w; x += std::max(1, w / 10)) {
+                  if (snap.getPixelAt(x, y) != first) {
+                    blank = false;
+                    break;
+                  }
+                }
+                if (!blank) break;
+              }
+              if (!blank) {
+                saveThumbnail(identifier, snap);
+              }
+            }
+          }
+        });
+      }
+    }
+  }
+
+  auto window = std::make_unique<EditorWindow>(title, editor, [this, blockId, onClose] {
+    juce::MessageManager::callAsync([this, blockId, onClose] {
+      closeEditor(blockId);
+      if (onClose)
+        onClose();
+    });
+  });
+  editorWindows_[blockId] = std::move(window);
+  juce::Logger::writeToLog("[VST3] Opened editor for '" + title + "'");
+  return true;
+}
+
+juce::File HostManager::getThumbnailDir() {
+  return t3k::appdata::root().getChildFile("vst3-thumbnails");
+}
+
+juce::File HostManager::getThumbnailFile(const juce::String& identifier) {
+  const juce::String hex = juce::String::toHexString(identifier.toUTF8(), identifier.getNumBytesAsUTF8());
+  return getThumbnailDir().getChildFile(hex + ".png");
+}
+
+namespace {
+juce::Image resizeThumbnail(const juce::Image& src) {
+  if (src.isNull()) return {};
+  constexpr int kMaxDim = 320;
+  const int w = src.getWidth();
+  const int h = src.getHeight();
+  if (w <= kMaxDim && h <= kMaxDim) return src;
+  const double scale = std::min(static_cast<double>(kMaxDim) / w, static_cast<double>(kMaxDim) / h);
+  const int targetW = juce::jmax(1, juce::roundToInt(w * scale));
+  const int targetH = juce::jmax(1, juce::roundToInt(h * scale));
+  return src.rescaled(targetW, targetH, juce::Graphics::highResamplingQuality);
+}
+}  // namespace
+
+bool HostManager::hasThumbnail(const juce::String& identifier) const {
+  return getThumbnailFile(identifier).existsAsFile();
+}
+
+juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
+  const juce::File file = getThumbnailFile(identifier);
+  if (!file.existsAsFile())
+    return {};
+  return juce::ImageCache::getFromFile(file);
+}
+
+void HostManager::saveThumbnail(const juce::String& identifier, const juce::Image& image) {
+  if (image.isNull() || image.getWidth() <= 0 || image.getHeight() <= 0)
+    return;
+  const juce::Image thumb = resizeThumbnail(image);
+  const juce::File dir = getThumbnailDir();
+  if (!dir.isDirectory())
+    dir.createDirectory();
+  const juce::File file = getThumbnailFile(identifier);
+  juce::FileOutputStream out(file);
+  if (out.openedOk()) {
+    juce::PNGImageFormat png;
+    png.writeImageToStream(thumb, out);
+  }
+}
+
+void HostManager::deleteThumbnail(const juce::String& identifier) {
+  getThumbnailFile(identifier).deleteFile();
+}
+
+bool HostManager::closeEditor(const std::string& blockId) {
+  auto it = editorWindows_.find(blockId);
+  if (it == editorWindows_.end())
+    return false;
+  // Resetting the window destroys the editor component cleanly before any
+  // caller tears down the AudioPluginInstance.
+  editorWindows_.erase(it);
+  return true;
+}
+
+void HostManager::closeAllEditors() {
+  editorWindows_.clear();
+}
+
+bool HostManager::isEditorOpen(const std::string& blockId) const {
+  return editorWindows_.find(blockId) != editorWindows_.end();
+}
+
+}  // namespace t3k::vst3

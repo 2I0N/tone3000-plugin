@@ -207,6 +207,7 @@ void GalleryLane::adoptTile(std::unique_ptr<GalleryTile> tile) {
 void GalleryLane::wire(GalleryTile& tile) {
   if (auto* add = dynamic_cast<AddTile*>(&tile)) {
     add->onAdd = [this](const std::string& id) { if (onAdd) onAdd(id); };
+    add->onAddVst3 = [this](const std::string& id) { if (onAddVst3) onAddVst3(id); };
     add->onPaste = [this](const std::string& id) {
       if (onPaste) onPaste(indexOf(id));
     };

@@ -91,8 +91,17 @@ ChainView::ChainView(Services& services)
     auto& l = *(laneViews_[static_cast<size_t>(side)] = std::make_unique<GalleryLane>(services_, side));
     column_->addChildComponent(l);
     l.onOpen = [this](const std::string& id) { if (onOpenBlock) onOpenBlock(id); };
-    l.onSwap = [this, side](const std::string& id) { if (onSelectTone) onSelectTone(side, id); };
+    l.onSwap = [this, side](const std::string& id) {
+      if (const auto* item = services_.chain.state().findBlock(id); item != nullptr && item->isVst3()) {
+        if (onSelectVst3) onSelectVst3(side, id, true);
+      } else if (onSelectTone) {
+        onSelectTone(side, id);
+      }
+    };
     l.onAdd = [this, side](const std::string& id) { if (onSelectTone) onSelectTone(side, id); };
+    l.onAddVst3 = [this, side](const std::string& id) {
+      if (onSelectVst3) onSelectVst3(side, id, false);
+    };
     l.onPaste = [this, side](int index) { services_.chain.pasteBlock(side, index); };
     l.onSetBranch = [this, side](const std::string& after) {
       const bool keyboard = routingFocused();

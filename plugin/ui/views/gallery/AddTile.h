@@ -22,6 +22,7 @@ public:
   void setCanPaste(bool canPaste);
 
   std::function<void(const std::string& insertBlockId)> onAdd;
+  std::function<void(const std::string& insertBlockId)> onAddVst3;
   std::function<void(const std::string& insertBlockId)> onPaste;
 
   void paint(juce::Graphics& g) override;

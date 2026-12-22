@@ -91,6 +91,7 @@ juce::var TONE3000Processor::savePreset(const juce::String& rawName) {
 
   {
     juce::ScopedLock lock(chainMutex);
+    captureVst3StatesUnderLock();
     preset.appendChild(captureChainSnapshot(true), nullptr);
   }
 

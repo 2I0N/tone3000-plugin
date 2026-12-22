@@ -1,0 +1,141 @@
+#pragma once
+
+#include <juce_audio_processors/juce_audio_processors.h>
+#include <juce_core/juce_core.h>
+#include <juce_gui_basics/juce_gui_basics.h>
+
+#include <atomic>
+#include <functional>
+#include <map>
+#include <memory>
+#include <vector>
+#include <unordered_set>
+
+namespace t3k::vst3 {
+
+struct PluginEntry {
+  juce::String identifier;
+  juce::String name;
+  juce::String manufacturer;
+  juce::String version;
+  juce::String category;
+  juce::String filePath;
+  juce::String pluginXml;
+  bool isInstrument{false};
+  bool isFavorite{false};
+  bool hasThumbnail{false};
+
+  juce::var toVar() const;
+};
+
+struct ScanState {
+  bool scanning{false};
+  float progress{0.0f};
+  int foundCount{0};
+  int failedCount{0};
+  juce::String currentPlugin;
+  juce::String lastError;
+  juce::Array<juce::var> customFolders;
+};
+
+// Manages VST3 plugin discovery, caching, instantiation, and native editor
+// windows. Message-thread API unless noted otherwise.
+class HostManager {
+public:
+  HostManager();
+  ~HostManager();
+
+  // Plugin list persistence (t3k::appdata::root() / "vst3-plugins.xml").
+  static juce::File getPluginListFile();
+  static juce::File getSettingsFile();
+  void loadPluginList();
+  void savePluginList() const;
+
+  // Custom search folders added by the user (in addition to OS defaults).
+  juce::StringArray getCustomFolders() const;
+  bool addCustomFolder(const juce::File& folder);
+  bool removeCustomFolder(const juce::File& folder);
+  juce::FileSearchPath getSearchPath() const;
+
+  // Favorites management
+  std::vector<juce::String> getFavorites() const;
+  bool isFavorite(const juce::String& identifier) const;
+  void setFavorite(const juce::String& identifier, bool favorite);
+
+  // Thumbnails management
+  static juce::File getThumbnailDir();
+  static juce::File getThumbnailFile(const juce::String& identifier);
+  bool hasThumbnail(const juce::String& identifier) const;
+  juce::Image getThumbnail(const juce::String& identifier) const;
+  void saveThumbnail(const juce::String& identifier, const juce::Image& image);
+  void deleteThumbnail(const juce::String& identifier);
+
+  // Async scanning of VST3 search paths. Progress updates are safe to poll
+  // via getScanState().
+  void startScan(std::function<void()> onChanged = nullptr);
+  void cancelScan();
+  bool isScanning() const { return scanning_.load(); }
+  ScanState getScanState() const;
+
+  // Synchronous scan of a single .vst3 bundle/file (useful for tests or
+  // direct loading of a file outside the cached list).
+  bool scanFile(const juce::File& vst3File, std::vector<PluginEntry>* outEntries = nullptr);
+
+  // Discovered plugins (sorted by name, effects only by default).
+  std::vector<PluginEntry> getPlugins(bool effectsOnly = true) const;
+  juce::var getPluginsVar(bool effectsOnly = true) const;
+  bool findByIdentifier(const juce::String& identifier, PluginEntry& out) const;
+
+  // Instantiate a hosted VST3 plugin. Caller takes ownership and must close any
+  // open editor window and destroy the instance on the message thread (never
+  // on the audio thread).
+  std::unique_ptr<juce::AudioPluginInstance> createInstance(
+      const PluginEntry& entry, double sampleRate, int maxBlockSize, juce::String& outError);
+
+  std::unique_ptr<juce::AudioPluginInstance> createInstanceByIdentifier(
+      const juce::String& identifier, const juce::String& fallbackXml,
+      const juce::String& fallbackFilePath, double sampleRate, int maxBlockSize,
+      bool& outMissing, juce::String& outError);
+
+  // Native editor window management (message thread).
+  bool openEditor(const std::string& blockId, const juce::String& title,
+                  juce::AudioPluginInstance* instance, std::function<void()> onClose = nullptr);
+  bool closeEditor(const std::string& blockId);
+  void closeAllEditors();
+  bool isEditorOpen(const std::string& blockId) const;
+
+  // Parse a serialized PluginDescription XML string.
+  static bool descriptionFromXml(const juce::String& xmlString, juce::PluginDescription& out);
+  static juce::String descriptionToXml(const juce::PluginDescription& desc);
+  static PluginEntry entryFromDescription(const juce::PluginDescription& desc);
+
+private:
+  class ScanThread;
+  class EditorWindow;
+
+  void loadCustomFolders();
+  void saveCustomFolders() const;
+  void loadFavorites();
+  void saveFavorites() const;
+
+  mutable juce::CriticalSection lock_;
+  juce::AudioPluginFormatManager formatManager_;
+  juce::KnownPluginList knownPlugins_;
+  juce::StringArray customFolders_;
+  std::unordered_set<juce::String> favoriteIdentifiers_;
+
+  std::atomic<bool> scanning_{false};
+  std::atomic<bool> cancelRequested_{false};
+  float scanProgress_{0.0f};
+  int scanFoundCount_{0};
+  int scanFailedCount_{0};
+  juce::String scanCurrentPlugin_;
+  juce::String scanLastError_;
+
+  std::unique_ptr<ScanThread> scanThread_;
+  std::map<std::string, std::unique_ptr<EditorWindow>> editorWindows_;
+
+  JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HostManager)
+};
+
+}  // namespace t3k::vst3

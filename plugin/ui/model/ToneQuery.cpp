@@ -29,6 +29,7 @@ const char* sortLabel(ToneSort sort) {
     case ToneSort::popular: return "Popular";
     case ToneSort::newest: return "Newest";
     case ToneSort::oldest: return "Oldest";
+    case ToneSort::favorites: return "Favorites";
   }
   return "";
 }
@@ -40,6 +41,7 @@ const char* sortId(ToneSort sort) {
     case ToneSort::popular: return "downloads-all-time";
     case ToneSort::newest: return "newest";
     case ToneSort::oldest: return "oldest";
+    case ToneSort::favorites: return "favorites";
   }
   return "";
 }

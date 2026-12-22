@@ -25,9 +25,9 @@ const char* profileEndpoint(Profile profile);
 
 // The Sort chip's options, in menu order. Best match is only offered (and
 // only the API default) while there is search text.
-enum class ToneSort { bestMatch, trending, popular, newest, oldest };
+enum class ToneSort { bestMatch, trending, popular, newest, oldest, favorites };
 inline constexpr ToneSort kToneSorts[] = {ToneSort::bestMatch, ToneSort::trending, ToneSort::popular,
-                                          ToneSort::newest, ToneSort::oldest};
+                                          ToneSort::newest, ToneSort::oldest, ToneSort::favorites};
 // "Best match", "Trending", "Popular", "Newest", "Oldest".
 const char* sortLabel(ToneSort sort);
 // The API's TonesSort value.

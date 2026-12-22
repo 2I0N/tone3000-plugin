@@ -27,10 +27,13 @@ void AddTile::open() {
 }
 
 std::vector<ContextMenu::Item> AddTile::menuItems() {
-  std::vector<ContextMenu::Item> items{
-      {"Paste", Icon::ClipboardPaste, help::Key::pasteBlock,
-       [this] { if (onPaste) onPaste(blockId()); }, /*disabled=*/!canPaste_},
-  };
+  std::vector<ContextMenu::Item> items;
+  if (services().chain.state().vst3HostingEnabled) {
+    items.push_back({"Add VST3 Effect...", Icon::PlusCircle, help::Key::addTile,
+                     [this] { if (onAddVst3) onAddVst3(blockId()); }});
+  }
+  items.push_back({"Paste", Icon::ClipboardPaste, help::Key::pasteBlock,
+                   [this] { if (onPaste) onPaste(blockId()); }, /*disabled=*/!canPaste_});
   for (auto& item : localLoadItems()) items.push_back(std::move(item));
   return items;
 }

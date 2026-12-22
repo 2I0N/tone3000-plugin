@@ -123,7 +123,9 @@ ToneBrowser::ToneBrowser(Services& services)
   // Back to the page this screen was left on, so long as it is the same
   // kind of page (a signed-in search page, or the signed-out trending feed);
   // a fresh visit, or one across a sign-in / out, fetches.
-  if (state_.result && state_.resultIsTrending == signedOut() && !authPending()) {
+  if (state_.query.gear == "vst3") {
+    fetchVst3();
+  } else if (state_.result && state_.resultIsTrending == signedOut() && !authPending()) {
     loading_ = false;
     rebuildCards();
     rebuildBody();
@@ -174,6 +176,17 @@ void ToneBrowser::fetch() {
   // so we don't yet know whether to render the gate or fetch. Keep the
   // loading state; authFlowChanged reruns this once it clears.
   if (authPending()) return;
+
+  if (state_.query.gear != "vst3" && state_.query.sort == ToneSort::favorites)
+    state_.query.sort.reset();
+
+  if (state_.query.gear == "vst3") {
+    cards_.clear();
+    fetchVst3();
+    return;
+  }
+  vst3Cards_.clear();
+  content_->removeAllChildren();
 
   // Signed out: the trending preview (a search would only fail with
   // not_authenticated and trip the client's re-auth callback).
@@ -350,6 +363,7 @@ const char* ToneBrowser::emptyCopy() const {
 // Children
 void ToneBrowser::rebuildCards() {
   cards_.clear();
+  if (state_.query.gear == "vst3") return;
   if (!state_.result) return;
   for (const auto& tone : state_.result->data) {
     auto card = std::make_unique<ToneCard>(services_.images, services_.meters, tone);
@@ -491,6 +505,9 @@ void ToneBrowser::layoutBody() {
   const int colW = std::min(juce::roundToInt(kColumnWidth * zoom()), w);
   const int colX = (w - colW) / 2;
   int y = 0;
+
+  paginator_.setVisible(state_.query.gear != "vst3");
+
   if (search_.isVisible() || audioField_.isVisible()) {
     y += kHeaderGap;
     search_.setBounds(colX, y, colW, kSearchHeight);
@@ -515,15 +532,33 @@ void ToneBrowser::layoutBody() {
   layoutContent();
 }
 
-// Scrolled cards fade out under the filter row and the paginator instead
-// of clipping at them; each band shows only while there is more that way.
-void ToneBrowser::paintScrollFades(juce::Graphics& g) {
-  const int viewY = scroller_->getViewPositionY();
-  paint::scrollFades(g, scroller_->getBounds().toFloat(), kScrollFade, viewY > 0,
-                     viewY + scroller_->getViewHeight() < content_->getHeight(), juce::Colours::black);
-}
-
 void ToneBrowser::layoutContent() {
+  if (state_.query.gear == "vst3") {
+    const int w = scroller_->getWidth();
+    if (w <= 0) return;
+    const int colW = std::min(juce::roundToInt(kColumnWidth * zoom()), w);
+    const int colX = (w - colW) / 2;
+    int y = kContentPadTop;
+    const size_t cols = colW >= 3 * kMinCardWidth + 2 * kGridGap ? 3 : 2;
+    const int cardW = (colW - static_cast<int>(cols - 1) * kGridGap) / static_cast<int>(cols);
+    float rowY = static_cast<float>(y);
+    for (size_t i = 0; i < vst3Cards_.size(); i += cols) {
+      const size_t end = std::min(i + cols, vst3Cards_.size());
+      float rowH = 0;
+      for (size_t j = i; j < end; ++j) rowH = std::max(rowH, vst3Cards_[j]->contentHeightFor(cardW));
+      const int top = juce::roundToInt(rowY), bottom = juce::roundToInt(rowY + rowH);
+      for (size_t j = i; j < end; ++j) {
+        vst3Cards_[j]->setContentHeight(rowH);
+        vst3Cards_[j]->setBounds(colX + static_cast<int>(j - i) * (cardW + kGridGap), top, cardW, bottom - top);
+      }
+      rowY += rowH + kGridGap;
+    }
+    y = juce::roundToInt(rowY - kGridGap) + kContentPadBottom;
+    content_->setSize(w, std::max(y, scroller_->getHeight()));
+    content_->repaint();
+    return;
+  }
+
   const int w = scroller_->getWidth();
   if (w <= 0) return;
   const int colW = std::min(juce::roundToInt(kColumnWidth * zoom()), w);
@@ -537,11 +572,8 @@ void ToneBrowser::layoutContent() {
     y += line;
   }
 
-  // Tone grid / empty state / prompt.
   y += kContentPadTop;
   if (bodyPrompt_) {
-    // The sign-in page's prompt sits in the middle of the body (the
-    // mockup centres it); the error prompt tops the column as the cards do.
     const int promptH = bodyPrompt_->heightFor(colW);
     if (signInPage_) y = std::max(y, (scroller_->getHeight() - promptH) / 2);
     bodyPrompt_->setBounds(colX, y, colW, promptH);
@@ -553,12 +585,27 @@ void ToneBrowser::layoutContent() {
     const int line = Fonts::normalLineHeight(kEmptyPx);
     content_->emptyBox = {colX + kEmptyPadX, y + kEmptyPadY, colW - 2 * kEmptyPadX, line};
     y += kEmptyPadY + line + kEmptyPadY;
+  } else if (state_.query.gear == "vst3") {
+    if (!vst3Cards_.empty()) {
+      const int gridTop = y;
+      const size_t cols = colW >= 3 * kMinCardWidth + 2 * kGridGap ? 3 : 2;
+      const int cardW = (colW - static_cast<int>(cols - 1) * kGridGap) / static_cast<int>(cols);
+      float rowY = static_cast<float>(y);
+      for (size_t i = 0; i < vst3Cards_.size(); i += cols) {
+        const size_t end = std::min(i + cols, vst3Cards_.size());
+        float rowH = 0;
+        for (size_t j = i; j < end; ++j) rowH = std::max(rowH, vst3Cards_[j]->contentHeightFor(cardW));
+        const int top = juce::roundToInt(rowY), bottom = juce::roundToInt(rowY + rowH);
+        for (size_t j = i; j < end; ++j) {
+          vst3Cards_[j]->setContentHeight(rowH);
+          vst3Cards_[j]->setBounds(colX + static_cast<int>(j - i) * (cardW + kGridGap), top, cardW, bottom - top);
+        }
+        rowY += rowH + kGridGap;
+      }
+      y = juce::roundToInt(rowY - kGridGap);
+      if (gridBusy_) gridBusy_->setBounds(colX, gridTop, colW, y - gridTop);
+    }
   } else if (!cards_.empty() && cards_.front()->isVisible()) {
-    // Two columns of cards that widen with the window, three once three fit
-    // at kMinCardWidth. Grid rows are as tall as their tallest card,
-    // fractionally (a wrapped 14px title is 36.4px): the rows accumulate at
-    // that precision and each card's edges snap where they land, as the CSS
-    // grid does.
     const int gridTop = y;
     const size_t cols = colW >= 3 * kMinCardWidth + 2 * kGridGap ? 3 : 2;
     const int cardW = (colW - static_cast<int>(cols - 1) * kGridGap) / static_cast<int>(cols);
@@ -578,8 +625,6 @@ void ToneBrowser::layoutContent() {
     if (gridBusy_) gridBusy_->setBounds(colX, gridTop, colW, y - gridTop);
   }
 
-  // The preview's CTA under the list (its own padding parts it from the
-  // last row).
   if (footerPrompt_) {
     footerPrompt_->setBounds(colX, y, colW, footerPrompt_->heightFor(colW));
     y += footerPrompt_->getHeight();
@@ -589,5 +634,87 @@ void ToneBrowser::layoutContent() {
   content_->setSize(w, std::max(y, scroller_->getHeight()));
   content_->repaint();
 }
+
+void ToneBrowser::paintScrollFades(juce::Graphics& g) {
+  if (state_.query.gear == "vst3") return;
+  const int viewY = scroller_->getViewPositionY();
+  paint::scrollFades(g, scroller_->getBounds().toFloat(), kScrollFade, viewY > 0,
+                     viewY + scroller_->getViewHeight() < content_->getHeight(), juce::Colours::black);
+}
+
+void ToneBrowser::fetchVst3() {
+  loading_ = false;
+  error_ = false;
+  rebuildVst3Cards();
+  rebuildBody();
+  scroller_->setViewPosition(0, 0);
+  help::announce(juce::String(vst3Cards_.size()) + " VST3 plugins");
+}
+
+void ToneBrowser::rebuildVst3Cards() {
+  content_->removeAllChildren();
+  content_->addChildComponent(dots_);
+  vst3Cards_.clear();
+  if (state_.query.gear != "vst3") return;
+
+  const auto listVar = services_.backend.getVst3PluginList();
+  const auto q = search_.text().trim().toLowerCase();
+  std::vector<Vst3Card::PluginData> entries;
+  if (const auto* arr = listVar.getArray()) {
+    for (const auto& entry : *arr) {
+      if (!entry.isObject()) continue;
+      Vst3Card::PluginData data;
+      data.identifier = entry["identifier"].toString();
+      data.name = entry["name"].toString();
+      data.manufacturer = entry["manufacturer"].toString();
+      data.category = entry["category"].toString();
+      data.version = entry["version"].toString();
+      data.filePath = entry["filePath"].toString();
+      data.isFavorite = static_cast<bool>(entry["isFavorite"]);
+      data.hasThumbnail = static_cast<bool>(entry["hasThumbnail"]);
+      if (data.hasThumbnail)
+        data.thumbnail = services_.backend.getVst3Thumbnail(data.identifier);
+
+      if (q.isNotEmpty() && !data.name.toLowerCase().contains(q) &&
+          !data.manufacturer.toLowerCase().contains(q) && !data.category.toLowerCase().contains(q))
+        continue;
+      entries.push_back(std::move(data));
+    }
+  }
+
+  if (state_.query.effectiveSort() == ToneSort::favorites) {
+    std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+      if (a.isFavorite != b.isFavorite)
+        return a.isFavorite > b.isFavorite;
+      return false;
+    });
+  }
+
+  for (const auto& data : entries) {
+    auto card = std::make_unique<Vst3Card>(data);
+    card->onFavoriteToggle = [this, id = data.identifier](bool favorite) {
+      services_.backend.setVst3Favorite(id, favorite);
+      rebuildVst3Cards();
+      layoutContent();
+    };
+    card->onDeleteThumbnail = [this, id = data.identifier] {
+      services_.backend.deleteVst3Thumbnail(id);
+      rebuildVst3Cards();
+      layoutContent();
+    };
+    card->onClickAction = [this, id = data.identifier, cardPtr = card.get()] {
+      if (loading_) return;
+      loading_ = true;
+      cardPtr->setLoading(true);
+      juce::MessageManager::callAsync([this, id] {
+        services_.loadFlow.selectVst3(id);
+      });
+    };
+    content_->addAndMakeVisible(*card);
+    vst3Cards_.push_back(std::move(card));
+  }
+}
+
+
 
 }  // namespace t3k::ui

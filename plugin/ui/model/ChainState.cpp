@@ -171,6 +171,12 @@ ChainItem parseItem(const juce::var& v) {
   item.irImage = irImageFromString(str(v, "irImage"));
   item.inputLevelDbu = optNum(v, "inputLevelDbu");
   item.outputLevelDbu = optNum(v, "outputLevelDbu");
+  item.vst3Identifier = str(v, "vst3Identifier");
+  item.vst3Missing = boolean(v, "vst3Missing", false);
+  item.vst3Error = str(v, "vst3Error");
+  item.vst3EditorOpen = boolean(v, "vst3EditorOpen", false);
+  item.vst3LatencySamples = integer(v, "vst3LatencySamples", 0);
+  item.vst3HasEditor = boolean(v, "vst3HasEditor", false);
   item.params = parseParams(v["params"]);
   return item;
 }
@@ -203,6 +209,7 @@ ChainState ChainState::parse(const juce::var& v) {
   s.namSlimSizeDefault = num(v, "namSlimSizeDefault", 0);
   s.multiCore = boolean(v, "multiCore", true);
   s.sampleRate = num(v, "sampleRate", 48000);
+  s.vst3HostingEnabled = boolean(v, "vst3HostingEnabled", false);
   s.chain = list<ChainItem>(v, "chain", parseItem);
   if (v["chainRight"].isArray())
     s.chainRight = list<ChainItem>(v, "chainRight", parseItem);

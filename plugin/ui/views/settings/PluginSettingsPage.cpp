@@ -132,6 +132,16 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
       midi_("MIDI Mapping",
             "Control the plugin from pedals and knobs. Mappings are saved with the plugin and work in your DAW too."),
       midiSection_(services),
+      vst3ScanRow_("Scan Plugins", "Scan your system for installed VST3 effect plugins."),
+      vst3ScanBtn_("Scan", FormButton::cta()),
+      vst3ScanBox_(vst3ScanBtn_, static_cast<float>(vst3ScanBtn_.preferredHeight())),
+      vst3Status_("", form::kSmallPx, theme::kSubtle),
+      vst3FoldersRow_("Search Folders", "Custom VST3 plugin search folders."),
+      vst3AddFolderBtn_("Add...", FormButton::text(form::kBodyPx, false, theme::kLinkBlue)),
+      vst3AddFolderBox_(vst3AddFolderBtn_, static_cast<float>(vst3AddFolderBtn_.preferredHeight())),
+      vst3FoldersList_("", form::kSmallPx, theme::kSubtle),
+      vst3ListRow_("Detected Plugins", "List of cached VST3 effects."),
+      vst3PluginListText_("", form::kSmallPx, theme::kSubtle),
       presets_("Presets",
                "Export your presets, with their NAM and IR files, to a ZIP file as a backup or to move them to "
                "another device. Import adds the presets in a ZIP, or preset files, to yours."),
@@ -202,6 +212,22 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
   // Multi-core.
   multiCore_.onChange = [this](bool on) { services_.chain.setMultiCore(on); };
   add(processing_, multiCore_);
+
+  // VST3 Plugins
+  vst3ScanRow_.content().add(vst3ScanBox_);
+  vst3ScanRow_.content().add(vst3Status_);
+  vst3ScanBtn_.onClick = [this] { triggerVst3Scan(); };
+  add(vst3Group_, vst3ScanRow_);
+
+  vst3FoldersRow_.content().add(vst3AddFolderBox_);
+  vst3FoldersRow_.content().add(vst3FoldersList_);
+  vst3AddFolderBtn_.onClick = [this] { addVst3Folder(); };
+  add(vst3Group_, vst3FoldersRow_);
+
+  vst3ListRow_.content().add(vst3PluginListText_);
+  add(vst3Group_, vst3ListRow_);
+
+  refreshVst3List();
 
   // MIDI Mapping.
   midi_.setInlineLabel();
@@ -431,6 +457,79 @@ void PluginSettingsPage::showLogStatus(const juce::String& status) {
   logStatus_.setText(status);
   diagnostics_.content().setShown(logStatus_, true);
   logStatusClear_.start(kLogStatusMs, [this] { diagnostics_.content().setShown(logStatus_, false); });
+}
+
+void PluginSettingsPage::triggerVst3Scan() {
+  if (vst3Scanning_) {
+    services_.backend.cancelVst3Scan();
+    vst3ScanBtn_.setLabel("Stopping...");
+    vst3ScanBtn_.setEnabled(false);
+    return;
+  }
+  services_.backend.startVst3Scan();
+  vst3Scanning_ = true;
+  vst3ScanBtn_.setLabel("Cancel");
+  startTimerHz(10);
+}
+
+void PluginSettingsPage::addVst3Folder() {
+  vst3FolderChooser_ = std::make_unique<juce::FileChooser>(
+      "Select VST3 Plugin Folder", juce::File("C:\\Program Files\\Common Files\\VST3"));
+  const auto flags =
+      juce::FileBrowserComponent::openMode | juce::FileBrowserComponent::canSelectDirectories;
+  vst3FolderChooser_->launchAsync(flags, [this](const juce::FileChooser& chooser) {
+    const auto dir = chooser.getResult();
+    if (dir.isDirectory()) {
+      services_.backend.addVst3SearchFolder(dir);
+      refreshVst3List();
+      if (!vst3Scanning_)
+        triggerVst3Scan();
+    }
+  });
+}
+
+void PluginSettingsPage::refreshVst3List() {
+  const auto listVar = services_.backend.getVst3PluginList();
+  int count = 0;
+  juce::String summary;
+  if (const auto* arr = listVar.getArray()) {
+    count = arr->size();
+    for (int i = 0; i < juce::jmin(count, 30); ++i) {
+      const auto& entry = (*arr)[i];
+      if (!entry.isObject()) continue;
+      juce::String name = entry["name"].toString();
+      juce::String mfr = entry["manufacturer"].toString();
+      if (summary.isNotEmpty()) summary += "\n";
+      summary += "• " + name + (mfr.isNotEmpty() ? " (" + mfr + ")" : "");
+    }
+    if (count > 30) summary += "\n... and " + juce::String(count - 30) + " more plugins.";
+  }
+  vst3Status_.setText(count == 0 ? "No VST3 plugins found yet. Click Scan." : juce::String(count) + " VST3 plugins detected.");
+  vst3PluginListText_.setText(summary.isNotEmpty() ? summary : "No plugins cached.");
+}
+
+void PluginSettingsPage::timerCallback() {
+  const auto state = services_.backend.getVst3ScanState();
+  if (!state.isObject()) {
+    stopTimer();
+    return;
+  }
+  const bool scanning = static_cast<bool>(state["scanning"]);
+  const float progress = static_cast<float>(state["progress"]);
+  const int found = static_cast<int>(state["foundCount"]);
+  const juce::String current = state["currentPlugin"].toString();
+
+  if (scanning) {
+    int pct = juce::roundToInt(progress * 100.0f);
+    vst3Status_.setText("Scanning... " + juce::String(pct) + "% (" + juce::String(found) + " found)" +
+                        (current.isNotEmpty() ? " — " + current : ""));
+  } else {
+    stopTimer();
+    vst3Scanning_ = false;
+    vst3ScanBtn_.setLabel("Scan");
+    vst3ScanBtn_.setEnabled(true);
+    refreshVst3List();
+  }
 }
 
 }  // namespace t3k::ui

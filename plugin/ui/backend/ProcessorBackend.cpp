@@ -291,6 +291,47 @@ void ProcessorBackend::startAutoOffset() { processor_.startAutoOffset(); }
 void ProcessorBackend::cancelAutoOffset() { processor_.cancelAutoOffset(); }
 juce::var ProcessorBackend::pollAutoOffset() { return processor_.pollAutoOffset(); }
 
+// Native VST3 effect hosting
+juce::var ProcessorBackend::getVst3PluginList() { return processor_.getVst3PluginList(); }
+void ProcessorBackend::startVst3Scan() { processor_.startVst3Scan(); }
+void ProcessorBackend::cancelVst3Scan() { processor_.cancelVst3Scan(); }
+juce::var ProcessorBackend::getVst3ScanState() { return processor_.getVst3ScanState(); }
+bool ProcessorBackend::addVst3SearchFolder(const juce::File& folder) {
+  return processor_.addVst3SearchFolder(folder);
+}
+bool ProcessorBackend::removeVst3SearchFolder(const juce::File& folder) {
+  return processor_.removeVst3SearchFolder(folder);
+}
+
+void ProcessorBackend::setVst3Favorite(const juce::String& identifier, bool favorite) {
+  processor_.setVst3Favorite(identifier, favorite);
+}
+std::string ProcessorBackend::loadVst3Plugin(const juce::String& identifier,
+                                             const std::string& targetInsertId) {
+  return processor_.loadVst3Plugin(identifier, targetInsertId);
+}
+bool ProcessorBackend::swapVst3Plugin(const std::string& blockId,
+                                      const juce::String& identifier) {
+  return processor_.swapVst3Plugin(blockId, identifier);
+}
+bool ProcessorBackend::reloadVst3Plugin(const std::string& blockId) {
+  return processor_.reloadVst3Plugin(blockId);
+}
+bool ProcessorBackend::openVst3Editor(const std::string& blockId) {
+  return processor_.openVst3Editor(blockId);
+}
+bool ProcessorBackend::closeVst3Editor(const std::string& blockId) {
+  return processor_.closeVst3Editor(blockId);
+}
+
+juce::Image ProcessorBackend::getVst3Thumbnail(const juce::String& identifier) {
+  return processor_.getVst3Thumbnail(identifier);
+}
+
+void ProcessorBackend::deleteVst3Thumbnail(const juce::String& identifier) {
+  processor_.deleteVst3Thumbnail(identifier);
+}
+
 // Misc
 juce::String ProcessorBackend::pluginVersion() { return config::kPluginVersion; }
 juce::String ProcessorBackend::uniqueDeviceId() { return juce::SystemStats::getUniqueDeviceID(); }

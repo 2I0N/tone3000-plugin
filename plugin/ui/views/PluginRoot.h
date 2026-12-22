@@ -49,6 +49,7 @@
 #include "modals/AudioSearchModal.h"
 #include "modals/ConnectionModal.h"
 #include "modals/UpdateNotice.h"
+#include "modals/Vst3BrowserModal.h"
 #include "settings/SettingsScreen.h"
 #include "services/Services.h"
 #include "widgets/Accessible.h"
@@ -140,6 +141,8 @@ private:
   // browser is up and a session exists; its result goes to the browser.
   void openAudioSearch();
   void closeAudioSearch();
+  void openVst3Browser(const std::string& targetBlockId, bool isSwap);
+  void closeVst3Browser();
   // Manual screen-reader QA only (T3K_DIALOG_PREVIEW=1): sample dialogs.
   enum class DialogPreview { update, offline, insecure };
   bool previewDialogKey(const juce::KeyPress& key);

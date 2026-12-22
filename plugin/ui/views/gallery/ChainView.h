@@ -46,6 +46,8 @@ public:
   std::function<void(const std::string& blockId)> onOpenBlock;
   // Launch the Select flow: `insertBlockId` adds, a tone block's id swaps.
   std::function<void(ChainSide side, const std::string& targetBlockId)> onSelectTone;
+  // Open the VST3 browser: `targetBlockId` is an insert slot (add) or a VST3 block id (swap).
+  std::function<void(ChainSide side, const std::string& targetBlockId, bool isSwap)> onSelectVst3;
 
   // Keyboard focus to a block's tile, or the first control if it is gone.
   void focusTile(const std::string& blockId);

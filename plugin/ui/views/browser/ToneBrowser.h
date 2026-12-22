@@ -48,6 +48,7 @@
 #include "FilterBar.h"
 #include "Paginator.h"
 #include "ToneCard.h"
+#include "Vst3Card.h"
 #include "core/AsyncScope.h"
 #include "core/Design.h"
 #include "services/Services.h"
@@ -186,6 +187,10 @@ private:
   std::unique_ptr<BrowserPrompt> footerPrompt_;  // the preview's CTA under the cards
   LoadingDots dots_;
   Paginator paginator_;
+
+  std::vector<std::unique_ptr<Vst3Card>> vst3Cards_;
+  void fetchVst3();
+  void rebuildVst3Cards();
 };
 
 }  // namespace t3k::ui

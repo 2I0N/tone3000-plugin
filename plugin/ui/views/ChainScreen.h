@@ -27,6 +27,8 @@ public:
 
   // Launch the Select flow (add at an insert slot, or swap a tone block).
   std::function<void(ChainSide side, const std::string& targetBlockId)> onSelectTone;
+  // Open the VST3 browser (add at an insert slot, or swap a VST3 block).
+  std::function<void(ChainSide side, const std::string& targetBlockId, bool isSwap)> onSelectVst3;
 
   // Escape's Back: the open card's back arrow. False with no card open.
   bool back();

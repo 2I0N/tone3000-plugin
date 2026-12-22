@@ -36,6 +36,7 @@ const std::vector<GearFilter>& gearFilters() {
       {"amp-cab", "Amp + Cab", "Amplifier and speaker cabinet captured together."},
       {"amp", "Amp Head", "Amplifier without a speaker cabinet; typically followed by a cabinet tone or IR."},
       {"cab", "Cabinet", "Speaker cabinet tones and impulse responses, typically used after an amp head."},
+      {"vst3", "VST3", "Third-party VST3 effect plugins."},
       {"pedal", "Pedal", "Guitar effects pedal captures."},
       {"outboard", "Outboard", "External studio hardware captures."},
       {"space", "Spaces", "Room and reverberation impulse responses."},

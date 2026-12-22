@@ -32,6 +32,7 @@
 #include "StereoOffset.h"
 #include "PresetManager.h"
 #include "TunerDetector.h"
+#include "Vst3Host.h"
 
 class TONE3000Processor;
 
@@ -267,6 +268,27 @@ public:
                             ChainBlockType type);
   void switchModelInBackground(const std::string& blockId, int modelId, 
                                const juce::String& modelUrl, const juce::String& modelName);
+
+  // Native VST3 effect hosting (enabled on desktop builds; UI surfaces it in
+  // standalone mode to avoid recursive VST3-inside-VST3 hosting).
+  bool isVst3HostingEnabled() const;
+  t3k::vst3::HostManager* getVst3Host() const { return vst3Host_.get(); }
+  juce::var getVst3PluginList() const;
+  void startVst3Scan();
+  void cancelVst3Scan();
+  juce::var getVst3ScanState() const;
+  bool addVst3SearchFolder(const juce::File& folder);
+  bool removeVst3SearchFolder(const juce::File& folder);
+  void setVst3Favorite(const juce::String& identifier, bool favorite);
+  std::string loadVst3Plugin(const juce::String& identifier, const std::string& targetInsertId = {});
+  bool swapVst3Plugin(const std::string& blockId, const juce::String& identifier);
+  bool reloadVst3Plugin(const std::string& blockId);
+  bool openVst3Editor(const std::string& blockId);
+  bool closeVst3Editor(const std::string& blockId);
+  bool isVst3EditorOpen(const std::string& blockId) const;
+  juce::Image getVst3Thumbnail(const juce::String& identifier) const;
+  void deleteVst3Thumbnail(const juce::String& identifier);
+  int computeVst3LatencySamples() const;
 
   // Chain state for the UI. `knownRevision` is the last revision the caller
   // saw (-1 for "give me everything"); when the chain hasn't changed since,
@@ -1614,6 +1636,12 @@ private:
   // `cpu` field of getMeterLevels for the hint-bar readout.
   juce::AudioProcessLoadMeasurer loadMeasurer;
 
+  // Diagnostic counters (lock-free, RT-safe)
+  std::atomic<uint64_t> rtCallbackCount{0};
+  std::atomic<uint64_t> rtCallbackOverrunCount{0};
+  std::atomic<double> rtMaxCallbackDurationMs{0.0};
+  std::atomic<double> rtLastCallbackDurationMs{0.0};
+
   // Meter level tracking, per channel (mono sources report L == R).
   mutable std::atomic<float> inputMeterLevelL{-60.0f};
   mutable std::atomic<float> inputMeterLevelR{-60.0f};
@@ -1703,6 +1731,58 @@ private:
   // applies the mute stage, and writes the result to the parameters; see
   // the public startAutoOffset/pollAutoOffset above).
   AutoOffset autoOffset;
+
+  // Chain-domain latency compensation for parallel stereo lanes (Left vs Right)
+  // when one lane hosts a higher-latency VST3 effect than the other.
+  struct LaneDelayLine {
+    juce::AudioBuffer<float> buffer;
+    int writePos = 0;
+    int delaySamples = 0;
+    void prepare(int maxSamples) {
+      const int size = juce::jmax(1, maxSamples + 1);
+      if (buffer.getNumSamples() < size || buffer.getNumChannels() < 1)
+        buffer.setSize(1, size, false, true, true);
+      reset();
+    }
+    void reset() {
+      buffer.clear();
+      writePos = 0;
+    }
+    void setDelay(int samples) noexcept {
+      delaySamples = juce::jlimit(0, juce::jmax(0, buffer.getNumSamples() - 1), samples);
+    }
+    void process(float* data, int numSamples) noexcept {
+      if (delaySamples <= 0 || data == nullptr)
+        return;
+      auto* ring = buffer.getWritePointer(0);
+      const int size = buffer.getNumSamples();
+      for (int i = 0; i < numSamples; ++i) {
+        const float in = data[i];
+        int readPos = writePos - delaySamples;
+        if (readPos < 0)
+          readPos += size;
+        data[i] = ring[readPos];
+        ring[writePos] = in;
+        if (++writePos >= size)
+          writePos = 0;
+      }
+    }
+  };
+  static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
+  LaneDelayLine vst3CompDelayL;
+  LaneDelayLine vst3CompDelayR;
+
+  // Hosted VST3 manager (message thread).
+  std::unique_ptr<t3k::vst3::HostManager> vst3Host_;
+  void prepareVst3Block(ChainBlock& block);
+  void refreshVst3LatencyCompensation();
+  void attachVst3LatencyListener(ChainBlock& block);
+  void applyVst3MetadataToSummary(ChainBlock& block);
+  void queueVst3Restore(const std::string& blockId);
+  void captureVst3StatesUnderLock();
+  void closeAndReleaseVst3Block(std::unique_ptr<ChainBlock> block);
+  std::atomic<int> vst3TotalLatencyHostSamples{0};
+  std::atomic<bool> vst3RestorePending{false};
 
   // Post-chain image matrix gains (per-chain balance trim × constant-power
   // pan, or the mono fold; see imageMatrixGains in ImageGains.h), smoothed

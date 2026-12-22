@@ -41,6 +41,7 @@ public:
   // gate first. In stereo the active side follows the tapped lane, the
   // fallback for when the slot id goes stale mid-flow.
   void select(ChainSide side, const std::string& targetId);
+  void selectVst3(const juce::String& identifier);
   // Abandon the pending target (browser closed without picking, logout,
   // preset load), and with it whatever was auditioning there.
   void clearPendingTargets();

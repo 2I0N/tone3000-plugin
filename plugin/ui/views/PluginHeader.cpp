@@ -146,7 +146,8 @@ void PluginHeader::resized() {
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
-  x = place(stereo_, x) - kGroupGap;
+  x = place(stereo_, x) - kPairGap;
+  x -= (kGroupGap - kPairGap);
   tools_.fitToChildren();
   place(presetBar_, x);
 }

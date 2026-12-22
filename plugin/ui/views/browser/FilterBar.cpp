@@ -327,9 +327,12 @@ void FilterBar::openMenu(FilterChip& chip, FilterMenu::Picks picks, std::vector<
 
 void FilterBar::openSortMenu(FilterChip& chip) {
   std::vector<FilterMenu::Option> options;
-  for (const auto sort : kToneSorts)
+  for (const auto sort : kToneSorts) {
+    if (sort == ToneSort::favorites && query_.gear != "vst3")
+      continue;
     if (sort != ToneSort::bestMatch || query_.text.isNotEmpty())
       options.push_back({sortId(sort), sortLabel(sort), {}, {}});
+  }
   openMenu(chip, FilterMenu::Picks::single, std::move(options), {sortId(query_.effectiveSort())},
            [this](const juce::String& id) {
              for (const auto sort : kToneSorts)

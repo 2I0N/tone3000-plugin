@@ -81,6 +81,14 @@ std::string ChainStore::loadTone(const juce::String& toneJson, const std::string
   return run([&] { return backend_.loadTone(toneJson, targetInsertId); });
 }
 
+std::string ChainStore::loadVst3Plugin(const juce::String& identifier, const std::string& targetInsertId) {
+  return run([&] { return backend_.loadVst3Plugin(identifier, targetInsertId); });
+}
+
+bool ChainStore::swapVst3Plugin(const std::string& blockId, const juce::String& identifier) {
+  return run([&] { return backend_.swapVst3Plugin(blockId, identifier); });
+}
+
 juce::String ChainStore::loadLocalTonePath(const juce::File& source, const std::string& targetId) {
   return localLoadResult(run([&] { return backend_.loadLocalTonePath(source, targetId); }));
 }

@@ -128,6 +128,7 @@ struct ToneSummary {
   // Models this plugin loads: A2 for NAM, otherwise models_count.
   int catalogModelCount() const;
   bool isNam() const { return format.equalsIgnoreCase("nam"); }
+  bool isVst3() const { return format.equalsIgnoreCase("vst3"); }
   // A TONE3000 tone, with a page, counts and a creator: one loaded from the
   // catalog, or local files shown as the tone they match (ToneIdentity gives
   // them its id). `local` says where the models come from; this says what
@@ -149,9 +150,17 @@ struct ChainItem {
   IrImage irImage = IrImage::none;
   std::optional<double> inputLevelDbu;
   std::optional<double> outputLevelDbu;
+  // Hosted VST3 fields (format == "vst3").
+  juce::String vst3Identifier;
+  bool vst3Missing = false;
+  juce::String vst3Error;
+  bool vst3EditorOpen = false;
+  int vst3LatencySamples = 0;
+  bool vst3HasEditor = false;
   BlockParams params;
 
   bool isTone() const { return !isInsert; }
+  bool isVst3() const { return !isInsert && tone.isVst3(); }
 };
 
 struct PresetInfo {
@@ -204,6 +213,7 @@ struct ChainState {
   double namSlimSizeDefault = 0;
   bool multiCore = true;
   double sampleRate = 48000;
+  bool vst3HostingEnabled = false;
   std::vector<ChainItem> chain;
   std::optional<std::vector<ChainItem>> chainRight;
   // The shared lanes; each is empty unless its routing is set.

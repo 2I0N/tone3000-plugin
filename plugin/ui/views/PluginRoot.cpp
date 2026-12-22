@@ -64,6 +64,12 @@ PluginRoot::PluginRoot(Services& services)
   main_.chainScreen().onSelectTone = [this](ChainSide side, const std::string& id) {
     services_.loadFlow.select(side, id);
   };
+  main_.chainScreen().onSelectVst3 = [this](ChainSide side, const std::string& id, bool) {
+    services_.browser.query.gear = "vst3";
+    services_.browser.page = 1;
+    services_.browser.result.reset();
+    services_.loadFlow.select(side, id);
+  };
   services_.loadFlow.onShowBrowser = [this](bool show) { setBrowserShown(show); };
   // A browse-intent login (a sign-in CTA inside the browser) comes back to
   // the browser.
@@ -723,7 +729,8 @@ void PluginRoot::closeSettings() {
 void PluginRoot::resized() {
   overlay_.setBounds(getLocalBounds());
   if (settings_ != nullptr) settings_->setBounds(getLocalBounds());
-  for (auto* modal : {static_cast<ModalLayer*>(audioSearch_.get()), static_cast<ModalLayer*>(updateNotice_.get()),
+  for (auto* modal : {static_cast<ModalLayer*>(audioSearch_.get()),
+                      static_cast<ModalLayer*>(updateNotice_.get()),
                       static_cast<ModalLayer*>(connectionModal_.get())})
     if (modal != nullptr) modal->setBounds(getLocalBounds());
 

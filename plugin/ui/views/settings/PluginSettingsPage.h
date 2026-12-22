@@ -22,7 +22,8 @@ namespace t3k::ui {
 class PluginSettingsPage : public FormStack,
                            private UiPrefs::Listener,
                            private ChainStore::Listener,
-                           private UpdateCheck::Listener {
+                           private UpdateCheck::Listener,
+                           private juce::Timer {
 public:
   static constexpr int kLogStatusMs = 3000;
   // Input calibration range, dBu (the parameter is normalised 0..1).
@@ -34,12 +35,16 @@ public:
 private:
   class DbuField;
 
+  void timerCallback() override;
   void prefChanged(const juce::String& key) override;
   void chainChanged(const ChainState& state) override;
   void updateNoticeChanged() override { syncFooter(); }
   void syncPrefs();
   void syncParams();
   void syncFooter();
+  void refreshVst3List();
+  void triggerVst3Scan();
+  void addVst3Folder();
   // Settings-page parameter edits also become the machine-wide default.
   void rememberMachineDefault(const ParamBinding& param);
   void setAndRemember(ParamBinding& param, float normalised);
@@ -53,7 +58,7 @@ private:
 
   // Sections of several rows, each a named group (period / comma stop at
   // each): the page still lays their rows out itself.
-  FormGroup display_{"Display"}, models_{"NAM models"}, processing_{"Audio processing"};
+  FormGroup display_{"Display"}, models_{"NAM models"}, processing_{"Audio processing"}, vst3Group_{"VST3 Plugins"};
 
   ToggleRow infoBar_;
   // View-only toggles for the faceplate's gate / pitch groups; the
@@ -79,6 +84,20 @@ private:
 
   FieldRow midi_;
   MidiMapSection midiSection_;
+
+  // VST3 Management section
+  FieldRow vst3ScanRow_;
+  FormButton vst3ScanBtn_;
+  FormBox vst3ScanBox_;
+  Paragraph vst3Status_;
+  FieldRow vst3FoldersRow_;
+  FormButton vst3AddFolderBtn_;
+  FormBox vst3AddFolderBox_;
+  Paragraph vst3FoldersList_;
+  FieldRow vst3ListRow_;
+  Paragraph vst3PluginListText_;
+  std::unique_ptr<juce::FileChooser> vst3FolderChooser_;
+  bool vst3Scanning_{false};
 
   FieldRow presets_;
   FormButton openPresets_;

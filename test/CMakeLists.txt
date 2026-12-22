@@ -62,6 +62,7 @@ target_sources(DspTests PRIVATE
     src/tone_refresh_tests.cpp
     src/tuner_mute_tests.cpp
     src/tuner_tests.cpp
+    src/vst3_host_tests.cpp
     src/worker_pool_tests.cpp
     # Compiled straight from the plugin tree so the tests exercise the real
     # processor, not a copy. GUI sources are excluded; HEADLESS=1 below
@@ -92,6 +93,7 @@ target_sources(DspTests PRIVATE
     ../plugin/src/PitchShift.cpp
     ../plugin/src/StereoOffset.cpp
     ../plugin/src/TunerDetector.cpp
+    ../plugin/src/Vst3Host.cpp
 )
 
 target_include_directories(DspTests PRIVATE
@@ -126,6 +128,8 @@ target_compile_definitions(DspTests PRIVATE
     # Exposes is_a2_shape, which ProcessorModelLoader.cpp uses to gate
     # drop-loaded local NAM files (same as plugin/CMakeLists.txt).
     NAM_ENABLE_A2_FAST
+    $<$<PLATFORM_ID:Windows>:JUCE_PLUGINHOST_VST3=1>
+    $<$<PLATFORM_ID:Windows>:T3K_VST3_HOSTING=1>
 )
 
 target_link_libraries(DspTests

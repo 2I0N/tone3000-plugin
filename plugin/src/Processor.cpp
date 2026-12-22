@@ -127,6 +127,10 @@ TONE3000Processor::TONE3000Processor()
   // StandaloneStateAutosave.h). A no-op everywhere else.
   StandaloneStateAutosave::install();
 
+#if T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3
+  vst3Host_ = std::make_unique<t3k::vst3::HostManager>();
+#endif
+
   DBG("TONE3000Processor constructed");
 }
 
@@ -435,11 +439,26 @@ void TONE3000Processor::handleAsyncUpdate() {
     applyPreset(staged->presetId, staged->preset, staged.get());
   // `staged` dies here, outside chainMutex, with the outgoing engines it
   // took over: engine teardown is too heavy to run under the lock.
+
+  // Instantiate any restored VST3 blocks on the message thread.
+  if (vst3RestorePending.exchange(false)) {
+    std::vector<std::string> pendingIds;
+    {
+      juce::ScopedLock lock(chainMutex);
+      for (const auto& l : lanes)
+        for (const auto& b : l)
+          if (b && b->type == ChainBlockType::VST3 && b->vst3Instance == nullptr && !b->vst3Missing &&
+              b->vst3Error.isEmpty())
+            pendingIds.push_back(b->id);
+    }
+    for (const auto& id : pendingIds)
+      reloadVst3Plugin(id);
+  }
 }
 
-// Message thread. Boundary plus a powered pitch shifter's window; read from
-// the parameters, not the audio thread's engine, so a change is reported
-// exactly once and the report doesn't depend on a callback having run.
+// Message thread. Boundary plus a powered pitch shifter's window plus hosted
+// VST3 plugin latency (Head + max(Left, Right) + Tail); read from the
+// parameters and cached atomics so a change is reported once.
 void TONE3000Processor::updateLatency() {
   int latency = chainBoundaryLatency;
   if (paramRefs.pitchEnabled->load() >= 0.5f) {
@@ -447,6 +466,7 @@ void TONE3000Processor::updateLatency() {
         PitchShift::windowFromIndex(static_cast<int>(std::lround(paramRefs.pitchWindow->load())));
     latency += PitchShift::latencySamples(window, hostSampleRate);
   }
+  latency += computeVst3LatencySamples();
   setLatencySamples(latency);  // no-op (no host notification) when unchanged
 }
 
@@ -567,12 +587,21 @@ TONE3000Processor::~TONE3000Processor() {
 
   releaseResources();
 
+  // Close all hosted VST3 editor windows BEFORE destroying plugin instances.
+  if (vst3Host_ != nullptr)
+    vst3Host_->closeAllEditors();
+
   // Clean up the lanes only when the processor is actually being destroyed
   {
     juce::ScopedLock lock(chainMutex);
-    for (auto& l : lanes)
+    for (auto& l : lanes) {
+      for (auto& b : l)
+        if (b && b->vst3Instance != nullptr && b->vst3Listener != nullptr)
+          b->vst3Instance->removeListener(b->vst3Listener.get());
       l.clear();
+    }
   }
+  vst3Host_.reset();
 
   juce::Logger::writeToLog("[Processor] Destructor called");
 
@@ -663,6 +692,8 @@ void TONE3000Processor::prepareChain(std::vector<std::unique_ptr<ChainBlock>>& b
     if (block->type == ChainBlockType::IR)
       block->irBaseRateIsland.prepare(chainOversampleFactor.load(),
                                       juce::jmax(1, chainBaseBlockSize()));
+    else if (block->type == ChainBlockType::VST3)
+      prepareVst3Block(*block);
 
     // Initialize per-block smoothers (input gain, output gain, mix, NAM
     // normalization). The RT path only ever calls setTargetValue on these;
@@ -895,6 +926,22 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   juce::Logger::writeToLog("[Processor] prepareToPlay: sampleRate=" + juce::String(sampleRate) +
                            ", samplesPerBlock=" + juce::String(samplesPerBlock));
 
+#if JUCE_WINDOWS
+  // Disable background execution speed throttling (EcoQoS / power throttling) when Alt-Tabbed
+  HMODULE hKernel32 = GetModuleHandleA("kernel32.dll");
+  if (hKernel32 != nullptr) {
+    auto pSetProcessInformation = (BOOL (WINAPI*)(HANDLE, PROCESS_INFORMATION_CLASS, LPVOID, DWORD))
+        GetProcAddress(hKernel32, "SetProcessInformation");
+    if (pSetProcessInformation != nullptr) {
+      PROCESS_POWER_THROTTLING_STATE throttling = {};
+      throttling.Version = PROCESS_POWER_THROTTLING_CURRENT_VERSION;
+      throttling.ControlMask = PROCESS_POWER_THROTTLING_EXECUTION_SPEED;
+      throttling.StateMask = 0; // 0 = disable throttling
+      pSetProcessInformation(GetCurrentProcess(), ProcessPowerThrottling, &throttling, sizeof(throttling));
+    }
+  }
+#endif
+
   // Prime the cached parameter values from the resolved atomics.
   updateCachedParameters();
 
@@ -1080,6 +1127,15 @@ void TONE3000Processor::releaseResources() {
   trebleFilter.reset();
   dcBlocker.reset();
   inputGate.reset();
+  vst3CompDelayL.reset();
+  vst3CompDelayR.reset();
+  {
+    juce::ScopedLock lock(chainMutex);
+    for (auto& l : lanes)
+      for (auto& b : l)
+        if (b && b->type == ChainBlockType::VST3)
+          b->resetVst3();
+  }
 }
 
 bool TONE3000Processor::isBusesLayoutSupported(const BusesLayout& layouts) const {
@@ -1273,7 +1329,10 @@ void TONE3000Processor::processLane(ChainSide side, juce::AudioBuffer<float>& bu
       continue;
     }
 
-    T3K_PROFILE_STAGE(block->type == ChainBlockType::NAM ? "NamBlock" : "IrBlock", idx);
+    T3K_PROFILE_STAGE(block->type == ChainBlockType::NAM    ? "NamBlock"
+                      : block->type == ChainBlockType::VST3 ? "Vst3Block"
+                                                            : "IrBlock",
+                      idx);
     // Prepare dry copy before processing for mix (reuse the lane's scratch)
     jassert(dryScratch.getNumChannels() >= numChannels);
     jassert(dryScratch.getNumSamples() >= numSamples);
@@ -1471,6 +1530,72 @@ void TONE3000Processor::processLane(ChainSide side, juce::AudioBuffer<float>& bu
       } catch (const std::exception& e) {
         DBG("Error in IR processing for block " << block->id << ": " << e.what());
       }
+    } else if (block->type == ChainBlockType::VST3 && block->vst3Instance != nullptr) {
+      // Hosted third-party VST3 processing inside its base-rate island (48 kHz;
+      // direct pass-through when oversampling is x1). Zero allocations on the
+      // RT path: vst3Scratch and vst3MidiBuffer are pre-sized off-thread.
+      try {
+        ChainBlock* b = block.get();
+        b->vst3BaseRateIsland.processBaseRateIsland(
+            buffer.getArrayOfWritePointers(), numChannels, numSamples,
+            [b, numChannels](float* const* baseChannels, int baseFrames) {
+              const int pluginCh = juce::jmax(1, juce::jmax(b->vst3NumInChannels, b->vst3NumOutChannels));
+              const int scratchFrames = b->vst3Scratch.getNumSamples();
+              if (scratchFrames <= 0 || pluginCh > b->vst3Scratch.getNumChannels() ||
+                  b->vst3Instance == nullptr)
+                return;
+
+              for (int start = 0; start < baseFrames; start += scratchFrames) {
+                const int chunk = juce::jmin(scratchFrames, baseFrames - start);
+                b->vst3Scratch.clear(0, chunk);
+                for (int ch = 0; ch < pluginCh; ++ch) {
+                  const int srcCh = (ch < numChannels) ? ch : 0;
+                  std::memcpy(b->vst3Scratch.getWritePointer(ch), baseChannels[srcCh] + start,
+                              sizeof(float) * static_cast<size_t>(chunk));
+                }
+
+                b->vst3MidiBuffer.clear();
+                juce::AudioBuffer<float> sub(b->vst3Scratch.getArrayOfWritePointers(), pluginCh,
+                                             chunk);
+                b->vst3Instance->processBlock(sub, b->vst3MidiBuffer);
+
+                if (numChannels == 1) {
+                  if (pluginCh >= 2) {
+                    const float* l = sub.getReadPointer(0);
+                    const float* r = sub.getReadPointer(1);
+                    float* dst = baseChannels[0] + start;
+                    for (int i = 0; i < chunk; ++i)
+                      dst[i] = 0.5f * (l[i] + r[i]);
+                  } else {
+                    std::memcpy(baseChannels[0] + start, sub.getReadPointer(0),
+                                sizeof(float) * static_cast<size_t>(chunk));
+                  }
+                } else {
+                  for (int ch = 0; ch < numChannels; ++ch) {
+                    const int srcCh = (ch < pluginCh) ? ch : 0;
+                    std::memcpy(baseChannels[ch] + start, sub.getReadPointer(srcCh),
+                                sizeof(float) * static_cast<size_t>(chunk));
+                  }
+                }
+              }
+            });
+      } catch (const std::exception&) {
+        block->loaded = false;
+        block->rtProcessingFailed.store(true);
+        bumpChainRevision();
+        buffer.copyFrom(0, 0, dryScratch, 0, 0, numSamples);
+        if (numChannels > 1)
+          buffer.copyFrom(1, 0, dryScratch, 1, 0, numSamples);
+        continue;
+      } catch (...) {
+        block->loaded = false;
+        block->rtProcessingFailed.store(true);
+        bumpChainRevision();
+        buffer.copyFrom(0, 0, dryScratch, 0, 0, numSamples);
+        if (numChannels > 1)
+          buffer.copyFrom(1, 0, dryScratch, 1, 0, numSamples);
+        continue;
+      }
     }
 
     // EQ in the POST position (default): shapes the wet signal after the
@@ -1606,6 +1731,9 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   mergeMixer.prepare(chainSampleRate(), frames);
   mergeMixerSnapPending = true;
   mergeProbeTailScratch.setSize(2, frames, false, false, true);
+  vst3CompDelayL.prepare(kMaxVst3CompDelaySamples);
+  vst3CompDelayR.prepare(kMaxVst3CompDelaySamples);
+  refreshVst3LatencyCompensation();
 }
 
 // Fork/join for the two chains (see RtWorkerPool.h). The job contexts live
@@ -1687,6 +1815,10 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
 
   // The two chains are independent and can fork.
   processChainPair(leftBuf, rightBuf);
+  // Parallel stereo lane latency compensation (when Left/Right host VST3
+  // effects with different latencies).
+  vst3CompDelayL.process(outputs[0], numFrames);
+  vst3CompDelayR.process(outputs[1], numFrames);
   if (!chainMerge.active) {
     mergeMixerSnapPending = true;
     return;
@@ -1897,6 +2029,9 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
 // RT PROCESS BLOCK
 // ################
 void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::MidiBuffer& midi) {
+  const auto callbackStartTime = juce::Time::getHighResolutionTicks();
+  const double blockBudgetMs = (1000.0 * buffer.getNumSamples()) / juce::jmax(1.0, hostSampleRate);
+
   juce::ScopedNoDenormals noDenormals;
   // Times this whole callback against its real-time budget (the CPU readout).
   juce::AudioProcessLoadMeasurer::ScopedTimer loadTimer(loadMeasurer, buffer.getNumSamples());
@@ -2254,6 +2389,16 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
       peakR = peakL;
     outputMeterLevelL.store(peakToDb(peakL));
     outputMeterLevelR.store(peakToDb(peakR));
+  }
+
+  const auto callbackEndTime = juce::Time::getHighResolutionTicks();
+  const double cbDurationMs = 1000.0 * static_cast<double>(callbackEndTime - callbackStartTime) / static_cast<double>(juce::Time::getHighResolutionTicksPerSecond());
+  rtLastCallbackDurationMs.store(cbDurationMs, std::memory_order_relaxed);
+  rtCallbackCount.fetch_add(1, std::memory_order_relaxed);
+  double curMaxCb = rtMaxCallbackDurationMs.load(std::memory_order_relaxed);
+  while (cbDurationMs > curMaxCb && !rtMaxCallbackDurationMs.compare_exchange_weak(curMaxCb, cbDurationMs, std::memory_order_relaxed)) {}
+  if (cbDurationMs > blockBudgetMs) {
+    rtCallbackOverrunCount.fetch_add(1, std::memory_order_relaxed);
   }
 }
 

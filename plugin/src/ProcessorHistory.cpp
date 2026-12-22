@@ -130,12 +130,13 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
     const ChainBlockType type =
         chainBlockTypeFromString(blockState.getProperty("type").toString());
     const int toneId = blockState.getProperty("toneId", 0);
+    const juce::String vst3Id = blockState.getProperty("vst3Identifier").toString();
 
-    // Reusable when identity matches: same block, same type, same tone. A
+    // Reusable when identity matches: same block, same type, same tone/VST3. A
     // swapped tone (same id, different tone) rebuilds like a fresh block.
     std::unique_ptr<ChainBlock> block;
     auto it = existing.find(blockId);
-    if (it != existing.end() && it->second->holdsTone(type, toneId)) {
+    if (it != existing.end() && it->second->holdsTone(type, toneId, vst3Id)) {
       block = std::move(it->second);
       existing.erase(it);
     } else {
@@ -145,6 +146,28 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
     applyBlockSettings(*block, blockState);
 
     if (type == ChainBlockType::INSERT) {
+      target.push_back(std::move(block));
+      continue;
+    }
+
+    if (type == ChainBlockType::VST3) {
+      const auto vst3StateTree = blockState.getChildWithName("Vst3State");
+      if (const auto* raw = vst3StateTree["data"].getBinaryData()) {
+        block->vst3StateData = *raw;
+        if (block->vst3Instance != nullptr && juce::MessageManager::existsAndIsCurrentThread()) {
+          block->vst3Instance->setStateInformation(block->vst3StateData.getData(),
+                                                   static_cast<int>(block->vst3StateData.getSize()));
+        }
+      }
+      if (block->vst3Instance == nullptr) {
+        block->loaded = false;
+        block->loadFailed = false;
+        block->vst3Missing = false;
+        block->vst3Error.clear();
+        block->modelLoading = true;
+        vst3RestorePending.store(true);
+        triggerAsyncUpdate();
+      }
       target.push_back(std::move(block));
       continue;
     }
@@ -261,8 +284,16 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
     reconcileChainFromTree(snapshot.getChildWithName(chainSideTreeName(side)), lane(side), live);
   // Whatever is still parked was removed by this restore; the caller
   // destroys those after releasing chainMutex (engine teardown is heavy).
-  for (auto& [id, b] : live)
+  for (auto& [id, b] : live) {
+    if (b && b->type == ChainBlockType::VST3 && b->vst3Instance != nullptr &&
+        b->vst3Listener != nullptr) {
+      b->vst3Instance->removeListener(b->vst3Listener.get());
+      b->vst3Listener.reset();
+    }
+    if (b && b->type == ChainBlockType::VST3 && vst3Host_ != nullptr)
+      vst3Host_->closeEditor(id);
     retired.push_back(std::move(b));
+  }
 
   const bool wasStereo = stereoEnabled.load();
   const bool snapStereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
@@ -290,6 +321,7 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
   // Restores can add/remove/retire IR blocks wholesale (undo/redo, presets,
   // project load), so resync the host-facing tail length.
   refreshIrTailLength();
+  refreshVst3LatencyCompensation();
 
   bumpChainRevision();
   return retired;
