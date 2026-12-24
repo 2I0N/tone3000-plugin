@@ -163,6 +163,7 @@ public:
   virtual bool reloadVst3Plugin(const std::string&) { return false; }
   virtual bool openVst3Editor(const std::string&) { return false; }
   virtual bool closeVst3Editor(const std::string&) { return false; }
+  virtual void closeAllVst3Editors() {}
   virtual void setVst3Favorite(const juce::String&, bool) {}
   virtual juce::Image getVst3Thumbnail(const juce::String&) { return {}; }
   virtual void deleteVst3Thumbnail(const juce::String&) {}

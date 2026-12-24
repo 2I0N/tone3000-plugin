@@ -285,6 +285,7 @@ public:
   bool reloadVst3Plugin(const std::string& blockId);
   bool openVst3Editor(const std::string& blockId);
   bool closeVst3Editor(const std::string& blockId);
+  void closeAllVst3Editors();
   bool isVst3EditorOpen(const std::string& blockId) const;
   juce::Image getVst3Thumbnail(const juce::String& identifier) const;
   void deleteVst3Thumbnail(const juce::String& identifier);

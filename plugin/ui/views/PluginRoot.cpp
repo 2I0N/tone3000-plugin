@@ -41,6 +41,7 @@ PluginRoot::PluginRoot(Services& services)
   };
   header_.onUndo = [this] { closeTunerThen([&] { services_.chain.undo(); }); };
   header_.onRedo = [this] { closeTunerThen([&] { services_.chain.redo(); }); };
+  header_.onCloseAllPluginWindows = [this] { services_.backend.closeAllVst3Editors(); };
   header_.presetBar().beforeSave = [this] { closeTunerThen({}); };
   header_.presetBar().beforeLoad = [this] { showChainThen({}); };
   header_.presetBar().onReset = [this] { showChainThen([&] { services_.chain.resetToDefault(); }); };

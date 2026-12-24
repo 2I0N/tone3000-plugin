@@ -126,6 +126,7 @@ public:
   bool reloadVst3Plugin(const std::string& blockId) override;
   bool openVst3Editor(const std::string& blockId) override;
   bool closeVst3Editor(const std::string& blockId) override;
+  void closeAllVst3Editors() override;
   juce::Image getVst3Thumbnail(const juce::String& identifier) override;
   void deleteVst3Thumbnail(const juce::String& identifier) override;
   int clearVst3Thumbnails() override;

@@ -2505,6 +2505,29 @@ bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
   return closed;
 }
 
+void TONE3000Processor::closeAllVst3Editors() {
+  if (vst3Host_ == nullptr)
+    return;
+
+  // The batch uses a temporary editor too; stop it before dismissing every
+  // hosted window so its instance is released cleanly and it cannot continue.
+  vst3Host_->cancelThumbnailCaptureBatch();
+  vst3Host_->closeAllEditors();
+
+  bool stateChanged = false;
+  {
+    juce::ScopedLock lock(chainMutex);
+    for (auto& laneBlocks : lanes) {
+      for (auto& block : laneBlocks) {
+        if (block != nullptr && block->vst3EditorOpen.exchange(false))
+          stateChanged = true;
+      }
+    }
+    if (stateChanged)
+      bumpChainRevision();
+  }
+}
+
 juce::Image TONE3000Processor::getVst3Thumbnail(const juce::String& identifier) const {
   if (vst3Host_ == nullptr)
     return {};

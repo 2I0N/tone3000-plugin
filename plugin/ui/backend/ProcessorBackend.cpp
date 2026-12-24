@@ -323,6 +323,9 @@ bool ProcessorBackend::openVst3Editor(const std::string& blockId) {
 bool ProcessorBackend::closeVst3Editor(const std::string& blockId) {
   return processor_.closeVst3Editor(blockId);
 }
+void ProcessorBackend::closeAllVst3Editors() {
+  processor_.closeAllVst3Editors();
+}
 
 juce::Image ProcessorBackend::getVst3Thumbnail(const juce::String& identifier) {
   return processor_.getVst3Thumbnail(identifier);

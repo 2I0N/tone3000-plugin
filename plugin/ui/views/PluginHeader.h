@@ -30,7 +30,7 @@ public:
 
   std::function<void(bool show)> onToggleTuner;
   std::function<void(bool stereo)> onStereoToggle;
-  std::function<void()> onUndo, onRedo, onOpenSettings, onLogin, onLogout;
+  std::function<void()> onUndo, onRedo, onCloseAllPluginWindows, onOpenSettings, onLogin, onLogout;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
@@ -49,6 +49,7 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
+  IconButton closePluginWindows_{Icon::X, 28};
   IconButton undo_{Icon::Undo2, 28};
   IconButton redo_{Icon::Redo2, 28};
   AccountMenu account_;

@@ -51,6 +51,13 @@ PluginHeader::PluginHeader(Services& services)
   };
   tools_.addAndMakeVisible(tuner_);
 
+  closePluginWindows_.setName("Close all plug-in windows");
+  closePluginWindows_.setHelpText("Close all plug-in windows");
+  closePluginWindows_.onClick = [this] {
+    if (onCloseAllPluginWindows) onCloseAllPluginWindows();
+  };
+  tools_.addAndMakeVisible(closePluginWindows_);
+
   undo_.setHelpText(help::text(help::Key::undo));
   undo_.onClick = [this] {
     if (onUndo) onUndo();
@@ -79,7 +86,7 @@ PluginHeader::PluginHeader(Services& services)
   presetBar_.setExplicitFocusOrder(2);
   tools_.setExplicitFocusOrder(3);
   int order = 1;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &tuner_, &undo_, &redo_, &account_})
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
@@ -114,6 +121,7 @@ void PluginHeader::setTunerShown(bool shown) {
 }
 
 void PluginHeader::chainChanged(const ChainState& state) {
+  closePluginWindows_.setVisible(state.standalone);
   undo_.setEnabled(state.canUndo);
   redo_.setEnabled(state.canRedo);
   stereo_.setStereoEnabled(state.stereoEnabled);
@@ -146,6 +154,8 @@ void PluginHeader::resized() {
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
+  if (closePluginWindows_.isVisible())
+    x = place(closePluginWindows_, x) - kGroupGap;
   x = place(stereo_, x) - kPairGap;
   x -= (kGroupGap - kPairGap);
   tools_.fitToChildren();
