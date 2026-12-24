@@ -32,6 +32,24 @@ constexpr int kScrollFade = 32;
 std::unique_ptr<PillButton> makeFilledButton(const juce::String& label) {
   return std::make_unique<PillButton>(label, PillButton::Style::filled);
 }
+
+// Stable identity for the cached plugin list. The browser polls this while
+// Plugins is selected so it can notice a scan started from Settings, even
+// when that scan begins and finishes between timer callbacks.
+juce::String vst3PluginListFingerprint(const juce::var& listVar) {
+  juce::StringArray fields;
+  if (const auto* arr = listVar.getArray()) {
+    for (const auto& entry : *arr) {
+      if (!entry.isObject()) continue;
+      fields.add(entry["identifier"].toString());
+      fields.add(entry["name"].toString());
+      fields.add(entry["manufacturer"].toString());
+      fields.add(entry["version"].toString());
+      fields.add(entry["filePath"].toString());
+    }
+  }
+  return fields.joinIntoString("\n");
+}
 }  // namespace
 
 // Everything under the ← row, at 1x whatever the window zoom.
@@ -706,8 +724,14 @@ void ToneBrowser::timerCallback() {
 
   const bool scanJustFinished = vst3ScanRunning_;
   vst3ScanRunning_ = false;
-  stopTimer();
-  if (!scanJustFinished) return;
+
+  // Do not stop polling just because no scan is active yet. Settings can
+  // start one while this browser remains mounted underneath the Settings
+  // takeover. The list fingerprint also catches scans that finish between
+  // timer callbacks, when we never observe scanning == true.
+  const auto listVar = services_.backend.getVst3PluginList();
+  const bool pluginListChanged = vst3PluginListFingerprint(listVar) != vst3PluginListFingerprint_;
+  if (!scanJustFinished && !pluginListChanged) return;
 
   loading_ = false;
   rebuildVst3Cards();
@@ -726,6 +750,7 @@ void ToneBrowser::rebuildVst3Cards() {
   if (state_.query.gear != "vst3") return;
 
   const auto listVar = services_.backend.getVst3PluginList();
+  vst3PluginListFingerprint_ = vst3PluginListFingerprint(listVar);
   const auto q = search_.text().trim().toLowerCase();
   std::vector<Vst3Card::PluginData> entries;
   if (const auto* arr = listVar.getArray()) {
