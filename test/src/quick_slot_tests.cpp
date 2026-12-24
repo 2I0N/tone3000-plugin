@@ -157,6 +157,15 @@ TEST(QuickSlotTest, FourSlotsPersistIndependentlyAndCanBeCleared) {
   for (const auto& slot : *slots)
     EXPECT_TRUE(static_cast<bool>(slot.getProperty("stored", false)));
 
+  // Each number recalls its own saved rig, not just a shared "last saved" copy.
+  for (int slot = 1; slot <= TONE3000Processor::kQuickSlotCount; ++slot) {
+    ASSERT_TRUE(processor.loadQuickSlot(slot));
+    ASSERT_TRUE(waitForChainLoaded(processor));
+    const auto restored = laneOf(processor.getChainState(-1), "chain");
+    ASSERT_FALSE(restored.empty());
+    EXPECT_EQ(restored.front(), "amp-slot-" + juce::String(slot));
+  }
+
   ASSERT_TRUE(processor.clearQuickSlot(2));
   const auto afterClear = processor.getQuickSlotState();
   const juce::var remainingValue = afterClear.getProperty("slots", juce::var());
