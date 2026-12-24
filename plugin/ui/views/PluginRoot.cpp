@@ -42,6 +42,18 @@ PluginRoot::PluginRoot(Services& services)
   header_.onUndo = [this] { closeTunerThen([&] { services_.chain.undo(); }); };
   header_.onRedo = [this] { closeTunerThen([&] { services_.chain.redo(); }); };
   header_.onCloseAllPluginWindows = [this] { services_.backend.closeAllVst3Editors(); };
+  header_.onRecallQuickSlot = [this](int slot) {
+    showChainThen([this, slot] {
+      if (!services_.backend.loadQuickSlot(slot)) {
+        help::announce("Could not load quick slot " + juce::String(slot) + ".");
+        header_.refreshQuickSlots();
+        return;
+      }
+      services_.chain.refresh();
+      header_.refreshQuickSlots();
+      help::announce("Loading quick slot " + juce::String(slot) + ".");
+    });
+  };
   header_.presetBar().beforeSave = [this] { closeTunerThen({}); };
   header_.presetBar().beforeLoad = [this] { showChainThen({}); };
   header_.presetBar().onReset = [this] { showChainThen([&] { services_.chain.resetToDefault(); }); };
@@ -419,6 +431,32 @@ std::unique_ptr<juce::ComponentTraverser> PluginRoot::createKeyboardFocusTravers
   return std::make_unique<NoDefaultFocus>();
 }
 
+bool PluginRoot::hasOpenPopover() const {
+  for (auto* child : overlay_.getChildren())
+    if (const auto* popover = dynamic_cast<const Popover*>(child); popover != nullptr && popover->isOpen())
+      return true;
+  return false;
+}
+
+bool PluginRoot::quickSlotKeyPressed(const juce::KeyPress& key) {
+  if (key.getModifiers().isAnyModifierKeyDown()) return false;
+  const int code = key.getKeyCode();
+  if (code < '1' || code > '4') return false;
+  if (settings_ != nullptr || frontModal() != nullptr || tunerShown() || browserShown() ||
+      signInShown() || hasOpenPopover())
+    return false;
+
+  const int slot = code - '0';
+  if (!header_.quickSlotStored(slot)) {
+    help::announce("Quick slot " + juce::String(slot) +
+                   " is empty. Right-click its button to store the current rig.");
+    return true;
+  }
+
+  header_.onRecallQuickSlot(slot);
+  return true;
+}
+
 bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Component*) {
   if (root_.previewDialogKey(key)) return true;
   // Focus resting on the window itself (a standalone DocumentWindow takes
@@ -446,6 +484,7 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
       }
     return false;
   }
+  if (focused == nullptr && root_.quickSlotKeyPressed(key)) return true;
   if (focused != nullptr) return false;
   // A screen opened with the mouse leaves nothing focused, so its Escape
   // arrives here rather than through PluginRoot::keyPressed.

@@ -4,15 +4,17 @@
 #include "core/CustomIcons.h"
 #include "core/Design.h"
 #include "core/Help.h"
+#include "core/Fonts.h"
 #include "core/Paint.h"
 #include "core/Theme.h"
 #include "widgets/Clickable.h"
+#include "widgets/ContextMenu.h"
 
 namespace t3k::ui {
 
 namespace {
 constexpr int kPadX = 24;
-constexpr int kGroupGap = 40;  // between header items
+constexpr int kGroupGap = 24;  // between header items; compact enough for quick slots
 constexpr int kPairGap = 16;   // tight pairs (undo/redo)
 constexpr int kLogoWidth = 160;
 constexpr int kLogoHeight = 24;  // 160 * 32 / 210, rounded like the browser
@@ -31,12 +33,197 @@ public:
   }
 };
 
+
+class PluginHeader::QuickSlotBar : public juce::Component {
+public:
+  static constexpr int kNumSlots = 4;
+  static constexpr int kButtonWidth = 20;
+  static constexpr int kButtonHeight = 28;
+  static constexpr int kGap = 3;
+  static constexpr int kWidth = kButtonWidth * kNumSlots + kGap * (kNumSlots - 1);
+
+  class Button : public Clickable, public a11y::ContextMenuTarget {
+  public:
+    Button(QuickSlotBar& owner, int slot) : Clickable({}), owner_(owner), slot_(slot) {
+      setSize(kButtonWidth, kButtonHeight);
+      setMouseCursor(juce::MouseCursor::PointingHandCursor);
+      setTitle("Quick slot " + juce::String(slot_));
+      setHelpText(help::text(help::Key::quickSlotRecall));
+      onClick = [this] {
+        if (!stored_) {
+          help::announce("Quick slot " + juce::String(slot_) +
+                         " is empty. Right-click to store the current rig.");
+          return;
+        }
+        owner_.recall(slot_);
+      };
+    }
+
+    void setSlotState(bool stored, bool active, juce::String name) {
+      stored_ = stored;
+      active_ = active;
+      name_ = std::move(name);
+      setDescription(stored_ ? "Stored tone: " + name_
+                             : juce::String("Empty. Right-click to store the current rig."));
+      repaint();
+    }
+
+    bool isStored() const { return stored_; }
+    bool menuOpen() const { return contextMenu_ != nullptr && contextMenu_->isOpen(); }
+
+    void mouseDown(const juce::MouseEvent& event) override {
+      if (event.mods.isPopupMenu()) {
+        openContextMenu(event.getPosition());
+        return;
+      }
+      Clickable::mouseDown(event);
+    }
+
+    void keyboardContextMenu() override {
+      openContextMenu(getLocalBounds().getCentre());
+    }
+
+    void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
+      const auto bounds = getLocalBounds().toFloat();
+      const auto fill = active_ ? theme::kHighlight : theme::kPanelBg;
+      paint::fill(g, bounds, 4.0f,
+                  (highlighted || down) ? fill.brighter(0.08f) : fill);
+      paint::border(g, bounds, 4.0f, active_ ? theme::kHighlight : theme::kBorder);
+      paint::text(g, juce::String(slot_), getLocalBounds(), Fonts::sans(12, true),
+                  stored_ ? theme::kWhite : theme::kGray, juce::Justification::centred);
+    }
+
+  private:
+    void openContextMenu(juce::Point<int> point) {
+      if (menuOpen()) {
+        contextMenu_->close();
+        return;
+      }
+
+      std::vector<ContextMenu::Item> items;
+      items.push_back({
+          stored_ ? "Replace with current rig" : "Store current rig",
+          std::nullopt,
+          help::Key::quickSlotStore,
+          [this] { owner_.store(slot_); }
+      });
+      if (stored_) {
+        items.push_back({
+            "Clear slot",
+            std::nullopt,
+            help::Key::quickSlotClear,
+            [this] { owner_.clear(slot_); }
+        });
+      }
+
+      contextMenu_ = std::make_unique<ContextMenu>(std::move(items));
+      contextMenu_->openAtPoint(*this, point);
+    }
+
+    QuickSlotBar& owner_;
+    const int slot_;
+    bool stored_ = false;
+    bool active_ = false;
+    juce::String name_;
+    std::unique_ptr<ContextMenu> contextMenu_;
+  };
+
+  QuickSlotBar(PluginHeader& header, Services& services)
+      : header_(header), services_(services) {
+    for (int slot = 1; slot <= kNumSlots; ++slot) {
+      auto button = std::make_unique<Button>(*this, slot);
+      button->setExplicitFocusOrder(slot);
+      addAndMakeVisible(*button);
+      buttons_.push_back(std::move(button));
+    }
+    setSize(kWidth, kButtonHeight);
+    refresh();
+  }
+
+  std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override {
+    return a11y::groupHandler(*this);
+  }
+
+  void refresh() {
+    const auto state = services_.backend.getQuickSlotState();
+    const int active = static_cast<int>(state.getProperty("active", 0));
+    const juce::var slotsValue = state.getProperty("slots", juce::var());
+    const auto* slots = slotsValue.getArray();
+
+    for (int slot = 1; slot <= kNumSlots; ++slot) {
+      bool stored = false;
+      juce::String name = "Quick Slot " + juce::String(slot);
+      if (slots != nullptr) {
+        for (const auto& item : *slots) {
+          if (static_cast<int>(item.getProperty("slot", 0)) != slot)
+            continue;
+          stored = static_cast<bool>(item.getProperty("stored", false));
+          name = item.getProperty("name", name).toString();
+          break;
+        }
+      }
+      buttons_[static_cast<size_t>(slot - 1)]->setSlotState(stored, active == slot, name);
+    }
+  }
+
+  bool isStored(int slot) const {
+    return slot >= 1 && slot <= static_cast<int>(buttons_.size()) &&
+           buttons_[static_cast<size_t>(slot - 1)]->isStored();
+  }
+
+  bool hasOpenMenu() const {
+    for (const auto& button : buttons_)
+      if (button->menuOpen()) return true;
+    return false;
+  }
+
+  void resized() override {
+    int x = 0;
+    for (auto& button : buttons_) {
+      button->setBounds(x, 0, kButtonWidth, kButtonHeight);
+      x += kButtonWidth + kGap;
+    }
+  }
+
+private:
+  void recall(int slot) {
+    if (header_.onRecallQuickSlot)
+      header_.onRecallQuickSlot(slot);
+  }
+
+  void store(int slot) {
+    if (!services_.backend.storeQuickSlot(slot)) {
+      help::announce("Could not store quick slot " + juce::String(slot) + ".");
+      return;
+    }
+    services_.chain.refresh();
+    refresh();
+    help::announce("Stored the current rig in quick slot " + juce::String(slot) + ".");
+  }
+
+  void clear(int slot) {
+    if (!services_.backend.clearQuickSlot(slot)) {
+      help::announce("Could not clear quick slot " + juce::String(slot) + ".");
+      return;
+    }
+    services_.chain.refresh();
+    refresh();
+    help::announce("Cleared quick slot " + juce::String(slot) + ".");
+  }
+
+  PluginHeader& header_;
+  Services& services_;
+  std::vector<std::unique_ptr<Button>> buttons_;
+};
+
 PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
       tuner_(custom_icons::kTuningFork, 28, 18) {
   addAndMakeVisible(*logo_);
+  quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
+  addAndMakeVisible(*quickSlots_);
   addAndMakeVisible(presetBar_);
 
   stereo_.onToggle = [this](bool stereo) {
@@ -83,8 +270,9 @@ PluginHeader::PluginHeader(Services& services)
 
   // Left to right, as the bar reads (JUCE would sort by top edge first).
   logo_->setExplicitFocusOrder(1);
-  presetBar_.setExplicitFocusOrder(2);
-  tools_.setExplicitFocusOrder(3);
+  quickSlots_->setExplicitFocusOrder(2);
+  presetBar_.setExplicitFocusOrder(3);
+  tools_.setExplicitFocusOrder(4);
   int order = 1;
   for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
@@ -125,6 +313,15 @@ void PluginHeader::chainChanged(const ChainState& state) {
   undo_.setEnabled(state.canUndo);
   redo_.setEnabled(state.canRedo);
   stereo_.setStereoEnabled(state.stereoEnabled);
+  refreshQuickSlots();
+}
+
+void PluginHeader::refreshQuickSlots() {
+  if (quickSlots_ != nullptr) quickSlots_->refresh();
+}
+
+bool PluginHeader::quickSlotStored(int oneBasedSlot) const {
+  return quickSlots_ != nullptr && quickSlots_->isStored(oneBasedSlot);
 }
 
 void PluginHeader::paint(juce::Graphics& g) {
@@ -160,6 +357,7 @@ void PluginHeader::resized() {
   x -= (kGroupGap - kPairGap);
   tools_.fitToChildren();
   place(presetBar_, x);
+  place(*quickSlots_, presetBar_.getX() - 8);
 }
 
 }  // namespace t3k::ui

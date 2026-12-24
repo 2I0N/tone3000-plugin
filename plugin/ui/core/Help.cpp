@@ -150,6 +150,9 @@ std::map<Key, String> buildTable() {
   t[Key::presetPcToggle] =
       U("MIDI PC: show each preset’s program change number. Prev/Next and PC follow the list order.");
   t[Key::presetPc] = U("PC: the MIDI program change number that loads this preset.");
+  t[Key::quickSlotRecall] = U("Quick tone slot: click or press 1–4 to recall. Right-click: store or replace.");
+  t[Key::quickSlotStore] = U("Store current rig: save the complete chain and tone controls into this quick slot. Replaces its previous contents.");
+  t[Key::quickSlotClear] = U("Clear quick slot: remove this saved rig.");
 
   // Tone browser
   t[Key::browserSearch] = U("Search: find tones on TONE3000 by title, gear, tags or creator.");

@@ -179,6 +179,9 @@ private:
   // Focus is in a text field, a menu or deck, or a dialog is up: a key that
   // bubbles out of it is not the screen's.
   bool keysBelongElsewhere(const juce::Component& focused) const;
+  // Quick-slot shortcuts only run on the main screen with no open popover.
+  bool quickSlotKeyPressed(const juce::KeyPress& key);
+  bool hasOpenPopover() const;
   // Escape's close: the screen in front, by its Back / Close path. False
   // when none is open.
   bool closeFrontScreen();
