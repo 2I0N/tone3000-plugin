@@ -484,7 +484,11 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
       }
     return false;
   }
-  if (focused == nullptr && root_.quickSlotKeyPressed(key)) return true;
+  // Number shortcuts remain available with ordinary controls focused, but
+  // never take digits from text editors, popovers, dialogs or other screens.
+  if ((focused == nullptr || !root_.keysBelongElsewhere(*focused)) &&
+      root_.quickSlotKeyPressed(key))
+    return true;
   if (focused != nullptr) return false;
   // A screen opened with the mouse leaves nothing focused, so its Escape
   // arrives here rather than through PluginRoot::keyPressed.

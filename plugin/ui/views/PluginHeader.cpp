@@ -130,6 +130,7 @@ public:
 
   QuickSlotBar(PluginHeader& header, Services& services)
       : header_(header), services_(services) {
+    a11y::makeGroup(*this, "Quick tone slots");
     for (int slot = 1; slot <= kNumSlots; ++slot) {
       auto button = std::make_unique<Button>(*this, slot);
       button->setExplicitFocusOrder(slot);
@@ -346,7 +347,7 @@ void PluginHeader::resized() {
   tools_.setBounds(getLocalBounds());  // placed in header coordinates, then fitted
 
   // Right group, laid out from the right edge: account · undo/redo · tuner ·
-  // stereo · presets, 40px apart (16px inside the undo/redo pair).
+  // stereo · presets, 24px apart (16px inside the undo/redo pair).
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
