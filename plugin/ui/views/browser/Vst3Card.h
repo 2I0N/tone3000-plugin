@@ -45,6 +45,7 @@ public:
 
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
   void resized() override;
+  void mouseDown(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
 
 private:
@@ -69,6 +70,7 @@ private:
   PluginData plugin_;
   bool loading_ = false;
   bool disabled_ = false;
+  bool starPressed_ = false;
   int builtWidth_ = -1;
   float columnHeight_ = 0;
   float contentHeight_ = 0;
