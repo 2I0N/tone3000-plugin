@@ -65,7 +65,8 @@ namespace t3k::ui {
 class ToneBrowser : public juce::Component,
                     private ToneSession::Listener,
                     private ToneAudition::Listener,
-                    private Zoom::Listener {
+                    private Zoom::Listener,
+                    private juce::Timer {
 public:
   std::unique_ptr<juce::AccessibilityHandler> createAccessibilityHandler() override { return a11y::groupHandler(*this); }
   // Plugin.tsx's shared 24px pad under the header (design px); half that
@@ -118,6 +119,7 @@ private:
   void sessionChanged() override;
   void authFlowChanged() override;
   void auditionChanged() override;
+  void timerCallback() override;
   void zoomChanged() override { resized(); }
 
   bool signedOut() const { return !services_.session.authenticated(); }
@@ -189,8 +191,11 @@ private:
   Paginator paginator_;
 
   std::vector<std::unique_ptr<Vst3Card>> vst3Cards_;
+  int vst3PluginCount_ = 0;
+  bool vst3ScanRunning_ = false;
   void fetchVst3();
   void rebuildVst3Cards();
+  void syncVst3ScanTimer();
 };
 
 }  // namespace t3k::ui
