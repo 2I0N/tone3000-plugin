@@ -504,7 +504,26 @@ void PluginSettingsPage::refreshVst3List() {
     }
     if (count > 30) summary += "\n... and " + juce::String(count - 30) + " more plugins.";
   }
+
+  // ScanState carries the user-added search folders from HostManager. Keep
+  // this list in sync whenever the plugin list refreshes (initial page load,
+  // after adding a folder, and after a scan finishes).
+  juce::String folders;
+  const auto scanState = services_.backend.getVst3ScanState();
+  if (scanState.isObject()) {
+    const auto customFolders = scanState["customFolders"];
+    if (const auto* arr = customFolders.getArray()) {
+      for (const auto& folder : *arr) {
+        const auto path = folder.toString().trim();
+        if (path.isEmpty()) continue;
+        if (folders.isNotEmpty()) folders += "\n";
+        folders += path;
+      }
+    }
+  }
+
   vst3Status_.setText(count == 0 ? "No VST3 plugins found yet. Click Scan." : juce::String(count) + " VST3 plugins detected.");
+  vst3FoldersList_.setText(folders.isNotEmpty() ? folders : "No custom search folders added.");
   vst3PluginListText_.setText(summary.isNotEmpty() ? summary : "No plugins cached.");
 }
 
