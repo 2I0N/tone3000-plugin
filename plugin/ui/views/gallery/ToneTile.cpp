@@ -231,11 +231,14 @@ void ToneTile::paintOverChildren(juce::Graphics& g) {
 
     // A restrained lower scrim keeps the plugin name legible over captured
     // editor artwork without adding another bright tile treatment.
+    const float textRight = box.getRight() - kLedInset - BlockLed::kSize - 8.0f;
+    const auto textScrim = box.withTrimmedTop(box.getHeight() - 58.0f)
+                              .withWidth(std::max(0.0f, textRight - box.getX()));
     auto fade = juce::ColourGradient::vertical(
         juce::Colours::transparentBlack, box.getBottom() - 58.0f,
         theme::kBlack.withAlpha(0.82f), box.getBottom());
     g.setGradientFill(fade);
-    g.fillRect(box.withTrimmedTop(box.getHeight() - 58.0f));
+    g.fillRect(textScrim);
 
     const auto mono = Fonts::mono(9.5f, true);
     const auto tag = block_.vst3Missing || block_.loadFailed
@@ -248,7 +251,6 @@ void ToneTile::paintOverChildren(juce::Graphics& g) {
     paint::cssLine(g, tag, box.getRight() - 10.0f - tagWidth, box.getY() + 9.0f,
                    14.0f, tagWidth + 1.0f, mono, tagColour);
 
-    const float textRight = box.getRight() - kLedInset - BlockLed::kSize - 8.0f;
     const float textWidth = std::max(0.0f, textRight - box.getX() - 12.0f);
     const auto titleFont = Fonts::sans(12.5f, true);
     const float titleLine = static_cast<float>(Fonts::normalLineHeight(titleFont));
