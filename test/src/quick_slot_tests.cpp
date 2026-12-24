@@ -65,7 +65,8 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   const auto savedState = processor.getQuickSlotState();
   EXPECT_EQ(static_cast<int>(savedState.getProperty("active", 0)), 1);
 
-  const auto* slots = savedState.getProperty("slots", juce::var()).getArray();
+  const juce::var savedSlotsValue = savedState.getProperty("slots", juce::var());
+  const auto* slots = savedSlotsValue.getArray();
   ASSERT_NE(slots, nullptr);
   ASSERT_EQ(slots->size(), 4);
   EXPECT_TRUE(static_cast<bool>((*slots)[0].getProperty("stored", false)));
@@ -73,7 +74,8 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
 
   // Quick slots must not become normal presets or MIDI/host programs.
   const auto presetState = processor.getPresetList();
-  const auto* presets = presetState.getProperty("presets", juce::var()).getArray();
+  const juce::var presetArrayValue = presetState.getProperty("presets", juce::var());
+  const auto* presets = presetArrayValue.getArray();
   ASSERT_NE(presets, nullptr);
   EXPECT_TRUE(presets->isEmpty());
 
@@ -91,6 +93,21 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   EXPECT_EQ(restoredLane.front(), "amp-original");
   EXPECT_NEAR(bass->getValue(), savedBass, 1.0e-4f);
   EXPECT_EQ(static_cast<int>(processor.getQuickSlotState().getProperty("active", 0)), 1);
+
+  // The slot contents outlive the processor instance that wrote them.
+  ChainTestProcessor reopened;
+  configureTestProcessor(reopened, paths);
+  ASSERT_TRUE(reopened.loadQuickSlot(1));
+  ASSERT_TRUE(waitForChainLoaded(reopened));
+  EXPECT_EQ(laneOf(reopened.getChainState(-1), "chain").front(), "amp-original");
+  EXPECT_NEAR(reopened.parameters.getParameter("toneBass")->getValue(), savedBass, 1.0e-4f);
+
+  // Clearing an active slot removes only the saved copy, not the live rig.
+  const auto liveBeforeClear = laneOf(processor.getChainState(-1), "chain");
+  ASSERT_TRUE(processor.clearQuickSlot(1));
+  EXPECT_EQ(laneOf(processor.getChainState(-1), "chain"), liveBeforeClear);
+  EXPECT_EQ(static_cast<int>(processor.getQuickSlotState().getProperty("active", 0)), 0);
+  EXPECT_FALSE(processor.loadQuickSlot(1));
 }
 
 TEST(QuickSlotTest, EmptyInvalidAndCorruptSlotsFailWithoutChangingTheRig) {
@@ -135,7 +152,8 @@ TEST(QuickSlotTest, FourSlotsPersistIndependentlyAndCanBeCleared) {
 
   ASSERT_TRUE(processor.clearQuickSlot(2));
   const auto afterClear = processor.getQuickSlotState();
-  const auto* remaining = afterClear.getProperty("slots", juce::var()).getArray();
+  const juce::var remainingValue = afterClear.getProperty("slots", juce::var());
+  const auto* remaining = remainingValue.getArray();
   ASSERT_NE(remaining, nullptr);
   EXPECT_FALSE(static_cast<bool>((*remaining)[1].getProperty("stored", true)));
   EXPECT_TRUE(static_cast<bool>((*remaining)[0].getProperty("stored", false)));
