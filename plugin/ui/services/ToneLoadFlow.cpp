@@ -44,6 +44,22 @@ void ToneLoadFlow::select(ChainSide side, const std::string& targetId) {
   else addModel(side, targetId);
 }
 
+// VST3 effects are installed locally and do not depend on the TONE3000 API.
+// Remember the same insert/swap target as the catalog flow, but open the
+// browser directly instead of passing through ConnectionGate.
+void ToneLoadFlow::browseVst3(ChainSide side, const std::string& targetId) {
+  const auto* item = chain_.state().findBlock(targetId);
+  if (item != nullptr && item->isTone()) {
+    pendingInsertId_.clear();
+    pendingSwapId_ = targetId;
+  } else {
+    pendingSwapId_.clear();
+    pendingInsertId_ = targetId;
+    if (chain_.state().severalLanes()) chain_.setActiveSide(side);
+  }
+  if (onShowBrowser) onShowBrowser(true);
+}
+
 // Add: remember the clicked insert slot, then open the browser. The slot's
 // lane goes to native state as the fallback for when the slot id goes stale,
 // e.g. undone away mid-flow.

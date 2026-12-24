@@ -68,7 +68,7 @@ PluginRoot::PluginRoot(Services& services)
     services_.browser.query.gear = "vst3";
     services_.browser.page = 1;
     services_.browser.result.reset();
-    services_.loadFlow.select(side, id);
+    services_.loadFlow.browseVst3(side, id);
   };
   services_.loadFlow.onShowBrowser = [this](bool show) { setBrowserShown(show); };
   // A browse-intent login (a sign-in CTA inside the browser) comes back to
