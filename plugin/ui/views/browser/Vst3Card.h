@@ -8,6 +8,8 @@
 #include "core/Icons.h"
 #include "core/TextFlow.h"
 #include "widgets/Clickable.h"
+#include "widgets/FormatBadge.h"
+#include "widgets/ToneImage.h"
 
 namespace t3k::ui {
 
@@ -29,7 +31,7 @@ public:
   static constexpr int kImage = 112;
   static constexpr float kCorner = 12;
 
-  explicit Vst3Card(const PluginData& plugin);
+  Vst3Card(ImageLoader& images, const PluginData& plugin);
   ~Vst3Card() override;
 
   const PluginData& plugin() const { return plugin_; }
@@ -49,15 +51,18 @@ public:
   void mouseUp(const juce::MouseEvent& e) override;
 
 private:
+  // Keep these in lockstep with ToneCard: VST3 cards use the same two-column
+  // grid, artwork size, category row, title flow and creator/vendor row.
   static constexpr int kGapX = 16;
-  static constexpr int kAvatar = 22;
-  static constexpr int kAvatarGap = 8;
+  static constexpr float kImageCorner = 8.0f;
   static constexpr int kRowGap = 8;
-  static constexpr int kTitleLines = 2;
-  static constexpr float kMetaPx = 12;
-  static constexpr float kTitlePx = 14;
+  static constexpr float kTitlePx = 14.0f;
   static constexpr float kTitleLine = kTitlePx * 1.3f;
-  static constexpr float kBodyPx = 13;
+  static constexpr int kTitleLines = 2;
+  static constexpr float kBodyPx = 13.0f;
+  static constexpr int kBadgeGap = 10;
+  static constexpr int kAvatar = 22;
+  static constexpr int kCreatorGap = 8;
 
   static float columnWidthFor(int width) {
     return static_cast<float>(width - 2 * kPad - kImage - kGapX);
@@ -68,6 +73,8 @@ private:
   juce::String manufacturerInitials() const;
 
   PluginData plugin_;
+  ToneImage image_;
+  FormatBadge badge_;
   bool loading_ = false;
   bool disabled_ = false;
   bool starPressed_ = false;
@@ -75,10 +82,7 @@ private:
   float columnHeight_ = 0;
   float contentHeight_ = 0;
   std::unique_ptr<TextFlow> title_;
-  juce::Rectangle<float> imageBox_;
-  juce::Rectangle<float> categoryRow_;
-  juce::Rectangle<float> titleBox_;
-  juce::Rectangle<float> manufacturerRow_;
+  juce::Rectangle<float> categoryRow_, titleBox_, manufacturerRow_;
   juce::Rectangle<int> starBounds_;
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Vst3Card)
