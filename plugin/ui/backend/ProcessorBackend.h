@@ -129,6 +129,9 @@ public:
   juce::Image getVst3Thumbnail(const juce::String& identifier) override;
   void deleteVst3Thumbnail(const juce::String& identifier) override;
   int clearVst3Thumbnails() override;
+  void startVst3ThumbnailCaptureBatch() override;
+  void cancelVst3ThumbnailCaptureBatch() override;
+  juce::var getVst3ThumbnailCaptureBatchState() override;
 
   juce::String pluginVersion() override;
   juce::String uniqueDeviceId() override;

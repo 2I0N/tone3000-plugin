@@ -5,6 +5,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -19,7 +20,9 @@ namespace {
 void scheduleVst3ThumbnailCapture(
     juce::Component::SafePointer<juce::Component> editor,
     juce::Component::SafePointer<juce::Component> hostWindow,
-    const juce::String& identifier, int attemptsRemaining);
+    const juce::String& identifier, int attemptsRemaining,
+    juce::Image previousSnapshot, int samplesTaken, int stableComparisons,
+    std::function<void(bool)> onComplete);
 }  // namespace
 
 namespace {
@@ -267,6 +270,8 @@ HostManager::HostManager() {
 }
 
 HostManager::~HostManager() {
+  cancelThumbnailCaptureBatch();
+  lifetimeToken_.reset();
   cancelScan();
   if (scanThread_ != nullptr) {
     scanThread_->stopThread(5000);
@@ -700,7 +705,8 @@ std::unique_ptr<juce::AudioPluginInstance> HostManager::createInstanceByIdentifi
 
 bool HostManager::openEditor(const std::string& blockId, const juce::String& title,
                              juce::AudioPluginInstance* instance,
-                             std::function<void()> onClose) {
+                             std::function<void()> onClose,
+                             std::function<void(bool)> onCaptureComplete) {
   if (instance == nullptr) {
     juce::Logger::writeToLog("[VST3] Cannot open editor: plug-in instance is null");
     return false;
@@ -710,19 +716,29 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
   instance->fillInPluginDescription(desc);
   const juce::String identifier = desc.createIdentifierString();
 
-  auto scheduleCapture = [this, &identifier](juce::Component* editor,
-                                               juce::Component* hostWindow) {
+  auto scheduleCapture = [this, &identifier, onCaptureComplete](juce::Component* editor,
+                                                                juce::Component* hostWindow) {
+    auto completeLater = [onCaptureComplete](bool captured) {
+      if (onCaptureComplete)
+        juce::MessageManager::callAsync([onCaptureComplete, captured] {
+          onCaptureComplete(captured);
+        });
+    };
+
     if (identifier.isEmpty()) {
       juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: plug-in identifier is empty");
+      completeLater(false);
       return;
     }
     if (hasThumbnail(identifier)) {
       juce::Logger::writeToLog("[VST3] Thumbnail already cached for '" + identifier + "'");
+      completeLater(true);
       return;
     }
-    if (editor == nullptr) {
-      juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: editor component is null for '" +
+    if (editor == nullptr || hostWindow == nullptr) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: editor or host window is null for '" +
                                identifier + "'");
+      completeLater(false);
       return;
     }
     juce::Logger::writeToLog(
@@ -732,7 +748,8 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
         juce::String(editor->isShowing() ? "yes" : "no") + ")");
     scheduleVst3ThumbnailCapture(
         juce::Component::SafePointer<juce::Component>(editor),
-        juce::Component::SafePointer<juce::Component>(hostWindow), identifier, 6);
+        juce::Component::SafePointer<juce::Component>(hostWindow), identifier,
+        18, {}, 0, 0, onCaptureComplete);
   };
 
   auto existing = editorWindows_.find(blockId);
@@ -774,13 +791,13 @@ juce::File HostManager::getThumbnailDir() {
 
 juce::File HostManager::getThumbnailFile(const juce::String& identifier) {
   const juce::String hex = juce::String::toHexString(identifier.toUTF8(), identifier.getNumBytesAsUTF8());
-  return getThumbnailDir().getChildFile(hex + ".png");
+  return getThumbnailDir().getChildFile(hex + "-v2.png");
 }
 
 namespace {
 juce::Image resizeThumbnail(const juce::Image& src) {
   if (src.isNull()) return {};
-  constexpr int kMaxDim = 320;
+  constexpr int kMaxDim = 640;
   const int w = src.getWidth();
   const int h = src.getHeight();
   if (w <= kMaxDim && h <= kMaxDim) return src;
@@ -790,18 +807,19 @@ juce::Image resizeThumbnail(const juce::Image& src) {
   return src.rescaled(targetW, targetH, juce::Graphics::highResamplingQuality);
 }
 
-bool hasThumbnailDetail(const juce::Image& source) {
+int thumbnailDetailScore(const juce::Image& source) {
   if (source.isNull() || source.getWidth() < 2 || source.getHeight() < 2)
-    return false;
+    return 0;
 
-  // Inspect the same maximum dimensions that are stored on disk. A valid PNG
-  // can still be an entirely black/transparent surface; don't treat that as a
-  // usable editor capture or let it replace the AudioLines placeholder.
+  // A valid PNG can still be an entirely black/transparent surface. Score
+  // colour variety and local edges so an almost-empty host background does
+  // not win over the actual on-screen native plug-in surface.
   const auto image = resizeThumbnail(source);
-  constexpr int kColourBins = 4096;  // 4 bits per RGB channel
+  constexpr int kColourBins = 4096;
   std::array<int, kColourBins> bins{};
   int dominant = 0;
   int distinct = 0;
+  int edgePixels = 0;
   const int width = image.getWidth();
   const int height = image.getHeight();
   const int pixels = width * height;
@@ -816,14 +834,64 @@ bool hasThumbnailDetail(const juce::Image& source) {
       if (count == 1)
         ++distinct;
       dominant = juce::jmax(dominant, count);
+
+      if (x > 0) {
+        const auto left = image.getPixelAt(x - 1, y);
+        const int difference =
+            std::abs(static_cast<int>(colour.getRed()) - left.getRed()) +
+            std::abs(static_cast<int>(colour.getGreen()) - left.getGreen()) +
+            std::abs(static_cast<int>(colour.getBlue()) - left.getBlue());
+        if (difference > 36)
+          ++edgePixels;
+      }
     }
   }
 
-  // At least 0.5% of the image must differ from its dominant colour, with
-  // several distinct colour buckets. This rejects blank captures while still
-  // allowing deliberately dark plugin interfaces with small controls/text.
-  return distinct >= 4 &&
-         (pixels - dominant) >= juce::jmax(12, pixels / 200);
+  if (distinct < 4 || (pixels - dominant) < juce::jmax(12, pixels / 200))
+    return 0;
+  return distinct * 8 + edgePixels;
+}
+
+bool hasThumbnailDetail(const juce::Image& source) {
+  return thumbnailDetailScore(source) > 0;
+}
+
+bool areThumbnailsVisuallyStable(const juce::Image& previous,
+                                 const juce::Image& current) {
+  if (previous.isNull() || current.isNull() ||
+      previous.getWidth() != current.getWidth() ||
+      previous.getHeight() != current.getHeight())
+    return false;
+
+  constexpr int kSampleWidth = 96;
+  const int sampleHeight = juce::jmax(
+      1, juce::roundToInt(static_cast<double>(kSampleWidth) *
+                          current.getHeight() / current.getWidth()));
+  const auto before = previous.rescaled(
+      kSampleWidth, sampleHeight, juce::Graphics::lowResamplingQuality);
+  const auto after = current.rescaled(
+      kSampleWidth, sampleHeight, juce::Graphics::lowResamplingQuality);
+
+  int changedPixels = 0;
+  int totalDifference = 0;
+  const int totalPixels = kSampleWidth * sampleHeight;
+  for (int y = 0; y < sampleHeight; ++y) {
+    for (int x = 0; x < kSampleWidth; ++x) {
+      const auto a = before.getPixelAt(x, y);
+      const auto b = after.getPixelAt(x, y);
+      const int difference =
+          std::abs(static_cast<int>(a.getRed()) - b.getRed()) +
+          std::abs(static_cast<int>(a.getGreen()) - b.getGreen()) +
+          std::abs(static_cast<int>(a.getBlue()) - b.getBlue());
+      totalDifference += difference;
+      if (difference >= 48)
+        ++changedPixels;
+    }
+  }
+
+  // Permit small moving meters/needles but wait through large load transitions.
+  return changedPixels * 100 <= totalPixels * 3 &&
+         totalDifference <= totalPixels * 9;
 }
 
 #if defined(_WIN32)
@@ -929,30 +997,37 @@ juce::Image captureNativeEditor(juce::Component& editor,
     return {};
   }
 
-  auto fullWindow = captureWindowPixels(hwnd, windowRect, false);
-  if (fullWindow.isValid()) {
-    auto content = fullWindow.getClippedImage(crop);
-    if (hasThumbnailDetail(content)) {
-      juce::Logger::writeToLog("[VST3] Captured native editor surface with PrintWindow for '" +
-                               identifier + "'");
-      return content;
-    }
+  const auto printWindow = captureWindowPixels(hwnd, windowRect, false);
+  const auto desktop = captureWindowPixels(hwnd, windowRect, true);
+  const auto printContent = printWindow.isValid() ? printWindow.getClippedImage(crop)
+                                                   : juce::Image{};
+  const auto desktopContent = desktop.isValid() ? desktop.getClippedImage(crop)
+                                                 : juce::Image{};
+  const int printScore = thumbnailDetailScore(printContent);
+  const int desktopScore = thumbnailDetailScore(desktopContent);
+
+  // PrintWindow can omit a custom/GPU child surface while still returning the
+  // JUCE host background. Prefer the actual DWM-composited pixels when they
+  // contain at least as much visible detail.
+  if (desktopScore > 0 && desktopScore >= printScore) {
+    juce::Logger::writeToLog(
+        "[VST3] Captured native editor surface with desktop BitBlt for '" + identifier +
+        "' (PrintWindow score=" + juce::String(printScore) +
+        ", desktop score=" + juce::String(desktopScore) + ")");
+    return desktopContent;
   }
 
-  juce::Logger::writeToLog("[VST3] PrintWindow returned a blank editor surface; trying "
-                           "the visible desktop pixels for '" + identifier + "'");
-  fullWindow = captureWindowPixels(hwnd, windowRect, true);
-  if (fullWindow.isValid()) {
-    auto content = fullWindow.getClippedImage(crop);
-    if (hasThumbnailDetail(content)) {
-      juce::Logger::writeToLog("[VST3] Captured native editor surface with desktop BitBlt for '" +
-                               identifier + "'");
-      return content;
-    }
+  if (printScore > 0) {
+    juce::Logger::writeToLog(
+        "[VST3] Captured native editor surface with PrintWindow for '" + identifier +
+        "' (score=" + juce::String(printScore) + ")");
+    return printContent;
   }
 
-  juce::Logger::writeToLog("[VST3] Native window capture contained no usable editor detail for '" +
-                           identifier + "'");
+  juce::Logger::writeToLog(
+      "[VST3] Native capture contained no usable editor detail for '" + identifier +
+      "' (PrintWindow score=" + juce::String(printScore) +
+      ", desktop score=" + juce::String(desktopScore) + ")");
   return {};
 }
 #endif
@@ -1053,27 +1128,37 @@ namespace {
 void scheduleVst3ThumbnailCapture(
     juce::Component::SafePointer<juce::Component> editor,
     juce::Component::SafePointer<juce::Component> hostWindow,
-    const juce::String& identifier, int attemptsRemaining) {
-  // VST3 editors can render asynchronously. Give the first frame time to
-  // settle, then capture the host window's native pixels on Windows because
-  // some GPU/native child surfaces are absent from JUCE component snapshots.
-  constexpr int kCaptureDelayMs = 500;
-  juce::Timer::callAfterDelay(kCaptureDelayMs,
-      [editor, hostWindow, identifier, attemptsRemaining] {
+    const juce::String& identifier, int attemptsRemaining,
+    juce::Image previousSnapshot, int samplesTaken, int stableComparisons,
+    std::function<void(bool)> onComplete) {
+  // VST3 has no standard "editor fully loaded" notification. Sample its
+  // rendered surface until large visual changes stop; small animated meters
+  // are tolerated. The minimum sample count prevents saving a transient first
+  // frame simply because the GUI pauses briefly while loading assets.
+  const int captureDelayMs = samplesTaken == 0 ? 600 : 300;
+  juce::Timer::callAfterDelay(captureDelayMs,
+      [editor, hostWindow, identifier, attemptsRemaining, previousSnapshot,
+       samplesTaken, stableComparisons, onComplete = std::move(onComplete)]() mutable {
     if (editor == nullptr || hostWindow == nullptr) {
-      juce::Logger::writeToLog("[VST3] Thumbnail capture cancelled: editor window was "
-                               "destroyed for '" + identifier + "'");
+      juce::Logger::writeToLog(
+          "[VST3] Thumbnail capture cancelled: editor window was destroyed for '" +
+          identifier + "'");
+      if (onComplete)
+        onComplete(false);
       return;
     }
 
     const auto bounds = editor->getLocalBounds();
     if (bounds.isEmpty()) {
-      juce::Logger::writeToLog("[VST3] Thumbnail capture attempt had empty editor bounds for '" +
-                               identifier + "'");
-      if (attemptsRemaining > 0)
-        scheduleVst3ThumbnailCapture(editor, hostWindow, identifier, attemptsRemaining - 1);
-      else
-        juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
+      juce::Logger::writeToLog(
+          "[VST3] Thumbnail capture attempt had empty editor bounds for '" + identifier + "'");
+      if (attemptsRemaining > 0) {
+        scheduleVst3ThumbnailCapture(editor, hostWindow, identifier,
+                                     attemptsRemaining - 1, previousSnapshot,
+                                     samplesTaken, stableComparisons, std::move(onComplete));
+      } else if (onComplete) {
+        onComplete(false);
+      }
       return;
     }
 
@@ -1084,35 +1169,211 @@ void scheduleVst3ThumbnailCapture(
     if (snapshot.isNull()) {
       const auto componentSnapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
       if (hasThumbnailDetail(componentSnapshot)) {
-        juce::Logger::writeToLog("[VST3] Native window capture unavailable; using JUCE component "
-                                 "snapshot for '" + identifier + "'");
+        juce::Logger::writeToLog(
+            "[VST3] Native capture unavailable; using JUCE component snapshot for '" +
+            identifier + "'");
         snapshot = componentSnapshot;
-      } else {
-        juce::Logger::writeToLog("[VST3] JUCE component snapshot also contained no usable detail "
-                                 "for '" + identifier + "'");
       }
     }
 #else
     snapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
 #endif
 
-    if (snapshot.isValid()) {
-      if (HostManager::saveThumbnail(identifier, snapshot)) {
-        juce::Logger::writeToLog("[VST3] Captured editor thumbnail for '" + identifier + "'");
-        return;
+    auto latestSnapshot = previousSnapshot;
+    int nextSamplesTaken = samplesTaken;
+    int nextStableComparisons = stableComparisons;
+
+    if (snapshot.isValid() && hasThumbnailDetail(snapshot)) {
+      ++nextSamplesTaken;
+      if (previousSnapshot.isValid()) {
+        if (areThumbnailsVisuallyStable(previousSnapshot, snapshot))
+          ++nextStableComparisons;
+        else
+          nextStableComparisons = 0;
+      }
+      latestSnapshot = snapshot;
+
+      constexpr int kMinimumSamplesBeforeSave = 5;
+      constexpr int kRequiredStableComparisons = 2;
+      if (nextSamplesTaken >= kMinimumSamplesBeforeSave &&
+          nextStableComparisons >= kRequiredStableComparisons) {
+        if (HostManager::saveThumbnail(identifier, snapshot)) {
+          juce::Logger::writeToLog(
+              "[VST3] Captured settled editor thumbnail for '" + identifier +
+              "' (" + juce::String(nextSamplesTaken) + " samples)");
+          if (onComplete)
+            onComplete(true);
+          return;
+        }
       }
     } else {
-      juce::Logger::writeToLog("[VST3] Editor snapshot was invalid or blank for '" + identifier + "'");
+      juce::Logger::writeToLog(
+          "[VST3] Editor capture was invalid or visually blank for '" + identifier + "'");
     }
 
     if (attemptsRemaining > 0) {
-      scheduleVst3ThumbnailCapture(editor, hostWindow, identifier, attemptsRemaining - 1);
-    } else {
-      juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
+      scheduleVst3ThumbnailCapture(editor, hostWindow, identifier,
+                                   attemptsRemaining - 1, latestSnapshot,
+                                   nextSamplesTaken, nextStableComparisons,
+                                   std::move(onComplete));
+      return;
     }
+
+    // Some editors animate continuously (e.g. live meters or tape reels).
+    // If they never settle, keep the latest usable frame instead of failing
+    // solely because a small part of the window keeps moving.
+    const bool saved = latestSnapshot.isValid() &&
+                       HostManager::saveThumbnail(identifier, latestSnapshot);
+    if (saved) {
+      juce::Logger::writeToLog(
+          "[VST3] Editor remained animated; saved latest usable frame for '" + identifier + "'");
+    } else {
+      juce::Logger::writeToLog(
+          "[VST3] Thumbnail capture exhausted retries without a usable image for '" +
+          identifier + "'");
+    }
+    if (onComplete)
+      onComplete(saved);
   });
 }
 }  // namespace
+
+ThumbnailBatchState HostManager::getThumbnailCaptureBatchState() const {
+  return thumbnailBatchState_;
+}
+
+bool HostManager::startThumbnailCaptureBatch() {
+  if (thumbnailBatchState_.running || scanning_.load())
+    return false;
+
+  thumbnailBatchQueue_.clear();
+  thumbnailBatchNextIndex_ = 0;
+  thumbnailBatchState_ = {};
+  for (auto& entry : getPlugins(/*effectsOnly=*/true)) {
+    if (!hasThumbnail(entry.identifier))
+      thumbnailBatchQueue_.push_back(std::move(entry));
+  }
+
+  thumbnailBatchState_.total = static_cast<int>(thumbnailBatchQueue_.size());
+  if (thumbnailBatchQueue_.empty()) {
+    thumbnailBatchState_.message = "All detected VST3 effects already have editor images.";
+    juce::Logger::writeToLog("[VST3] Thumbnail batch skipped: no missing editor images");
+    return true;
+  }
+
+  thumbnailBatchState_.running = true;
+  thumbnailBatchState_.message = "Capturing missing VST3 editor images";
+  juce::Logger::writeToLog("[VST3] Thumbnail batch started (" +
+                           juce::String(thumbnailBatchState_.total) + " effects)");
+  startNextThumbnailBatchItem();
+  return true;
+}
+
+void HostManager::cancelThumbnailCaptureBatch() {
+  if (!thumbnailBatchState_.running)
+    return;
+
+  thumbnailBatchState_.cancelled = true;
+  thumbnailBatchState_.running = false;
+  thumbnailBatchState_.message = "Thumbnail capture cancelled";
+  thumbnailBatchState_.currentPlugin.clear();
+  thumbnailBatchQueue_.clear();
+  thumbnailBatchNextIndex_ = 0;
+
+  if (!thumbnailBatchBlockId_.empty()) {
+    closeEditor(thumbnailBatchBlockId_);
+    thumbnailBatchBlockId_.clear();
+  }
+  if (thumbnailBatchInstance_ != nullptr) {
+    thumbnailBatchInstance_->releaseResources();
+    thumbnailBatchInstance_.reset();
+  }
+
+  juce::Logger::writeToLog("[VST3] Thumbnail batch cancelled after " +
+                           juce::String(thumbnailBatchState_.completed) +
+                           " of " + juce::String(thumbnailBatchState_.total) + " effects");
+}
+
+void HostManager::startNextThumbnailBatchItem() {
+  if (!thumbnailBatchState_.running)
+    return;
+
+  if (thumbnailBatchNextIndex_ >= thumbnailBatchQueue_.size()) {
+    thumbnailBatchState_.running = false;
+    thumbnailBatchState_.currentPlugin.clear();
+    thumbnailBatchState_.message =
+        "Finished: " + juce::String(thumbnailBatchState_.captured) + " captured, " +
+        juce::String(thumbnailBatchState_.failed) + " failed.";
+    juce::Logger::writeToLog("[VST3] Thumbnail batch finished (" +
+                             juce::String(thumbnailBatchState_.captured) + " captured, " +
+                             juce::String(thumbnailBatchState_.failed) + " failed)");
+    return;
+  }
+
+  auto entry = thumbnailBatchQueue_[thumbnailBatchNextIndex_++];
+  thumbnailBatchState_.currentPlugin = entry.name;
+  juce::Logger::writeToLog("[VST3] Batch capturing '" + entry.name + "' (" +
+                           juce::String(thumbnailBatchState_.completed + 1) + "/" +
+                           juce::String(thumbnailBatchState_.total) + ")");
+
+  juce::String error;
+  thumbnailBatchInstance_ = createInstance(entry, 48000.0, 512, error);
+  if (thumbnailBatchInstance_ == nullptr) {
+    ++thumbnailBatchState_.completed;
+    ++thumbnailBatchState_.failed;
+    juce::Logger::writeToLog("[VST3] Batch could not instantiate '" + entry.name + "': " + error);
+    const std::weak_ptr<int> weakLife(lifetimeToken_);
+    juce::Timer::callAfterDelay(200, [this, weakLife] {
+      if (!weakLife.expired())
+        startNextThumbnailBatchItem();
+    });
+    return;
+  }
+
+  thumbnailBatchBlockId_ =
+      "thumbnail-batch-" + juce::Uuid().toString().toStdString();
+  const auto blockId = thumbnailBatchBlockId_;
+  const std::weak_ptr<int> weakLife(lifetimeToken_);
+
+  const bool opened = openEditor(
+      blockId, entry.name, thumbnailBatchInstance_.get(),
+      [this, weakLife, blockId] {
+        if (!weakLife.expired())
+          finishThumbnailBatchItem(blockId, false);
+      },
+      [this, weakLife, blockId](bool captured) {
+        if (!weakLife.expired())
+          finishThumbnailBatchItem(blockId, captured);
+      });
+
+  if (!opened)
+    finishThumbnailBatchItem(blockId, false);
+}
+
+void HostManager::finishThumbnailBatchItem(const std::string& blockId, bool captured) {
+  if (!thumbnailBatchState_.running || blockId != thumbnailBatchBlockId_)
+    return;
+
+  closeEditor(blockId);
+  thumbnailBatchBlockId_.clear();
+  if (thumbnailBatchInstance_ != nullptr) {
+    thumbnailBatchInstance_->releaseResources();
+    thumbnailBatchInstance_.reset();
+  }
+
+  ++thumbnailBatchState_.completed;
+  if (captured)
+    ++thumbnailBatchState_.captured;
+  else
+    ++thumbnailBatchState_.failed;
+  thumbnailBatchState_.currentPlugin.clear();
+
+  const std::weak_ptr<int> weakLife(lifetimeToken_);
+  juce::Timer::callAfterDelay(250, [this, weakLife] {
+    if (!weakLife.expired())
+      startNextThumbnailBatchItem();
+  });
+}
 
 void HostManager::deleteThumbnail(const juce::String& identifier) {
   const juce::File file = getThumbnailFile(identifier);

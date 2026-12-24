@@ -167,6 +167,9 @@ public:
   virtual juce::Image getVst3Thumbnail(const juce::String&) { return {}; }
   virtual void deleteVst3Thumbnail(const juce::String&) {}
   virtual int clearVst3Thumbnails() { return 0; }
+  virtual void startVst3ThumbnailCaptureBatch() {}
+  virtual void cancelVst3ThumbnailCaptureBatch() {}
+  virtual juce::var getVst3ThumbnailCaptureBatchState() { return {}; }
 
   // Misc
   virtual juce::String pluginVersion() = 0;

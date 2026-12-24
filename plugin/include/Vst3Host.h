@@ -38,6 +38,17 @@ struct ScanState {
   juce::Array<juce::var> customFolders;
 };
 
+struct ThumbnailBatchState {
+  bool running{false};
+  bool cancelled{false};
+  int total{0};
+  int completed{0};
+  int captured{0};
+  int failed{0};
+  juce::String currentPlugin;
+  juce::String message;
+};
+
 // Manages VST3 plugin discovery, caching, instantiation, and native editor
 // windows. Message-thread API unless noted otherwise.
 class HostManager {
@@ -70,6 +81,9 @@ public:
   static bool saveThumbnail(const juce::String& identifier, const juce::Image& image);
   int clearAllThumbnails();
   void deleteThumbnail(const juce::String& identifier);
+  bool startThumbnailCaptureBatch();
+  void cancelThumbnailCaptureBatch();
+  ThumbnailBatchState getThumbnailCaptureBatchState() const;
 
   // Async scanning of VST3 search paths. Progress updates are safe to poll
   // via getScanState().
@@ -100,7 +114,8 @@ public:
 
   // Native editor window management (message thread).
   bool openEditor(const std::string& blockId, const juce::String& title,
-                  juce::AudioPluginInstance* instance, std::function<void()> onClose = nullptr);
+                  juce::AudioPluginInstance* instance, std::function<void()> onClose = nullptr,
+                  std::function<void(bool)> onCaptureComplete = nullptr);
   bool closeEditor(const std::string& blockId);
   void closeAllEditors();
   bool isEditorOpen(const std::string& blockId) const;
@@ -135,6 +150,16 @@ private:
 
   std::unique_ptr<ScanThread> scanThread_;
   std::map<std::string, std::unique_ptr<EditorWindow>> editorWindows_;
+
+  std::vector<PluginEntry> thumbnailBatchQueue_;
+  size_t thumbnailBatchNextIndex_{0};
+  std::unique_ptr<juce::AudioPluginInstance> thumbnailBatchInstance_;
+  std::string thumbnailBatchBlockId_;
+  ThumbnailBatchState thumbnailBatchState_;
+  std::shared_ptr<int> lifetimeToken_{std::make_shared<int>(0)};
+
+  void startNextThumbnailBatchItem();
+  void finishThumbnailBatchItem(const std::string& blockId, bool captured);
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(HostManager)
 };

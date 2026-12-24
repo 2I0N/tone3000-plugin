@@ -142,6 +142,11 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
       vst3FoldersList_("", form::kSmallPx, theme::kSubtle),
       vst3ListRow_("Detected Plugins", "List of cached VST3 effects."),
       vst3PluginListText_("", form::kSmallPx, theme::kSubtle),
+      vst3CaptureRow_("Capture Editor Images",
+                      "Captures missing VST3 effect images sequentially. Editors open one at a time and close automatically; plug-ins are not inserted into your signal chain."),
+      vst3CaptureBtn_("Capture Missing", FormButton::cta()),
+      vst3CaptureBox_(vst3CaptureBtn_, static_cast<float>(vst3CaptureBtn_.preferredHeight())),
+      vst3CaptureStatus_("Only missing images are captured.", form::kSmallPx, theme::kSubtle),
       vst3CacheRow_("Cached Editor Images",
                     "Locally saved screenshots of VST3 plug-in interfaces."),
       vst3ClearCacheBtn_("Clear All", FormButton::text(form::kBodyPx, false, theme::kBrandRed)),
@@ -230,6 +235,11 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
 
   vst3ListRow_.content().add(vst3PluginListText_);
   add(vst3Group_, vst3ListRow_);
+
+  vst3CaptureRow_.content().add(vst3CaptureBox_);
+  vst3CaptureRow_.content().add(vst3CaptureStatus_);
+  vst3CaptureBtn_.onClick = [this] { triggerVst3ThumbnailCaptureBatch(); };
+  add(vst3Group_, vst3CaptureRow_);
 
   vst3CacheRow_.content().add(vst3ClearCacheBox_);
   vst3ClearCacheBtn_.onClick = [this] {
@@ -494,6 +504,8 @@ void PluginSettingsPage::showLogStatus(const juce::String& status) {
 }
 
 void PluginSettingsPage::triggerVst3Scan() {
+  if (vst3CaptureRunning_)
+    return;
   if (vst3Scanning_) {
     services_.backend.cancelVst3Scan();
     vst3ScanBtn_.setLabel("Stopping...");
@@ -504,6 +516,45 @@ void PluginSettingsPage::triggerVst3Scan() {
   vst3Scanning_ = true;
   vst3ScanBtn_.setLabel("Cancel");
   startTimerHz(10);
+}
+
+void PluginSettingsPage::triggerVst3ThumbnailCaptureBatch() {
+  if (vst3CaptureRunning_) {
+    services_.backend.cancelVst3ThumbnailCaptureBatch();
+    vst3CaptureBtn_.setLabel("Stopping...");
+    vst3CaptureBtn_.setEnabled(false);
+    return;
+  }
+
+  if (vst3Scanning_) {
+    vst3CaptureStatus_.setText("Wait for the VST3 scan to finish before capturing images.");
+    return;
+  }
+
+  services_.backend.startVst3ThumbnailCaptureBatch();
+  const auto state = services_.backend.getVst3ThumbnailCaptureBatchState();
+  if (!state.isObject()) {
+    vst3CaptureStatus_.setText("VST3 thumbnail capture is unavailable in this mode.");
+    return;
+  }
+
+  if (!static_cast<bool>(state["running"])) {
+    const auto message = state["message"].toString();
+    vst3CaptureStatus_.setText(message.isNotEmpty()
+                                   ? message
+                                   : "No VST3 thumbnail capture started.");
+    refreshVst3List();
+    return;
+  }
+
+  vst3CaptureRunning_ = true;
+  vst3CaptureBtn_.setLabel("Cancel");
+  vst3CaptureBtn_.setEnabled(true);
+  vst3ScanBtn_.setEnabled(false);
+  vst3AddFolderBtn_.setEnabled(false);
+  vst3ClearCacheBtn_.setEnabled(false);
+  vst3CaptureStatus_.setText("Opening the first missing plug-in editor...");
+  startTimerHz(5);
 }
 
 void PluginSettingsPage::addVst3Folder() {
@@ -557,27 +608,57 @@ void PluginSettingsPage::refreshVst3List() {
 }
 
 void PluginSettingsPage::timerCallback() {
-  const auto state = services_.backend.getVst3ScanState();
-  if (!state.isObject()) {
-    stopTimer();
-    return;
+  bool scanning = false;
+  const auto scanState = services_.backend.getVst3ScanState();
+  if (scanState.isObject()) {
+    scanning = static_cast<bool>(scanState["scanning"]);
+    if (scanning) {
+      const float progress = static_cast<float>(scanState["progress"]);
+      const int found = static_cast<int>(scanState["foundCount"]);
+      const juce::String current = scanState["currentPlugin"].toString();
+      const int pct = juce::roundToInt(progress * 100.0f);
+      vst3Status_.setText("Scanning... " + juce::String(pct) + "% (" +
+                          juce::String(found) + " found)" +
+                          (current.isNotEmpty() ? " — " + current : ""));
+    } else if (vst3Scanning_) {
+      vst3Scanning_ = false;
+      vst3ScanBtn_.setLabel("Scan");
+      vst3ScanBtn_.setEnabled(!vst3CaptureRunning_);
+      refreshVst3List();
+    }
   }
-  const bool scanning = static_cast<bool>(state["scanning"]);
-  const float progress = static_cast<float>(state["progress"]);
-  const int found = static_cast<int>(state["foundCount"]);
-  const juce::String current = state["currentPlugin"].toString();
 
-  if (scanning) {
-    int pct = juce::roundToInt(progress * 100.0f);
-    vst3Status_.setText("Scanning... " + juce::String(pct) + "% (" + juce::String(found) + " found)" +
-                        (current.isNotEmpty() ? " — " + current : ""));
-  } else {
-    stopTimer();
-    vst3Scanning_ = false;
-    vst3ScanBtn_.setLabel("Scan");
-    vst3ScanBtn_.setEnabled(true);
-    refreshVst3List();
+  bool capturing = false;
+  const auto captureState = services_.backend.getVst3ThumbnailCaptureBatchState();
+  if (captureState.isObject()) {
+    capturing = static_cast<bool>(captureState["running"]);
+    if (capturing) {
+      const int total = static_cast<int>(captureState["total"]);
+      const int completed = static_cast<int>(captureState["completed"]);
+      const int saved = static_cast<int>(captureState["captured"]);
+      const int failed = static_cast<int>(captureState["failed"]);
+      const juce::String current = captureState["currentPlugin"].toString();
+      vst3CaptureStatus_.setText(
+          "Capturing " + juce::String(completed + 1) + "/" + juce::String(total) +
+          (current.isNotEmpty() ? " — " + current : "") +
+          "  |  Saved " + juce::String(saved) +
+          "  |  Failed " + juce::String(failed));
+    } else if (vst3CaptureRunning_) {
+      vst3CaptureRunning_ = false;
+      vst3CaptureBtn_.setLabel("Capture Missing");
+      vst3CaptureBtn_.setEnabled(true);
+      vst3ScanBtn_.setEnabled(true);
+      vst3AddFolderBtn_.setEnabled(true);
+      vst3ClearCacheBtn_.setEnabled(true);
+      const auto message = captureState["message"].toString();
+      vst3CaptureStatus_.setText(message.isNotEmpty() ? message : "Thumbnail capture finished.");
+      refreshVst3List();
+      services_.chain.refresh();
+    }
   }
+
+  if (!scanning && !capturing)
+    stopTimer();
 }
 
 }  // namespace t3k::ui

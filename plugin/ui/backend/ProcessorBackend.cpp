@@ -338,6 +338,35 @@ int ProcessorBackend::clearVst3Thumbnails() {
   return 0;
 }
 
+void ProcessorBackend::startVst3ThumbnailCaptureBatch() {
+  if (auto* host = processor_.getVst3Host())
+    host->startThumbnailCaptureBatch();
+}
+
+void ProcessorBackend::cancelVst3ThumbnailCaptureBatch() {
+  if (auto* host = processor_.getVst3Host())
+    host->cancelThumbnailCaptureBatch();
+}
+
+juce::var ProcessorBackend::getVst3ThumbnailCaptureBatchState() {
+  juce::DynamicObject::Ptr state = new juce::DynamicObject();
+  if (auto* host = processor_.getVst3Host()) {
+    const auto batch = host->getThumbnailCaptureBatchState();
+    state->setProperty("running", batch.running);
+    state->setProperty("cancelled", batch.cancelled);
+    state->setProperty("total", batch.total);
+    state->setProperty("completed", batch.completed);
+    state->setProperty("captured", batch.captured);
+    state->setProperty("failed", batch.failed);
+    state->setProperty("currentPlugin", batch.currentPlugin);
+    state->setProperty("message", batch.message);
+  } else {
+    state->setProperty("running", false);
+    state->setProperty("message", "VST3 hosting is unavailable in this mode.");
+  }
+  return state.get();
+}
+
 // Misc
 juce::String ProcessorBackend::pluginVersion() { return config::kPluginVersion; }
 juce::String ProcessorBackend::uniqueDeviceId() { return juce::SystemStats::getUniqueDeviceID(); }

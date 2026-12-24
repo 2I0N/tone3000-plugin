@@ -45,6 +45,7 @@ private:
   void syncFooter();
   void refreshVst3List();
   void triggerVst3Scan();
+  void triggerVst3ThumbnailCaptureBatch();
   void addVst3Folder();
   // Settings-page parameter edits also become the machine-wide default.
   void rememberMachineDefault(const ParamBinding& param);
@@ -97,12 +98,17 @@ private:
   Paragraph vst3FoldersList_;
   FieldRow vst3ListRow_;
   Paragraph vst3PluginListText_;
+  FieldRow vst3CaptureRow_;
+  FormButton vst3CaptureBtn_;
+  FormBox vst3CaptureBox_;
+  Paragraph vst3CaptureStatus_;
   FieldRow vst3CacheRow_;
   FormButton vst3ClearCacheBtn_;
   FormBox vst3ClearCacheBox_;
   std::unique_ptr<AlertCard> vst3CacheWarning_;
   std::unique_ptr<juce::FileChooser> vst3FolderChooser_;
   bool vst3Scanning_{false};
+  bool vst3CaptureRunning_{false};
 
   FieldRow presets_;
   FormButton openPresets_;
