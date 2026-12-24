@@ -62,7 +62,12 @@ void Vst3Card::measure(int width) {
   const float titleHeight = title_->clampedHeight(kTitleLines);
   const float categoryHeight = static_cast<float>(
       std::max(Fonts::normalLineHeight(kBodyPx), badge_.isVisible() ? badge_.getHeight() : 0));
-  columnHeight_ = categoryHeight + kRowGap + titleHeight + kRowGap + kAvatar;
+  const float statsHeight = static_cast<float>(
+      std::max(Fonts::normalLineHeight(kBodyPx), 14));
+  // ToneCard reserves a final stats row; preserve its vertical rhythm
+  // without inventing download or model-count values for plug-ins.
+  columnHeight_ = categoryHeight + kRowGap + titleHeight + kRowGap + kAvatar +
+                  kRowGap + statsHeight;
 }
 
 void Vst3Card::setContentHeight(float height) {

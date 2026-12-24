@@ -46,6 +46,7 @@ juce::String vst3PluginListFingerprint(const juce::var& listVar) {
       fields.add(entry["manufacturer"].toString());
       fields.add(entry["version"].toString());
       fields.add(entry["filePath"].toString());
+      fields.add(entry["hasThumbnail"].toString());
     }
   }
   return fields.joinIntoString("\n");

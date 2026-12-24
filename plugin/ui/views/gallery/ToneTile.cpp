@@ -232,8 +232,8 @@ void ToneTile::paintOverChildren(juce::Graphics& g) {
     // A restrained lower scrim keeps the plugin name legible over captured
     // editor artwork without adding another bright tile treatment.
     const float textRight = box.getRight() - kLedInset - BlockLed::kSize - 8.0f;
-    const auto textScrim = box.withTrimmedTop(box.getHeight() - 58.0f)
-                              .withWidth(std::max(0.0f, textRight - box.getX()));
+    // Extend the fade across the whole lower edge; only text avoids the LED.
+    const auto textScrim = box.withTrimmedTop(box.getHeight() - 58.0f);
     auto fade = juce::ColourGradient::vertical(
         juce::Colours::transparentBlack, box.getBottom() - 58.0f,
         theme::kBlack.withAlpha(0.82f), box.getBottom());
@@ -247,9 +247,8 @@ void ToneTile::paintOverChildren(juce::Graphics& g) {
     const auto tagColour = block_.vst3Missing || block_.loadFailed
                                ? juce::Colour(0xffe05252)
                                : theme::kSubtle;
-    const float tagWidth = Fonts::width(mono, tag);
-    paint::cssLine(g, tag, box.getRight() - 10.0f - tagWidth, box.getY() + 9.0f,
-                   14.0f, tagWidth + 1.0f, mono, tagColour);
+    paint::cssLine(g, tag, box.getX() + 12.0f, box.getBottom() - 58.0f,
+                   14.0f, textRight - box.getX() - 12.0f, mono, tagColour);
 
     const float textWidth = std::max(0.0f, textRight - box.getX() - 12.0f);
     const auto titleFont = Fonts::sans(12.5f, true);
@@ -270,6 +269,15 @@ void ToneTile::paintOverChildren(juce::Graphics& g) {
       paint::cssLine(g, "Plugin file not found", box.getX() + 12.0f,
                      box.getBottom() - 22.0f, statusLine, textWidth,
                      statusFont, juce::Colour(0xffe05252));
+    }
+    // paintOverChildren runs after every child. Redraw the LED last so
+    // the full-width fade does not dim the clip indicator.
+    if (ledSlot_.isVisible()) {
+      const auto ledBounds = ledSlot_.getBounds();
+      juce::Graphics::ScopedSaveState state(g);
+      g.addTransform(juce::AffineTransform::translation(
+          static_cast<float>(ledBounds.getX()), static_cast<float>(ledBounds.getY())));
+      ledSlot_.paintEntireComponent(g, true);
     }
   }
 

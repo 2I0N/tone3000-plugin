@@ -8,6 +8,12 @@
 namespace t3k::vst3 {
 
 namespace {
+void scheduleVst3ThumbnailCapture(
+    juce::Component::SafePointer<juce::Component> editor,
+    const juce::String& identifier, int attemptsRemaining);
+}  // namespace
+
+namespace {
 
 constexpr auto kPluginListFileName = "vst3-plugins.xml";
 constexpr auto kSettingsAppName = "vst3-host";
@@ -702,38 +708,9 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
   if (editor == nullptr)
     editor = new juce::GenericAudioProcessorEditor(*instance);
 
-  if (instance != nullptr) {
-    juce::PluginDescription desc;
-    instance->fillInPluginDescription(desc);
-    const juce::String identifier = desc.createIdentifierString();
-    if (identifier.isNotEmpty() && !hasThumbnail(identifier)) {
-      if (editor != nullptr) {
-        juce::MessageManager::callAsync([this, identifier, editorPtr = juce::Component::SafePointer<juce::Component>(editor)] {
-          if (editorPtr != nullptr && !hasThumbnail(identifier)) {
-            juce::Image snap = editorPtr->createComponentSnapshot(editorPtr->getLocalBounds());
-            if (!snap.isNull() && snap.getWidth() > 0 && snap.getHeight() > 0) {
-              bool blank = true;
-              const int w = snap.getWidth();
-              const int h = snap.getHeight();
-              juce::Colour first = snap.getPixelAt(0, 0);
-              for (int y = 0; y < h; y += std::max(1, h / 10)) {
-                for (int x = 0; x < w; x += std::max(1, w / 10)) {
-                  if (snap.getPixelAt(x, y) != first) {
-                    blank = false;
-                    break;
-                  }
-                }
-                if (!blank) break;
-              }
-              if (!blank) {
-                saveThumbnail(identifier, snap);
-              }
-            }
-          }
-        });
-      }
-    }
-  }
+  juce::PluginDescription desc;
+  instance->fillInPluginDescription(desc);
+  const juce::String identifier = desc.createIdentifierString();
 
   auto window = std::make_unique<EditorWindow>(title, editor, [this, blockId, onClose] {
     juce::MessageManager::callAsync([this, blockId, onClose] {
@@ -743,6 +720,9 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
     });
   });
   editorWindows_[blockId] = std::move(window);
+  if (identifier.isNotEmpty() && !hasThumbnail(identifier))
+    scheduleVst3ThumbnailCapture(
+        juce::Component::SafePointer<juce::Component>(editor), identifier, 5);
   juce::Logger::writeToLog("[VST3] Opened editor for '" + title + "'");
   return true;
 }
@@ -795,6 +775,49 @@ void HostManager::saveThumbnail(const juce::String& identifier, const juce::Imag
     png.writeImageToStream(thumb, out);
   }
 }
+
+namespace {
+void scheduleVst3ThumbnailCapture(
+    juce::Component::SafePointer<juce::Component> editor,
+    const juce::String& identifier, int attemptsRemaining) {
+  // Wait until the editor window is visible and has had time to paint.
+  // Some plug-in editors render asynchronously after their component is created.
+  juce::Timer::callAfterDelay(350, [editor, identifier, attemptsRemaining] {
+    if (editor == nullptr) return;
+    if (!editor->isShowing() || editor->getWidth() <= 0 || editor->getHeight() <= 0) {
+      if (attemptsRemaining > 0)
+        scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+      return;
+    }
+
+    const auto snapshot = editor->createComponentSnapshot(editor->getLocalBounds());
+    bool hasVisibleContent = false;
+    if (!snapshot.isNull() && snapshot.getWidth() > 0 && snapshot.getHeight() > 0) {
+      const int width = snapshot.getWidth();
+      const int height = snapshot.getHeight();
+      const auto first = snapshot.getPixelAt(0, 0);
+      for (int y = 0; y < height && !hasVisibleContent; y += std::max(1, height / 12)) {
+        for (int x = 0; x < width; x += std::max(1, width / 12)) {
+          if (snapshot.getPixelAt(x, y) != first) {
+            hasVisibleContent = true;
+            break;
+          }
+        }
+      }
+    }
+
+    if (hasVisibleContent) {
+      HostManager::saveThumbnail(identifier, snapshot);
+      juce::Logger::writeToLog("[VST3] Captured editor thumbnail for '" + identifier + "'");
+      return;
+    }
+
+    // Retry blank/early snapshots briefly; stop immediately if the editor closes.
+    if (attemptsRemaining > 0)
+      scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+  });
+}
+}  // namespace
 
 void HostManager::deleteThumbnail(const juce::String& identifier) {
   getThumbnailFile(identifier).deleteFile();

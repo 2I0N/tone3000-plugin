@@ -67,7 +67,7 @@ public:
   static juce::File getThumbnailFile(const juce::String& identifier);
   bool hasThumbnail(const juce::String& identifier) const;
   juce::Image getThumbnail(const juce::String& identifier) const;
-  void saveThumbnail(const juce::String& identifier, const juce::Image& image);
+  static void saveThumbnail(const juce::String& identifier, const juce::Image& image);
   void deleteThumbnail(const juce::String& identifier);
 
   // Async scanning of VST3 search paths. Progress updates are safe to poll
