@@ -2038,11 +2038,14 @@ public:
   Vst3LatencyListener(ChainBlock& block, std::function<void()> onLatencyChanged)
       : block_(block), onLatencyChanged_(std::move(onLatencyChanged)) {}
 
-  void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {}
+  void audioProcessorParameterChanged(juce::AudioProcessor*, int, float) override {
+    block_.vst3StateDirty.store(true, std::memory_order_relaxed);
+  }
 
   void audioProcessorChanged(juce::AudioProcessor* proc, const ChangeDetails& details) override {
     if (proc == nullptr)
       return;
+    block_.vst3StateDirty.store(true, std::memory_order_relaxed);
     if (details.latencyChanged) {
       block_.vst3LatencySamples.store(juce::jmax(0, proc->getLatencySamples()));
       if (onLatencyChanged_)
@@ -2222,6 +2225,7 @@ void TONE3000Processor::captureVst3StatesUnderLock() {
         try {
           b->vst3Instance->getStateInformation(state);
           b->vst3StateData = std::move(state);
+          b->vst3StateDirty.store(false, std::memory_order_relaxed);
         } catch (...) {
           juce::Logger::writeToLog("[VST3] Failed to capture state for '" + b->vst3Name + "'");
         }
@@ -2277,6 +2281,7 @@ std::string TONE3000Processor::loadVst3Plugin(const juce::String& identifier,
   block->vst3Missing = false;
   block->vst3Error.clear();
   block->vst3Instance = std::move(instance);
+  block->vst3StateDirty.store(false, std::memory_order_relaxed);
   block->loaded = true;
   block->loadFailed = false;
   block->modelLoading = false;
@@ -2361,6 +2366,7 @@ bool TONE3000Processor::swapVst3Plugin(const std::string& blockId,
     block->vst3Error.clear();
     block->vst3EditorOpen.store(false);
     block->vst3Instance = std::move(newInstance);
+    block->vst3StateDirty.store(false, std::memory_order_relaxed);
     block->loaded = true;
     block->loadFailed = false;
     block->modelLoading = false;
@@ -2449,6 +2455,9 @@ bool TONE3000Processor::reloadVst3Plugin(const std::string& blockId) {
     applyVst3MetadataToSummary(*block);
     attachVst3LatencyListener(*block);
     prepareVst3Block(*block);
+    // The instance has just been restored from its saved slot state. Any
+    // notifications raised while preparing it are not user edits.
+    block->vst3StateDirty.store(false, std::memory_order_relaxed);
     refreshVst3LatencyCompensation();
     bumpChainRevision();
   }

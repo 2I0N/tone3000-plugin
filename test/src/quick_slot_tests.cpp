@@ -116,6 +116,48 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   EXPECT_FALSE(processor.loadQuickSlot(1));
 }
 
+TEST(QuickSlotTest, ParksPreparedRigsAndReactivatesThemWithoutReloadingModels) {
+  TempQuickSlotDir paths;
+  ChainTestProcessor processor;
+  configureTestProcessor(processor, paths);
+
+  processor.restoreFromTree(makeQuickSlotRig("cache-one", 31));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  juce::Thread::sleep(450);
+  processor.getChainState(-1);
+  ASSERT_TRUE(processor.storeQuickSlot(1));
+
+  processor.restoreFromTree(makeQuickSlotRig("cache-two", 41));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  juce::Thread::sleep(450);
+  processor.getChainState(-1);
+  ASSERT_TRUE(processor.storeQuickSlot(2));
+
+  // The first recall builds the inactive slot from embedded model bytes
+  // while the currently active slot is parked.
+  ASSERT_TRUE(processor.loadQuickSlot(1));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(2));
+  EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(1));
+
+  // Recalling slot two should activate its existing NAM/IR engines rather
+  // than queueing another model restore. Slot one is parked in turn.
+  ASSERT_TRUE(processor.loadQuickSlot(2));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(1));
+  EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(2));
+  EXPECT_FALSE(processor.getLastChainEditMute().waitedOnLoads);
+
+  ASSERT_TRUE(processor.loadQuickSlot(1));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(2));
+  EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(1));
+
+  // Clearing an inactive slot also releases its prepared runtime copy.
+  ASSERT_TRUE(processor.clearQuickSlot(2));
+  EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(2));
+}
+
 TEST(QuickSlotTest, EmptyInvalidAndCorruptSlotsFailWithoutChangingTheRig) {
   TempQuickSlotDir paths;
   ChainTestProcessor processor;

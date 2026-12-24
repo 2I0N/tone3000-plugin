@@ -1429,6 +1429,10 @@ void TONE3000Processor::releaseChainEditFadeWhenLoadsSettle() {
                                              processor.chainEditFadeStartMs.load());
         processor.lastChainEditMuteMs.store(mutedMs);
         processor.lastChainEditMuteWaitedOnLoads.store(loadsQueued);
+        // A quick slot becomes parkable only after its complete rig has
+        // settled. The captured revision prevents later edits from being
+        // mistaken for the saved slot contents.
+        processor.refreshQuickSlotActiveRevision();
         juce::Logger::writeToLog("[ChainEdit] Output muted for " + juce::String(mutedMs) +
                                  " ms" + (loadsQueued ? " (waited on model loads)" : ""));
       }

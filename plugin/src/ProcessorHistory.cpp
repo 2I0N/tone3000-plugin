@@ -119,7 +119,7 @@ void TONE3000Processor::queueActiveModelLoad(ChainBlock& block) {
 }
 
 void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState, Lane& target,
-                                               BlockPool& existing) {
+                                               BlockPool& existing, bool preserveCachedVst3State) {
 
   for (int i = 0; i < chainState.getNumChildren(); ++i) {
     juce::ValueTree blockState = chainState.getChild(i);
@@ -154,9 +154,11 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
       const auto vst3StateTree = blockState.getChildWithName("Vst3State");
       if (const auto* raw = vst3StateTree["data"].getBinaryData()) {
         block->vst3StateData = *raw;
-        if (block->vst3Instance != nullptr && juce::MessageManager::existsAndIsCurrentThread()) {
+        if (!preserveCachedVst3State && block->vst3Instance != nullptr &&
+            juce::MessageManager::existsAndIsCurrentThread()) {
           block->vst3Instance->setStateInformation(block->vst3StateData.getData(),
                                                    static_cast<int>(block->vst3StateData.getSize()));
+          block->vst3StateDirty.store(false, std::memory_order_relaxed);
         }
       }
       if (block->vst3Instance == nullptr) {
@@ -251,7 +253,8 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
   // single insert get padded there.
 }
 
-TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::ValueTree& stored) {
+TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
+    const juce::ValueTree& stored, bool preserveCachedVst3State) {
   Lane retired;
   if (!stored.isValid())
     return retired;
@@ -281,7 +284,8 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
     l.clear();
   }
   for (const ChainSide side : kChainSides)
-    reconcileChainFromTree(snapshot.getChildWithName(chainSideTreeName(side)), lane(side), live);
+    reconcileChainFromTree(snapshot.getChildWithName(chainSideTreeName(side)), lane(side), live,
+                           preserveCachedVst3State);
   // Whatever is still parked was removed by this restore; the caller
   // destroys those after releasing chainMutex (engine teardown is heavy).
   for (auto& [id, b] : live) {
@@ -307,7 +311,7 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
   // Mirrors setStereoMode: the right chain's engines must be ready before the
   // audio thread starts running them. (The other lanes are always live, so
   // their blocks are prepared as they load, like the Left chain's.)
-  if (snapStereo && !wasStereo)
+  if (snapStereo && !wasStereo && !preserveCachedVst3State)
     prepareChain(lane(ChainSide::Right));
 
   // Engines kept by the reconciliation were built for the voice count in

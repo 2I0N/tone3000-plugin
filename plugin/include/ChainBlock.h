@@ -368,6 +368,9 @@ struct ChainBlock {
   int vst3NumOutChannels{2};
   std::atomic<int> vst3LatencySamples{0};
   std::atomic<bool> vst3EditorOpen{false};
+  // Set whenever the live VST3 instance reports parameter or state changes.
+  // Parked rigs are reusable only while their plugin state matches the slot.
+  std::atomic<bool> vst3StateDirty{false};
 
   void resetVst3() {
     if (vst3Instance != nullptr)

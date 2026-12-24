@@ -4,6 +4,8 @@
 #include "AppData.h"
 #include "LegacyParamIds.h"
 
+#include <cstring>
+
 #if JUCE_LINUX
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -29,8 +31,251 @@ void lowerStageThreadPriority() {
 
 }  // namespace
 
+bool TONE3000Processor::isQuickSlotRigCachedForTesting(int slot) const {
+  if (!validQuickSlot(slot))
+    return false;
+  juce::ScopedLock lock(chainMutex);
+  return quickSlotRigCache[static_cast<size_t>(slot)].ready;
+}
+
 bool TONE3000Processor::validQuickSlot(int slot) const {
   return slot >= 1 && slot <= kQuickSlotCount;
+}
+
+bool TONE3000Processor::quickSlotRigIsReadyForCache(
+    const std::array<Lane, kNumLanes>& rig, bool stereo, bool spreadPre, bool branched) const {
+  InputMode mode = getInputMode();
+  if (branched && stereo && isStereoFeed(mode))
+    mode = InputMode::Left;
+
+  const int wantedVoices = !stereo && (mode == InputMode::DualMono || spreadPre) ? 2 : 1;
+  const int wantedFactor = resolvedOversampleFactor();
+  const int baseBlockSize = chainBaseBlockSize();
+
+  for (const auto& laneBlocks : rig) {
+    for (const auto& block : laneBlocks) {
+      if (block == nullptr || block->type == ChainBlockType::INSERT)
+        continue;
+      if (!block->loaded || block->modelLoading || block->loadFailed ||
+          block->rtProcessingFailed.load(std::memory_order_relaxed))
+        return false;
+
+      switch (block->type) {
+        case ChainBlockType::NAM:
+          if (block->namEngine == nullptr ||
+              block->namEngine->getOversampleFactor() != wantedFactor ||
+              block->namEngine->getVoiceCount() != wantedVoices)
+            return false;
+          break;
+        case ChainBlockType::IR:
+          if (block->convolverMono == nullptr ||
+              block->irBaseRateIsland.getFactor() != wantedFactor)
+            return false;
+          break;
+        case ChainBlockType::VST3:
+          // An open editor or a changed VST3 parameter means the live state
+          // may no longer be the exact state stored in the quick-slot file.
+          if (block->vst3Instance == nullptr || block->vst3EditorOpen.load() ||
+              block->vst3StateDirty.load(std::memory_order_relaxed) ||
+              block->vst3BaseRateIsland.getFactor() != wantedFactor ||
+              block->vst3Scratch.getNumSamples() != baseBlockSize)
+            return false;
+          break;
+        case ChainBlockType::INSERT:
+          break;
+      }
+    }
+  }
+  return true;
+}
+
+bool TONE3000Processor::activeQuickSlotCanBeParked() const {
+  if (!validQuickSlot(activeQuickSlot) || !quickSlotActiveRevisionValid ||
+      quickSlotActiveRevision != chainRevision.load(std::memory_order_relaxed) ||
+      pendingParamBumpAt.load(std::memory_order_relaxed) != 0)
+    return false;
+
+  return quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
+                                     chainBranch.active);
+}
+
+bool TONE3000Processor::cachedQuickSlotCanBeActivated(
+    int slot, const juce::ValueTree& storedSnapshot) const {
+  if (!validQuickSlot(slot))
+    return false;
+
+  const auto& cached = quickSlotRigCache[static_cast<size_t>(slot)];
+  if (!cached.ready)
+    return false;
+
+  const juce::ValueTree snapshot = chain_snapshot::migrated(storedSnapshot);
+  const bool stereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
+  const bool spreadPre = static_cast<bool>(snapshot.getProperty("spreadPre", false));
+  const bool branched = static_cast<bool>(snapshot.getProperty("branched", false));
+  const bool merged = static_cast<bool>(snapshot.getProperty("merged", false));
+  const auto homeOf = [&](const char* property) {
+    return snapshot.getProperty(property).toString() == "right" ? ChainSide::Right
+                                                                : ChainSide::Left;
+  };
+
+  // A parked engine is prepared for one exact chain-domain configuration.
+  // Never run it with buffers or NAM voice counts from another audio setup.
+  if (cached.baseBlockSize != chainBaseBlockSize() ||
+      cached.domainBlockSize != chainDomainBlockSize() ||
+      cached.irBlockSize != irConvolverBlockSize() ||
+      cached.oversampleFactor != chainOversampleFactor.load() ||
+      cached.stereo != stereo || cached.spreadPre != spreadPre ||
+      cached.branched != branched || cached.merged != merged ||
+      cached.branchHome != homeOf("branchSide") ||
+      cached.mergeHome != homeOf("mergeSide") ||
+      !quickSlotRigIsReadyForCache(cached.lanes, stereo, spreadPre, branched))
+    return false;
+
+  // Verify every block, its identity, model and order against the persisted
+  // snapshot. This also protects against a stale in-memory cache if a slot
+  // file was replaced outside the normal storeQuickSlot path.
+  for (const ChainSide side : kChainSides) {
+    const auto& laneBlocks = cached.lanes[static_cast<size_t>(laneIndex(side))];
+    const juce::ValueTree laneTree = snapshot.getChildWithName(chainSideTreeName(side));
+    int expectedCount = 0;
+    for (int i = 0; i < laneTree.getNumChildren(); ++i)
+      if (laneTree.getChild(i).hasType("ChainBlock"))
+        ++expectedCount;
+    if (expectedCount != static_cast<int>(laneBlocks.size()))
+      return false;
+
+    int blockIndex = 0;
+    for (int i = 0; i < laneTree.getNumChildren(); ++i) {
+      const auto blockState = laneTree.getChild(i);
+      if (!blockState.hasType("ChainBlock"))
+        continue;
+      const auto& block = laneBlocks[static_cast<size_t>(blockIndex++)];
+      if (block == nullptr ||
+          block->id != blockState.getProperty("id").toString().toStdString())
+        return false;
+
+      const auto type = chainBlockTypeFromString(blockState.getProperty("type").toString());
+      const int toneId = static_cast<int>(blockState.getProperty("toneId", 0));
+      const juce::String vst3Id = blockState.getProperty("vst3Identifier").toString();
+      if (!block->holdsTone(type, toneId, vst3Id))
+        return false;
+
+      if (type == ChainBlockType::NAM || type == ChainBlockType::IR) {
+        const int modelId = static_cast<int>(blockState.getProperty("activeModelId", 0));
+        if (block->activeModelId != modelId)
+          return false;
+
+        const juce::ValueTree cacheState = blockState.getChildWithName("ModelCache");
+        const juce::MemoryBlock* storedData = nullptr;
+        for (int j = 0; j < cacheState.getNumChildren(); ++j) {
+          const auto cachedModel = cacheState.getChild(j);
+          if (static_cast<int>(cachedModel.getProperty("modelId")) == modelId) {
+            storedData = cachedModel.getProperty("data").getBinaryData();
+            break;
+          }
+        }
+        const auto liveData = block->modelCache.find(modelId);
+        if (storedData != nullptr &&
+            (liveData == block->modelCache.end() ||
+             liveData->second.size() != storedData->getSize() ||
+             (storedData->getSize() > 0 &&
+              std::memcmp(liveData->second.data(), storedData->getData(),
+                          storedData->getSize()) != 0)))
+          return false;
+      } else if (type == ChainBlockType::VST3) {
+        const juce::ValueTree vst3State = blockState.getChildWithName("Vst3State");
+        const auto* storedData = vst3State["data"].getBinaryData();
+        if (storedData == nullptr) {
+          if (block->vst3StateData.getSize() != 0)
+            return false;
+        } else if (block->vst3StateData.getSize() != storedData->getSize() ||
+                   (storedData->getSize() > 0 &&
+                    std::memcmp(block->vst3StateData.getData(), storedData->getData(),
+                                storedData->getSize()) != 0)) {
+          return false;
+        }
+      }
+    }
+  }
+  return true;
+}
+
+void TONE3000Processor::refreshQuickSlotActiveRevision() {
+  if (validQuickSlot(activeQuickSlot) &&
+      pendingParamBumpAt.load(std::memory_order_relaxed) == 0 &&
+      quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
+                                  chainBranch.active)) {
+    quickSlotActiveRevision = chainRevision.load(std::memory_order_relaxed);
+    quickSlotActiveRevisionValid = true;
+  } else {
+    quickSlotActiveRevisionValid = false;
+  }
+}
+
+void TONE3000Processor::disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig) {
+  // Cached VST3 listeners point into their ChainBlocks. Detach before the
+  // blocks are destroyed, and perform engine teardown outside chainMutex.
+  for (auto& laneBlocks : rig) {
+    for (auto& block : laneBlocks) {
+      if (block != nullptr && block->type == ChainBlockType::VST3 &&
+          block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+        block->vst3Instance->removeListener(block->vst3Listener.get());
+        block->vst3Listener.reset();
+      }
+    }
+    laneBlocks.clear();
+  }
+}
+
+void TONE3000Processor::resetCachedQuickSlotRigForActivation() {
+  // Called on the message thread with chainMutex held and the chain muted.
+  // The models and VST3 instances stay allocated; only their streaming
+  // history and per-block filters/fades are re-primed for this activation.
+  const double rate = chainSampleRate();
+  for (auto& laneBlocks : lanes) {
+    for (auto& block : laneBlocks) {
+      if (block == nullptr || block->type == ChainBlockType::INSERT)
+        continue;
+
+      if (block->type == ChainBlockType::NAM && block->namEngine != nullptr) {
+        block->namEngine->reset();
+      } else if (block->type == ChainBlockType::IR) {
+        block->resetIr();
+        block->irBaseRateIsland.reset();
+      } else if (block->type == ChainBlockType::VST3) {
+        block->resetVst3();
+        block->vst3StateDirty.store(false, std::memory_order_relaxed);
+      }
+
+      prepareBlockForChainRate(*block);
+
+      block->inputGainSmoother.reset(rate, 0.05f);
+      block->outputGainSmoother.reset(rate, 0.05f);
+      block->mixSmoother.reset(rate, 0.05f);
+      block->namNormalizationSmoother.reset(rate, 0.05f);
+      block->inputGainSmoother.setCurrentAndTargetValue(1.0f);
+      block->outputGainSmoother.setCurrentAndTargetValue(1.0f);
+      block->mixSmoother.setCurrentAndTargetValue(block->mixNormalized);
+      block->namNormalizationSmoother.setCurrentAndTargetValue(1.0f);
+
+      block->irNormalizationSmoother.reset(rate, 0.05f);
+      block->irNormalizationSmoother.setCurrentAndTargetValue(block->irNormalizationGainLinear);
+      block->wetFadeGain.reset(rate, kWetFadeSeconds);
+      block->wetFadeGain.setCurrentAndTargetValue(block->enabled ? 1.0f : 0.0f);
+      block->swapWetMuteGain.reset(rate, kSwitchFadeSeconds);
+      block->swapWetMuteGain.setCurrentAndTargetValue(1.0f);
+      block->swapFadePending.store(false);
+      block->swapFadeDone.store(false);
+      block->swapMuteWet.store(false);
+      block->modelLoading = false;
+    }
+  }
+
+  preVoices = PreVoices::Asleep;
+  preVoiceCountdown = 0;
+  mergeMixerSnapPending = true;
+  refreshIrTailLength();
+  refreshVst3LatencyCompensation();
 }
 
 // #############################
@@ -71,6 +316,7 @@ void TONE3000Processor::setActivePreset(const juce::String& id, const juce::Stri
   activePresetId = id;
   activePresetName = name;
   activeQuickSlot = 0;
+  quickSlotActiveRevisionValid = false;
   bumpChainRevision();
 }
 
@@ -150,6 +396,7 @@ bool TONE3000Processor::storeQuickSlot(int oneBasedSlot) {
   if (!validQuickSlot(oneBasedSlot))
     return false;
 
+  std::array<Lane, kNumLanes> retiredCache;
   juce::String name;
   int previousQuickSlot = 0;
   {
@@ -181,11 +428,13 @@ bool TONE3000Processor::storeQuickSlot(int oneBasedSlot) {
   juce::ValueTree preset(PresetManager::kPresetTag);
   preset.setProperty("schemaVersion", 1, nullptr);
   preset.setProperty("name", name, nullptr);
+  juce::uint32 snapshotRevision = 0;
   {
     juce::ScopedLock lock(chainMutex);
     // Capture after VST3 state has been copied into each block. This mirrors
     // getStateInformation / normal preset saving and embeds local model data.
     preset.appendChild(captureChainSnapshot(true), nullptr);
+    snapshotRevision = chainRevision.load(std::memory_order_relaxed);
   }
 
   juce::ValueTree params("Params");
@@ -217,9 +466,17 @@ bool TONE3000Processor::storeQuickSlot(int oneBasedSlot) {
 
   {
     juce::ScopedLock lock(chainMutex);
+    auto& cached = quickSlotRigCache[static_cast<size_t>(oneBasedSlot)];
+    retiredCache = std::move(cached.lanes);
+    cached.ready = false;
     activeQuickSlot = oneBasedSlot;
     bumpChainRevision();
+    quickSlotActiveRevisionValid = false;
+    if (chainRevision.load(std::memory_order_relaxed) == snapshotRevision + 1 &&
+        pendingParamBumpAt.load(std::memory_order_relaxed) == 0)
+      refreshQuickSlotActiveRevision();
   }
+  disposeQuickSlotRig(retiredCache);
   juce::Logger::writeToLog("[QuickSlots] Stored slot " + juce::String(oneBasedSlot) + ": " + name);
   return true;
 }
@@ -243,6 +500,7 @@ bool TONE3000Processor::clearQuickSlot(int oneBasedSlot) {
   if (!validQuickSlot(oneBasedSlot))
     return false;
 
+  std::array<Lane, kNumLanes> retiredCache;
   const auto file = quickSlotFile(oneBasedSlot);
   const auto metadata = quickSlotMetadataFile(oneBasedSlot);
   const bool hadFile = file.existsAsFile();
@@ -257,10 +515,16 @@ bool TONE3000Processor::clearQuickSlot(int oneBasedSlot) {
 
   {
     juce::ScopedLock lock(chainMutex);
-    if (activeQuickSlot == oneBasedSlot)
+    auto& cached = quickSlotRigCache[static_cast<size_t>(oneBasedSlot)];
+    retiredCache = std::move(cached.lanes);
+    cached.ready = false;
+    if (activeQuickSlot == oneBasedSlot) {
       activeQuickSlot = 0;
+      quickSlotActiveRevisionValid = false;
+    }
     bumpChainRevision();
   }
+  disposeQuickSlotRig(retiredCache);
   return true;
 }
 juce::var TONE3000Processor::savePreset(const juce::String& rawName) {
@@ -385,16 +649,37 @@ bool TONE3000Processor::loadPresetTree(const juce::String& presetId,
 
   const bool rigIsPlaying = isAudioActive() && !isNonRealtime() &&
                             juce::MessageManager::getInstanceWithoutCreating() != nullptr;
-  if (rigIsPlaying) {
+  std::array<Lane, kNumLanes> staleCache;
+  {
     juce::ScopedLock lock(chainMutex);
-    staged->engines = planStagedEngines(snapshot);
-    if (!staged->engines.empty()) {
-      if (quickSlotIndex > 0)
-        pendingQuickSlot = quickSlotIndex;
-      else
-        pendingPresetId = presetId;
+    staged->sourceQuickSlot = activeQuickSlot;
+    staged->parkCurrentRig =
+        quickSlotIndex > 0 && activeQuickSlot > 0 && activeQuickSlot != quickSlotIndex &&
+        activeQuickSlotCanBeParked();
+
+    if (quickSlotIndex > 0) {
+      auto& cached = quickSlotRigCache[static_cast<size_t>(quickSlotIndex)];
+      staged->useQuickSlotCache =
+          cachedQuickSlotCanBeActivated(quickSlotIndex, snapshot);
+      if (cached.ready && !staged->useQuickSlotCache) {
+        staleCache = std::move(cached.lanes);
+        cached.ready = false;
+      }
+    }
+
+    if (rigIsPlaying && !staged->useQuickSlotCache) {
+      // If the current slot will be parked, stage an independent copy of the
+      // incoming models. Otherwise preserve the existing live-block reuse.
+      staged->engines = planStagedEngines(snapshot, !staged->parkCurrentRig);
+      if (!staged->engines.empty()) {
+        if (quickSlotIndex > 0)
+          pendingQuickSlot = quickSlotIndex;
+        else
+          pendingPresetId = presetId;
+      }
     }
   }
+  disposeQuickSlotRig(staleCache);
 
   // Keep the staging context even on the immediate path so applyPreset can
   // distinguish a quick-slot recall from a normal preset load.
@@ -410,7 +695,7 @@ bool TONE3000Processor::loadPreset(const juce::String& presetId) {
 }
 
 std::map<std::string, TONE3000Processor::StagedEngine> TONE3000Processor::planStagedEngines(
-    const juce::ValueTree& stored) const {
+    const juce::ValueTree& stored, bool reuseLiveBlocks) const {
   std::map<std::string, StagedEngine> engines;
   const juce::ValueTree snapshot = chain_snapshot::migrated(stored);
 
@@ -440,7 +725,7 @@ std::map<std::string, TONE3000Processor::StagedEngine> TONE3000Processor::planSt
       // The live block the restore will keep for this entry, if any. Its
       // engine carries over when it already runs the right model.
       const std::string blockId = blockState.getProperty("id").toString().toStdString();
-      const ChainBlock* kept = liveBlock(blockId);
+      const ChainBlock* kept = reuseLiveBlocks ? liveBlock(blockId) : nullptr;
       if (kept != nullptr && !kept->holdsTone(engine.type, engine.toneId))
         kept = nullptr;
       if (kept != nullptr && kept->loaded && kept->activeModelId == engine.modelId)
@@ -526,12 +811,118 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   const int quickSlotIndex = staged != nullptr ? staged->quickSlotIndex : 0;
 
   Lane retired;  // destroyed after the lock; see restoreChainSnapshot
+  bool activatedCachedRig = false;
   {
     juce::ScopedLock lock(chainMutex);
     pushChainHistory();
+
+    auto retireCachedRig = [&](std::array<Lane, kNumLanes>& rig) {
+      for (auto& laneBlocks : rig) {
+        for (auto& block : laneBlocks) {
+          if (block && block->type == ChainBlockType::VST3) {
+            if (vst3Host_ != nullptr)
+              vst3Host_->closeEditor(block->id);
+            block->vst3EditorOpen.store(false);
+            if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+              block->vst3Instance->removeListener(block->vst3Listener.get());
+              block->vst3Listener.reset();
+            }
+          }
+          if (block)
+            retired.push_back(std::move(block));
+        }
+        laneBlocks.clear();
+      }
+    };
+
+    auto retireLiveRig = [&] {
+      for (auto& laneBlocks : lanes) {
+        for (auto& block : laneBlocks) {
+          if (block && block->type == ChainBlockType::VST3) {
+            if (vst3Host_ != nullptr)
+              vst3Host_->closeEditor(block->id);
+            block->vst3EditorOpen.store(false);
+            if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+              block->vst3Instance->removeListener(block->vst3Listener.get());
+              block->vst3Listener.reset();
+            }
+          }
+          if (block)
+            retired.push_back(std::move(block));
+        }
+        laneBlocks.clear();
+      }
+    };
+
+    if (quickSlotIndex > 0) {
+      const int previousSlot = activeQuickSlot;
+      const bool canParkCurrent =
+          staged != nullptr && staged->parkCurrentRig &&
+          previousSlot == staged->sourceQuickSlot &&
+          previousSlot > 0 && previousSlot != quickSlotIndex &&
+          validQuickSlot(previousSlot) &&
+          !quickSlotRigCache[static_cast<size_t>(previousSlot)].ready &&
+          activeQuickSlotCanBeParked();
+
+      auto& targetCache = quickSlotRigCache[static_cast<size_t>(quickSlotIndex)];
+      const bool canActivateCached =
+          staged != nullptr && staged->useQuickSlotCache &&
+          cachedQuickSlotCanBeActivated(quickSlotIndex,
+                                        preset.getChildWithName("ChainSnapshot"));
+
+      auto parkCurrentRig = [&] {
+        auto& currentCache = quickSlotRigCache[static_cast<size_t>(previousSlot)];
+        currentCache.lanes = std::move(lanes);
+        currentCache.baseBlockSize = chainBaseBlockSize();
+        currentCache.domainBlockSize = chainDomainBlockSize();
+        currentCache.irBlockSize = irConvolverBlockSize();
+        currentCache.oversampleFactor = chainOversampleFactor.load();
+        currentCache.stereo = stereoEnabled.load();
+        currentCache.spreadPre = spreadPre.load();
+        currentCache.branched = chainBranch.active;
+        currentCache.merged = chainMerge.active;
+        currentCache.branchHome = chainBranch.home;
+        currentCache.mergeHome = chainMerge.home;
+        currentCache.ready = true;
+        quickSlotActiveRevisionValid = false;
+        juce::Logger::writeToLog("[QuickSlots] Parked active rig in slot " +
+                                 juce::String(previousSlot));
+      };
+
+      if (canActivateCached) {
+        if (canParkCurrent)
+          parkCurrentRig();
+        else
+          retireLiveRig();
+
+        lanes = std::move(targetCache.lanes);
+        targetCache.ready = false;
+        activatedCachedRig = true;
+        juce::Logger::writeToLog("[QuickSlots] Activated cached rig from slot " +
+                                 juce::String(quickSlotIndex));
+      } else {
+        // A cache may become incompatible between request and apply (for
+        // example, if the audio device or oversampling setting changed).
+        if (targetCache.ready) {
+          retireCachedRig(targetCache.lanes);
+          targetCache.ready = false;
+        }
+
+        if (canParkCurrent)
+          parkCurrentRig();
+      }
+    }
+
     stagedEngines = staged != nullptr ? &staged->engines : nullptr;
-    retired = restoreChainSnapshot(preset.getChildWithName("ChainSnapshot"));
+    Lane restoredRetired =
+        restoreChainSnapshot(preset.getChildWithName("ChainSnapshot"), activatedCachedRig);
+    for (auto& block : restoredRetired)
+      if (block)
+        retired.push_back(std::move(block));
     stagedEngines = nullptr;
+
+    if (activatedCachedRig)
+      resetCachedQuickSlotRigForActivation();
 
     if (quickSlotIndex > 0) {
       // Quick slots are not entries in the normal preset list.
@@ -543,6 +934,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
       activePresetName = preset.getProperty("name").toString();
       activeQuickSlot = 0;
     }
+    quickSlotActiveRevisionValid = false;
     pendingPresetId.clear();
     pendingQuickSlot = 0;
   }
@@ -557,7 +949,8 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
       : activePresetName;
   juce::Logger::writeToLog(
       "[Presets] Loaded " + loadedName +
-      (staged != nullptr && !staged->engines.empty()
+      (activatedCachedRig ? " (warm rig cache)" :
+       (staged != nullptr && !staged->engines.empty()
            ? " (" + juce::String(static_cast<int>(staged->engines.size())) +
                  " engines built ahead in " + juce::String(staged->buildMs) + " ms)"
            : juce::String()));
@@ -594,6 +987,7 @@ void TONE3000Processor::applyPresetParameters(juce::ValueTree params) {
     p->setValueNotifyingHost(norm);
     p->endChangeGesture();
   }
+  pendingParamBumpAt.store(0, std::memory_order_relaxed);
 }
 
 bool TONE3000Processor::renamePreset(const juce::String& presetId, const juce::String& newName) {
@@ -687,6 +1081,7 @@ bool TONE3000Processor::resetToDefault() {
     activePresetId.clear();
     activePresetName.clear();
     activeQuickSlot = 0;
+    quickSlotActiveRevisionValid = false;
     pendingQuickSlot = 0;
   }
   retired.clear();

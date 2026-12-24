@@ -58,23 +58,28 @@ void NamEngine::prepare(int newMaxBlockSize) {
   slotInputs.assign(slotCount, std::vector<double>(perPhaseCapacity));
   slotOutputs.assign(slotCount, std::vector<double>(perPhaseCapacity));
   phaseFrames.assign(static_cast<size_t>(phases), 0);
+  isPrepared = true;
+  reset();
+}
+
+void NamEngine::reset() {
+  if (!isPrepared || slotInputs.empty())
+    return;
+
+  // Inactive quick-slot engines retain their old model history. Reset and
+  // prewarm the existing instances before they re-enter the live chain; the
+  // phase buffers are already sized, so this avoids the allocations in
+  // prepare().
   phaseOffset = 0;
-
+  const int preparedFrames = static_cast<int>(slotInputs.front().size());
+  const int instanceFrames = juce::jmin(preparedFrames, kMaxInstanceBlockSize);
   for (auto& instance : instances) {
-    instance->ResetAndPrewarm(
-        instanceSampleRate(), juce::jmin(static_cast<int>(perPhaseCapacity), kMaxInstanceBlockSize));
-
-    // SlimmableContainer / SlimmableWavenet: after max buffer size is set on the
-    // root DSP, SetSlimmableSize re-selects the active tier and ResetAndPrewarms
-    // it (see NAM render tools and NeuralAmpModelerCore tests). Without this,
-    // container models can stay on a stale or uninitialized sub-path.
+    instance->ResetAndPrewarm(instanceSampleRate(), instanceFrames);
     if (auto* slimmable = dynamic_cast<nam::SlimmableModel*>(instance.get()))
       slimmable->SetSlimmableSize(requestedSlimmableSize);
   }
-
-  isPrepared = true;
+  std::fill(phaseFrames.begin(), phaseFrames.end(), 0);
 }
-
 void NamEngine::setSlimmableSize(double val) {
   requestedSlimmableSize = juce::jlimit(0.0, 1.0, val);
   if (!isPrepared)

@@ -104,6 +104,10 @@ public:
       largest per-call frame count (the chain-domain block size). */
   void prepare(int maxBlockSize);
 
+  /** Reset model signal history without reallocating the prepared I/O buffers.
+      Call while this engine is inactive and the chain is held muted. */
+  void reset();
+
   /** Which voices a process() call runs (see the header comment). */
   enum class Voices {
     One,      // voice 0, fanned out to every channel

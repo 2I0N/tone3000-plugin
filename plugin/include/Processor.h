@@ -600,6 +600,7 @@ public:
   void setQuickSlotStoreForTesting(const juce::File& directory) {
     quickSlotsDirForTesting = directory;
   }
+  bool isQuickSlotRigCachedForTesting(int slot) const;
 
   // Tuner: enabled by the UI while the tuner screen is visible. Reads the raw
   // (pre-gain, pre-gate) input so gating never starves the pitch detector.
@@ -658,10 +659,36 @@ private:
   // One lane of blocks. `lanes` (declared below) holds one per ChainSide.
   using Lane = std::vector<std::unique_ptr<ChainBlock>>;
 
+  // Runtime-only cache for rigs that have been loaded from quick slots.
+  // The actual blocks stay alive here, retaining prepared engines and VST3
+  // instances without being part of the audio path.
+  struct QuickSlotRigCache {
+    std::array<Lane, kNumLanes> lanes;
+    int baseBlockSize{0};
+    int domainBlockSize{0};
+    int irBlockSize{0};
+    int oversampleFactor{1};
+    bool stereo{false};
+    bool spreadPre{false};
+    bool branched{false};
+    bool merged{false};
+    ChainSide branchHome{ChainSide::Left};
+    ChainSide mergeHome{ChainSide::Left};
+    bool ready{false};
+  };
+  std::array<QuickSlotRigCache, kQuickSlotCount + 1> quickSlotRigCache;
+
   // Quick-slot files use the machine app-data folder in production. Tests can
   // supply a private directory without changing the app-data resolver.
   juce::File quickSlotsDirForTesting;
   bool validQuickSlot(int slot) const;
+  bool quickSlotRigIsReadyForCache(const std::array<Lane, kNumLanes>& rig,
+                                   bool stereo, bool spreadPre, bool branched) const;
+  bool activeQuickSlotCanBeParked() const;
+  bool cachedQuickSlotCanBeActivated(int slot, const juce::ValueTree& snapshot) const;
+  void refreshQuickSlotActiveRevision();
+  void disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig);
+  void resetCachedQuickSlotRigForActivation();
   juce::File quickSlotsDirectory() const;
   juce::File quickSlotFile(int slot) const;
   juce::File quickSlotMetadataFile(int slot) const;
@@ -1021,12 +1048,14 @@ private:
   // never reloads a model); everything else is rebuilt and queued for a
   // background load. Caller must hold chainMutex, and must destroy the
   // returned retired blocks *after* releasing it (engine teardown is heavy).
-  [[nodiscard]] Lane restoreChainSnapshot(const juce::ValueTree& snapshot);
+  [[nodiscard]] Lane restoreChainSnapshot(const juce::ValueTree& snapshot,
+                                          bool preserveCachedVst3State = false);
   // One lane of a restore. `live` holds the rig's blocks by id, from every
   // lane, so a block the snapshot has in another lane moves there with its
   // engine; each block the lane takes leaves the pool.
   using BlockPool = std::map<std::string, std::unique_ptr<ChainBlock>>;
-  void reconcileChainFromTree(const juce::ValueTree& chainState, Lane& target, BlockPool& live);
+  void reconcileChainFromTree(const juce::ValueTree& chainState, Lane& target, BlockPool& live,
+                              bool preserveCachedVst3State = false);
   // Queue a background download+prepare of `block`'s active model, resolving
   // url/name from its tone JSON. Used by undo/redo when a restored block's
   // model isn't cached in memory anymore. When the model can't even be
@@ -1088,6 +1117,9 @@ private:
   juce::String activePresetId;
   juce::String activePresetName;
   int activeQuickSlot = 0;  // 0 = none; 1..4 = last recalled/stored slot
+  // A parked copy is valid only while this revision remains unchanged.
+  juce::uint32 quickSlotActiveRevision{0};
+  bool quickSlotActiveRevisionValid{false};
 
   // Host program API internals (ProcessorPresets.cpp). The count is a hard
   // constant: JUCE's VST3 wrapper sizes its program parameter once at
@@ -1263,6 +1295,9 @@ private:
     juce::String presetId;
     juce::ValueTree preset;
     int quickSlotIndex = 0;  // 0 = normal preset; 1..4 = quick slot
+    int sourceQuickSlot = 0;
+    bool useQuickSlotCache = false;
+    bool parkCurrentRig = false;
     std::map<std::string, StagedEngine> engines;  // by snapshot block id
     juce::uint32 requestedAtMs = 0;
     int buildMs = 0;
@@ -1273,7 +1308,8 @@ private:
       following reconcileChainFromTree's reuse rule. Blocks whose bytes need
       a network fetch are left to the restore, which loads them under the
       mute. Call with chainMutex held. */
-  std::map<std::string, StagedEngine> planStagedEngines(const juce::ValueTree& snapshot) const;
+  std::map<std::string, StagedEngine> planStagedEngines(const juce::ValueTree& snapshot,
+                                                        bool reuseLiveBlocks = true) const;
   /** Stage job: build every planned engine, then hand the preset to the
       message thread (handleAsyncUpdate) for the splice. */
   void buildStagedPreset(const std::shared_ptr<StagedPreset>& staged);

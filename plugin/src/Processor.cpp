@@ -595,10 +595,23 @@ TONE3000Processor::~TONE3000Processor() {
   {
     juce::ScopedLock lock(chainMutex);
     for (auto& l : lanes) {
-      for (auto& b : l)
-        if (b && b->vst3Instance != nullptr && b->vst3Listener != nullptr)
-          b->vst3Instance->removeListener(b->vst3Listener.get());
+      for (auto& block : l)
+        if (block && block->vst3Instance != nullptr && block->vst3Listener != nullptr)
+          block->vst3Instance->removeListener(block->vst3Listener.get());
       l.clear();
+    }
+    // Parked quick-slot rigs also own VST3 instances and listeners. Tear
+    // them down before the host manager so no callback can outlive us.
+    for (auto& cached : quickSlotRigCache) {
+      for (auto& l : cached.lanes) {
+        for (auto& block : l)
+          if (block && block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+            block->vst3Instance->removeListener(block->vst3Listener.get());
+            block->vst3Listener.reset();
+          }
+        l.clear();
+      }
+      cached.ready = false;
     }
   }
   vst3Host_.reset();
