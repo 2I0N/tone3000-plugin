@@ -567,6 +567,14 @@ public:
   // earlier). The custom order is user-facing truth: prev/next stepping and
   // MIDI program-change numbers follow it (see loadPresetAtIndex).
   bool movePreset(const juce::String& presetId, int delta);
+  // Four machine-wide quick slots. Slot numbers are 1..4; zero means that
+  // no quick slot is the current source of the loaded rig. These are stored
+  // separately from the normal preset list and host/MIDI program API.
+  static constexpr int kQuickSlotCount = 4;
+  juce::var getQuickSlotState() const;
+  bool storeQuickSlot(int oneBasedSlot);
+  bool loadQuickSlot(int oneBasedSlot);
+  bool clearQuickSlot(int oneBasedSlot);
   // Back to the factory-default state: empty mono chain, every preset-managed
   // faceplate parameter at its default, no active preset. One undoable step,
   // mute-spliced like a preset load. Returns false (leaving the audio
@@ -1063,14 +1071,8 @@ private:
   static const std::vector<juce::String>& presetParameterIds();
   void setActivePreset(const juce::String& id, const juce::String& name);
 
-  // Four machine-wide quick slots. Slot numbers are 1..4; zero means that
-  // no quick slot is the current source of the loaded rig. These are stored
-  // separately from the normal preset list and host/MIDI program API.
-  static constexpr int kQuickSlotCount = 4;
-  juce::var getQuickSlotState() const;
-  bool storeQuickSlot(int oneBasedSlot);
-  bool loadQuickSlot(int oneBasedSlot);
-  bool clearQuickSlot(int oneBasedSlot);
+  // Preset restore's shared staging entry point. Quick-slot recall uses this
+  // after decoding its separate on-disk payload; it is not a public UI API.
   bool loadPresetTree(const juce::String& presetId, const juce::ValueTree& preset,
                       int quickSlotIndex);
 
