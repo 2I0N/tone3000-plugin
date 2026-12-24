@@ -24,6 +24,10 @@ public:
   // gallery tiles pin it to 64.
   void setTone(const juce::String& imageUrl, const juce::String& gear, bool local,
                int glyphSize = 0);
+  // Use artwork already cached locally by the VST3 host (for example, a
+  // snapshot captured from the plugin's native editor). A missing image
+  // falls back to the VST3-specific glyph rather than an amp glyph.
+  void setCachedImage(const juce::Image& image, const juce::String& gear);
   // Clip to rounded corners (the tile's overflow: hidden face).
   void setCornerRadius(float radius);
   // Inset energy glow composited over the art (screen blend).
@@ -41,6 +45,7 @@ private:
   ImageLoader::Request request_;
   juce::String url_, gear_;
   bool local_ = false;
+  bool directImage_ = false;
   int glyphSize_ = 0;
   float corner_ = 0.0f;
   juce::Image image_;
