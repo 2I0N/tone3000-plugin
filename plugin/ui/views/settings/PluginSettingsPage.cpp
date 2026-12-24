@@ -490,8 +490,22 @@ void PluginSettingsPage::addVst3Folder() {
 
 void PluginSettingsPage::refreshVst3List() {
   const auto listVar = services_.backend.getVst3PluginList();
+  const auto scanState = services_.backend.getVst3ScanState();
   int count = 0;
   juce::String summary;
+  juce::String foldersSummary;
+  if (scanState.isObject()) {
+    if (const auto* folders = scanState["customFolders"].getArray()) {
+      for (const auto& folder : *folders) {
+        const auto path = folder.toString().trim();
+        if (path.isEmpty()) continue;
+        if (foldersSummary.isNotEmpty()) foldersSummary += "\n";
+        foldersSummary += "• " + path;
+      }
+    }
+  }
+  vst3FoldersList_.setText(foldersSummary.isNotEmpty() ? foldersSummary
+                                                      : "Using the default VST3 plugin locations.");
   if (const auto* arr = listVar.getArray()) {
     count = arr->size();
     for (int i = 0; i < juce::jmin(count, 30); ++i) {
