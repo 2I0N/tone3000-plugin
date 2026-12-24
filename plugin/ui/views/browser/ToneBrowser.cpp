@@ -470,7 +470,9 @@ void ToneBrowser::rebuildBody() {
   // chip already says what happened.
   const bool audioFailed = audio && state_.audio->failed;
   if (vst3Mode) {
-    if (loading_)
+    // The empty state must never take precedence over valid plugin cards.
+    // layoutContent() checks emptyCopy before it lays out the VST3 grid.
+    if (loading_ || hasCards)
       content_->emptyCopy.clear();
     else if (vst3PluginCount_ == 0)
       content_->emptyCopy = "No VST3 effect plugins found. Run a scan in Settings.";
