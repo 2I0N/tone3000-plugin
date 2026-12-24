@@ -793,7 +793,16 @@ juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
   const juce::File file = getThumbnailFile(identifier);
   if (!file.existsAsFile())
     return {};
-  return juce::ImageCache::getFromFile(file);
+
+  // Decode directly instead of using JUCE's global ImageCache. Thumbnail
+  // files can be deleted or replaced while browser and chain components are
+  // refreshing, and a path-keyed global cache can otherwise return stale data.
+  juce::FileInputStream input(file);
+  if (!input.openedOk())
+    return {};
+
+  juce::PNGImageFormat png;
+  return png.decodeImage(input);
 }
 
 bool HostManager::saveThumbnail(const juce::String& identifier, const juce::Image& image) {
@@ -811,12 +820,6 @@ bool HostManager::saveThumbnail(const juce::String& identifier, const juce::Imag
   }
 
   const juce::File file = getThumbnailFile(identifier);
-  // Release any older cached version before replacing the file.
-  if (file.existsAsFile()) {
-    const auto previous = juce::ImageCache::getFromFile(file);
-    if (previous.isValid()) juce::ImageCache::release(previous);
-  }
-
   const juce::Image thumb = resizeThumbnail(image);
   juce::FileOutputStream out(file);
   if (!out.openedOk()) {
@@ -852,14 +855,12 @@ int HostManager::clearAllThumbnails() {
 
   int removed = 0;
   for (const auto& file : files) {
-    const auto cached = juce::ImageCache::getFromFile(file);
-    if (cached.isValid()) juce::ImageCache::release(cached);
     if (file.deleteFile()) ++removed;
     else juce::Logger::writeToLog("[VST3] Could not delete cached thumbnail: " +
                                   file.getFullPathName());
   }
 
-  if (dir.getNumberOfChildFiles() == 0)
+  if (dir.getNumberOfChildFiles(juce::File::findFilesAndDirectories) == 0)
     dir.deleteFile();
   juce::Logger::writeToLog("[VST3] Cleared " + juce::String(removed) +
                            " cached editor thumbnails from '" + dir.getFullPathName() + "'");
@@ -918,8 +919,6 @@ void scheduleVst3ThumbnailCapture(
 
 void HostManager::deleteThumbnail(const juce::String& identifier) {
   const juce::File file = getThumbnailFile(identifier);
-  const auto cached = juce::ImageCache::getFromFile(file);
-  if (cached.isValid()) juce::ImageCache::release(cached);
   if (file.existsAsFile() && !file.deleteFile())
     juce::Logger::writeToLog("[VST3] Could not delete cached thumbnail: " +
                              file.getFullPathName());
