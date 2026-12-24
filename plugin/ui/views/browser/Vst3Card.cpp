@@ -176,8 +176,11 @@ void Vst3Card::paintButton(juce::Graphics& g, bool, bool) {
                    bodyFont, theme::kGray);
   }
 
-  // Keep the favorite affordance, but let the actual bookmark glyph carry
-  // the state instead of a large bright chip.
+}
+
+void Vst3Card::paintOverChildren(juce::Graphics& g) {
+  // Paint these after ToneImage, so neither the favorite control nor the
+  // insertion overlay is hidden underneath the artwork component.
   const auto star = starBounds_.toFloat();
   g.setColour(theme::kBlack.withAlpha(0.42f));
   g.fillEllipse(star);
