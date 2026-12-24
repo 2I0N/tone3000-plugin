@@ -28,7 +28,8 @@ void ToneImage::setTone(const juce::String& imageUrl, const juce::String& gear, 
   gear_ = gear;
   local_ = local;
   glyphSize_ = glyphSize;
-  if (imageUrl != url_) {
+  if (imageUrl != url_ || directImage_) {
+    directImage_ = false;
     // A new URL (tone swap / model switch) gets a fresh chance to load. The
     // same picture at another address (TONE3000 serves artwork from more
     // than one host: a stored tone can name one and the API another) stays
@@ -47,6 +48,19 @@ void ToneImage::setTone(const juce::String& imageUrl, const juce::String& gear, 
       request_.cancel();
   }
   base_ = {};
+  repaint();
+}
+
+void ToneImage::setCachedImage(const juce::Image& image, const juce::String& gear) {
+  request_.cancel();
+  directImage_ = true;
+  url_.clear();
+  gear_ = gear;
+  local_ = false;
+  glyphSize_ = 0;
+  image_ = image;
+  base_ = {};
+  composited_ = {};
   repaint();
 }
 
@@ -103,8 +117,12 @@ void ToneImage::rebuildBase(float scale) {
   // A local file has a gear when it matches a TONE3000 tone or native could
   // infer one from it (see finishLocalToneLoad); otherwise the generic file
   // glyph, never svgFor's catalog default of an amp.
-  Icons::draw(g, local_ && gear_.isEmpty() ? gear::kFileIcon : gear::svgFor(gear_),
-              box.withSizeKeepingCentre(size, size), theme::kGray);
+  if (gear_.equalsIgnoreCase("vst3")) {
+    Icons::draw(g, Icon::AudioLines, box.withSizeKeepingCentre(size, size), theme::kGray);
+  } else {
+    Icons::draw(g, local_ && gear_.isEmpty() ? gear::kFileIcon : gear::svgFor(gear_),
+                box.withSizeKeepingCentre(size, size), theme::kGray);
+  }
 }
 
 void ToneImage::paint(juce::Graphics& g) {
