@@ -188,13 +188,20 @@ void Vst3Card::paintButton(juce::Graphics& g, bool highlighted, bool down) {
   }
 }
 
+void Vst3Card::mouseDown(const juce::MouseEvent& e) {
+  starPressed_ = !e.mods.isPopupMenu() && starBounds_.contains(e.getPosition());
+  if (!starPressed_ && !e.mods.isPopupMenu())
+    Clickable::mouseDown(e);
+}
+
 void Vst3Card::mouseUp(const juce::MouseEvent& e) {
-  if (starBounds_.contains(e.getPosition())) {
-    if (e.mods.isPopupMenu())
-      return;
-    plugin_.isFavorite = !plugin_.isFavorite;
-    if (onFavoriteToggle) onFavoriteToggle(plugin_.isFavorite);
-    repaint();
+  if (starPressed_) {
+    starPressed_ = false;
+    if (starBounds_.contains(e.getPosition())) {
+      plugin_.isFavorite = !plugin_.isFavorite;
+      if (onFavoriteToggle) onFavoriteToggle(plugin_.isFavorite);
+      repaint();
+    }
     return;
   }
   if (e.mods.isPopupMenu()) {
