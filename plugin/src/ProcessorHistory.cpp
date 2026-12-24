@@ -44,6 +44,11 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
 }
 
 void TONE3000Processor::pushChainHistory(const juce::String& coalesceKey) {
+  // Any ordinary chain edit during a quick-slot load means the live chain is
+  // no longer a faithful copy of the slot file, even if models are still
+  // finishing their background preparation.
+  quickSlotBaselineRefreshPending.store(false, std::memory_order_relaxed);
+
   // Mid-gesture updates skip the (comparatively pricey) serialization
   // entirely; the entry on top of the stack already holds the pre-gesture
   // state, which is exactly what undo should restore.

@@ -43,12 +43,12 @@ bool TONE3000Processor::validQuickSlot(int slot) const {
 }
 
 bool TONE3000Processor::quickSlotRigIsReadyForCache(
-    const std::array<Lane, kNumLanes>& rig, bool stereo, bool spreadPre, bool branched) const {
+    const std::array<Lane, kNumLanes>& rig, bool stereo, bool spreadBefore, bool branched) const {
   InputMode mode = getInputMode();
   if (branched && stereo && isStereoFeed(mode))
     mode = InputMode::Left;
 
-  const int wantedVoices = !stereo && (mode == InputMode::DualMono || spreadPre) ? 2 : 1;
+  const int wantedVoices = !stereo && (mode == InputMode::DualMono || spreadBefore) ? 2 : 1;
   const int wantedFactor = resolvedOversampleFactor();
   const int baseBlockSize = chainBaseBlockSize();
 
@@ -110,7 +110,7 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
 
   const juce::ValueTree snapshot = chain_snapshot::migrated(storedSnapshot);
   const bool stereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
-  const bool spreadPre = static_cast<bool>(snapshot.getProperty("spreadPre", false));
+  const bool spreadBefore = static_cast<bool>(snapshot.getProperty("spreadPre", false));
   const bool branched = static_cast<bool>(snapshot.getProperty("branched", false));
   const bool merged = static_cast<bool>(snapshot.getProperty("merged", false));
   const auto homeOf = [&](const char* property) {
@@ -124,11 +124,11 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
       cached.domainBlockSize != chainDomainBlockSize() ||
       cached.irBlockSize != irConvolverBlockSize() ||
       cached.oversampleFactor != chainOversampleFactor.load() ||
-      cached.stereo != stereo || cached.spreadPre != spreadPre ||
+      cached.stereo != stereo || cached.spreadPre != spreadBefore ||
       cached.branched != branched || cached.merged != merged ||
       cached.branchHome != homeOf("branchSide") ||
       cached.mergeHome != homeOf("mergeSide") ||
-      !quickSlotRigIsReadyForCache(cached.lanes, stereo, spreadPre, branched))
+      !quickSlotRigIsReadyForCache(cached.lanes, stereo, spreadBefore, branched))
     return false;
 
   // Verify every block, its identity, model and order against the persisted

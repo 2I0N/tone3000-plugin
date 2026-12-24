@@ -1122,7 +1122,7 @@ private:
   bool quickSlotActiveRevisionValid{false};
   // Set only by a quick-slot load/store; generic undo/redo restores must not
   // establish a new baseline for a slot whose saved file they did not load.
-  bool quickSlotBaselineRefreshPending{false};
+  std::atomic<bool> quickSlotBaselineRefreshPending{false};
 
   // Host program API internals (ProcessorPresets.cpp). The count is a hard
   // constant: JUCE's VST3 wrapper sizes its program parameter once at
@@ -1379,7 +1379,12 @@ private:
   // optimistic value, so nothing is stale meanwhile.
   static constexpr juce::int64 kGestureSettleMs = 400;
   mutable std::atomic<juce::int64> pendingParamBumpAt{0};  // 0 = nothing pending
-  void deferredRevisionBump() { pendingParamBumpAt.store(juce::Time::currentTimeMillis()); }
+  void deferredRevisionBump() {
+    // A user/host parameter gesture during an in-flight quick-slot restore
+    // must not be absorbed into the saved slot's cache baseline.
+    quickSlotBaselineRefreshPending.store(false, std::memory_order_relaxed);
+    pendingParamBumpAt.store(juce::Time::currentTimeMillis());
+  }
 
   // Queue a background download+prepare of a tone's model for `blockId`.
   // Shared by loadTone (new block) and swapTone (existing block).
