@@ -779,8 +779,14 @@ juce::Image resizeThumbnail(const juce::Image& src) {
 }  // namespace
 
 bool HostManager::hasThumbnail(const juce::String& identifier) const {
-  // A stale or truncated file must not suppress a new capture attempt.
-  return getThumbnail(identifier).isValid();
+  // Validate the PNG without adding another reference to JUCE's shared
+  // ImageCache every time the plugin list is refreshed.
+  const juce::File file = getThumbnailFile(identifier);
+  if (!file.existsAsFile()) return false;
+  juce::FileInputStream input(file);
+  if (!input.openedOk()) return false;
+  juce::PNGImageFormat png;
+  return png.decodeImage(input).isValid();
 }
 
 juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
