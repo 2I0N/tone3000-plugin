@@ -1,5 +1,7 @@
 #include "ToneTile.h"
 
+#include <algorithm>
+
 #include "GalleryGeometry.h"
 #include "core/Fonts.h"
 #include "core/Help.h"
@@ -112,7 +114,14 @@ void ToneTile::open() {
 }
 
 void ToneTile::watchForVst3Thumbnail() {
-  if (!block_.isVst3() || image_.isVisible() && thumbnailWatchTicks_ < 0) return;
+  if (!block_.isVst3()) return;
+  const auto cached = services().backend.getVst3Thumbnail(block_.vst3Identifier);
+  if (cached.isValid()) {
+    image_.setCachedImage(cached, "vst3");
+    thumbnailWatchTicks_ = -1;
+    stopTimer();
+    return;
+  }
   thumbnailWatchTicks_ = 0;
   startTimer(300);
 }
