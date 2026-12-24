@@ -174,6 +174,16 @@ bool ProcessorBackend::deletePreset(const juce::String& presetId) {
 bool ProcessorBackend::movePreset(const juce::String& presetId, int delta) {
   return processor_.movePreset(presetId, delta);
 }
+juce::var ProcessorBackend::getQuickSlotState() { return processor_.getQuickSlotState(); }
+bool ProcessorBackend::storeQuickSlot(int oneBasedSlot) {
+  return processor_.storeQuickSlot(oneBasedSlot);
+}
+bool ProcessorBackend::loadQuickSlot(int oneBasedSlot) {
+  return processor_.loadQuickSlot(oneBasedSlot);
+}
+bool ProcessorBackend::clearQuickSlot(int oneBasedSlot) {
+  return processor_.clearQuickSlot(oneBasedSlot);
+}
 
 void ProcessorBackend::exportPresetBackup(const juce::File& file, PresetTransferDone done) {
   // The worker owns a file-store copy, never an editor or processor pointer.

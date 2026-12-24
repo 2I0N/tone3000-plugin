@@ -103,6 +103,12 @@ public:
   virtual bool deletePreset(const juce::String& presetId) = 0;
   virtual bool movePreset(const juce::String& presetId, int delta) = 0;
 
+  // Four machine-local full-rig quick slots (not part of the preset browser).
+  virtual juce::var getQuickSlotState() { return {}; }
+  virtual bool storeQuickSlot(int) { return false; }
+  virtual bool loadQuickSlot(int) { return false; }
+  virtual bool clearQuickSlot(int) { return false; }
+
   // Completion runs on the message thread. File work runs in the background.
   using PresetTransferDone = std::function<void(juce::Result)>;
   virtual void exportPresetBackup(const juce::File&, PresetTransferDone done) {

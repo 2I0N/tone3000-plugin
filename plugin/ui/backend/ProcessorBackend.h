@@ -74,6 +74,10 @@ public:
   bool renamePreset(const juce::String& presetId, const juce::String& newName) override;
   bool deletePreset(const juce::String& presetId) override;
   bool movePreset(const juce::String& presetId, int delta) override;
+  juce::var getQuickSlotState() override;
+  bool storeQuickSlot(int oneBasedSlot) override;
+  bool loadQuickSlot(int oneBasedSlot) override;
+  bool clearQuickSlot(int oneBasedSlot) override;
 
   void exportPresetBackup(const juce::File& file, PresetTransferDone done) override;
   void importPresets(const juce::Array<juce::URL>& urls, PresetTransferDone done) override;
