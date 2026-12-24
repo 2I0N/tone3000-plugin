@@ -787,7 +787,7 @@ void ToneBrowser::rebuildVst3Cards() {
   });
 
   for (const auto& data : entries) {
-    auto card = std::make_unique<Vst3Card>(data);
+    auto card = std::make_unique<Vst3Card>(services_.images, data);
     const juce::Component::SafePointer<ToneBrowser> safeThis(this);
     card->onFavoriteToggle = [safeThis, id = data.identifier](bool favorite) {
       if (safeThis == nullptr) return;
