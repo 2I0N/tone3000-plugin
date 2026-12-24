@@ -18,7 +18,10 @@
 
 namespace t3k::ui {
 
-class ToneTile : public GalleryTile, private Pointer::Listener, private ToneIdentity::Listener {
+class ToneTile : public GalleryTile,
+                 private Pointer::Listener,
+                 private ToneIdentity::Listener,
+                 private juce::Timer {
 public:
   static constexpr int kChromeHeight = 32;
   static constexpr int kChromePad = 4;
@@ -70,12 +73,15 @@ private:
   void setHovered(bool hovered);
   void pointerChanged() override { setHovered(hovered_); }
   void toneIdentityChanged() override;
+  void timerCallback() override;
+  void watchForVst3Thumbnail();
   void syncState();
   void togglePower();
 
   ChainItem block_;
   bool enabled_ = true;  // optimistic; native converges via the resync
   bool hovered_ = false;
+  int thumbnailWatchTicks_ = 0;
 
   ToneImage image_;
   AlphaTween imageFade_{image_};
