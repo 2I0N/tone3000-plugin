@@ -779,11 +779,12 @@ void ToneBrowser::rebuildVst3Cards() {
     }
   }
 
-  if (state_.query.effectiveSort() == ToneSort::favorites) {
-    std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
-      return a.isFavorite && !b.isFavorite;
-    });
-  }
+  // Keep favorites at the top in the plugin browser without requiring
+  // users to discover the advanced Sort control. Non-favorites remain
+  // visible in their existing alphabetical order.
+  std::stable_sort(entries.begin(), entries.end(), [](const auto& a, const auto& b) {
+    return a.isFavorite && !b.isFavorite;
+  });
 
   for (const auto& data : entries) {
     auto card = std::make_unique<Vst3Card>(data);
