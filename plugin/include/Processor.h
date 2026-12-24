@@ -1048,6 +1048,18 @@ private:
   // chain snapshot itself.)
   static const std::vector<juce::String>& presetParameterIds();
   void setActivePreset(const juce::String& id, const juce::String& name);
+
+  // Four machine-wide quick slots. Slot numbers are 1..4; zero means that
+  // no quick slot is the current source of the loaded rig. These are stored
+  // separately from the normal preset list and host/MIDI program API.
+  static constexpr int kQuickSlotCount = 4;
+  juce::var getQuickSlotState() const;
+  bool storeQuickSlot(int oneBasedSlot);
+  bool loadQuickSlot(int oneBasedSlot);
+  bool clearQuickSlot(int oneBasedSlot);
+  bool loadPresetTree(const juce::String& presetId, const juce::ValueTree& preset,
+                      int quickSlotIndex);
+
   // True when nothing distinguishes the state from a fresh instance: no
   // active preset, mono mode, no tone blocks, every preset-managed parameter
   // at its default. Ships as getChainState's `atDefault`, which greys the
@@ -1059,6 +1071,7 @@ private:
   // thread, read by getChainState).
   juce::String activePresetId;
   juce::String activePresetName;
+  int activeQuickSlot = 0;  // 0 = none; 1..4 = last recalled/stored slot
 
   // Host program API internals (ProcessorPresets.cpp). The count is a hard
   // constant: JUCE's VST3 wrapper sizes its program parameter once at
@@ -1233,6 +1246,7 @@ private:
     int generation = 0;
     juce::String presetId;
     juce::ValueTree preset;
+    int quickSlotIndex = 0;  // 0 = normal preset; 1..4 = quick slot
     std::map<std::string, StagedEngine> engines;  // by snapshot block id
     juce::uint32 requestedAtMs = 0;
     int buildMs = 0;
@@ -1268,6 +1282,7 @@ private:
   // The preset a staged switch is heading for, empty when none is in
   // flight. Guarded by chainMutex, like activePresetId.
   juce::String pendingPresetId;
+  int pendingQuickSlot = 0;  // 1..4 while a quick-slot switch is staging
   // The preset the next relative step or program echo should measure from:
   // the one being switched to, else the active one. Call with chainMutex held.
   const juce::String& targetPresetId() const {

@@ -1,6 +1,7 @@
 #include "Processor.h"
 #include "ChainSnapshotMigration.h"
 
+#include "AppData.h"
 #include "LegacyParamIds.h"
 
 #if JUCE_LINUX
@@ -23,6 +24,22 @@ void lowerStageThreadPriority() {
     setpriority(PRIO_PROCESS, static_cast<id_t>(syscall(SYS_gettid)), 15);
   }
 #endif
+}
+
+juce::File quickSlotsDirectory() {
+  return t3k::appdata::root().getChildFile("QuickSlots");
+}
+
+juce::File quickSlotFile(int slot) {
+  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".t3kquick");
+}
+
+juce::File quickSlotMetadataFile(int slot) {
+  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".json");
+}
+
+bool validQuickSlot(int slot) {
+  return slot >= 1 && slot <= TONE3000Processor::kQuickSlotCount;
 }
 
 }  // namespace
@@ -64,6 +81,7 @@ void TONE3000Processor::setActivePreset(const juce::String& id, const juce::Stri
   juce::ScopedLock lock(chainMutex);
   activePresetId = id;
   activePresetName = name;
+  activeQuickSlot = 0;
   bumpChainRevision();
 }
 
@@ -81,6 +99,167 @@ juce::var TONE3000Processor::getPresetList() const {
   return root.get();
 }
 
+
+// #############################
+// QUICK TONE SLOTS
+// #############################
+//
+// Quick slots are private, machine-local snapshots, not normal presets:
+// they do not appear in the preset browser or the MIDI/host program list.
+// Their payload uses the same self-contained schema as an internal preset
+// (full chain snapshot, embedded model bytes, VST3 state and Params), and
+// loading goes through the staged preset-switch path below.
+
+juce::var TONE3000Processor::getQuickSlotState() const {
+  int active = 0;
+  {
+    juce::ScopedLock lock(chainMutex);
+    active = activeQuickSlot;
+  }
+  if (active > 0 && !quickSlotFile(active).existsAsFile())
+    active = 0;
+
+  juce::Array<juce::var> slots;
+  for (int slot = 1; slot <= kQuickSlotCount; ++slot) {
+    const bool stored = quickSlotFile(slot).existsAsFile();
+    juce::String name = "Quick Slot " + juce::String(slot);
+    const auto metadata = quickSlotMetadataFile(slot);
+    if (stored && metadata.existsAsFile()) {
+      const auto parsed = juce::JSON::parse(metadata.loadFileAsString());
+      if (parsed.isString() && parsed.toString().isNotEmpty())
+        name = parsed.toString();
+    }
+
+    juce::DynamicObject::Ptr item = new juce::DynamicObject();
+    item->setProperty("slot", slot);
+    item->setProperty("stored", stored);
+    item->setProperty("name", name);
+    slots.add(juce::var(item.get()));
+  }
+
+  juce::DynamicObject::Ptr root = new juce::DynamicObject();
+  root->setProperty("active", active);
+  root->setProperty("slots", slots);
+  return root.get();
+}
+
+bool TONE3000Processor::storeQuickSlot(int oneBasedSlot) {
+  if (!validQuickSlot(oneBasedSlot))
+    return false;
+
+  juce::String name;
+  int previousQuickSlot = 0;
+  {
+    juce::ScopedLock lock(chainMutex);
+    // Do not snapshot the old rig in the middle of a staged switch.
+    if (pendingPresetId.isNotEmpty() || pendingQuickSlot != 0)
+      return false;
+    name = activePresetName.trim();
+    previousQuickSlot = activeQuickSlot;
+    captureVst3StatesUnderLock();
+  }
+
+  // Keep the sidecar lookup outside chainMutex; it is a disk operation.
+  if (name.isEmpty() && previousQuickSlot > 0) {
+    const auto previousMetadata = quickSlotMetadataFile(previousQuickSlot);
+    if (previousMetadata.existsAsFile()) {
+      const auto parsed = juce::JSON::parse(previousMetadata.loadFileAsString());
+      if (parsed.isString())
+        name = parsed.toString().trim();
+    }
+  }
+  if (name.isEmpty())
+    name = "Quick Slot " + juce::String(oneBasedSlot);
+
+  const auto directory = quickSlotsDirectory();
+  if (!ensureWritableDir(directory))
+    return false;
+
+  juce::ValueTree preset(PresetManager::kPresetTag);
+  preset.setProperty("schemaVersion", 1, nullptr);
+  preset.setProperty("name", name, nullptr);
+  {
+    juce::ScopedLock lock(chainMutex);
+    // Capture after VST3 state has been copied into each block. This mirrors
+    // getStateInformation / normal preset saving and embeds local model data.
+    preset.appendChild(captureChainSnapshot(true), nullptr);
+  }
+
+  juce::ValueTree params("Params");
+  for (const auto& paramId : presetParameterIds()) {
+    if (auto* parameter = parameters.getParameter(paramId)) {
+      juce::ValueTree paramTree("Param");
+      paramTree.setProperty("id", paramId, nullptr);
+      paramTree.setProperty(
+          "value", static_cast<double>(parameter->convertFrom0to1(parameter->getValue())), nullptr);
+      params.appendChild(paramTree, nullptr);
+    }
+  }
+  preset.appendChild(params, nullptr);
+
+  juce::MemoryOutputStream data;
+  preset.writeToStream(data);
+  const auto file = quickSlotFile(oneBasedSlot);
+  if (!file.replaceWithData(data.getData(), data.getDataSize())) {
+    juce::Logger::writeToLog("[QuickSlots] Failed to write " + file.getFullPathName());
+    return false;
+  }
+
+  // Small metadata sidecar: the toolbar can refresh labels without reading
+  // a slot's potentially multi-megabyte embedded model payload.
+  const auto metadata = quickSlotMetadataFile(oneBasedSlot);
+  if (!metadata.replaceWithText(juce::JSON::toString(juce::var(name))))
+    juce::Logger::writeToLog("[QuickSlots] Could not update slot name metadata for slot " +
+                             juce::String(oneBasedSlot));
+
+  {
+    juce::ScopedLock lock(chainMutex);
+    activeQuickSlot = oneBasedSlot;
+    bumpChainRevision();
+  }
+  juce::Logger::writeToLog("[QuickSlots] Stored slot " + juce::String(oneBasedSlot) + ": " + name);
+  return true;
+}
+
+bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
+  if (!validQuickSlot(oneBasedSlot))
+    return false;
+
+  const auto file = quickSlotFile(oneBasedSlot);
+  if (!file.existsAsFile())
+    return false;
+
+  juce::FileInputStream input(file);
+  if (!input.openedOk())
+    return false;
+  const auto preset = juce::ValueTree::readFromStream(input);
+  return loadPresetTree({}, preset, oneBasedSlot);
+}
+
+bool TONE3000Processor::clearQuickSlot(int oneBasedSlot) {
+  if (!validQuickSlot(oneBasedSlot))
+    return false;
+
+  const auto file = quickSlotFile(oneBasedSlot);
+  const auto metadata = quickSlotMetadataFile(oneBasedSlot);
+  const bool hadFile = file.existsAsFile();
+  const bool hadMetadata = metadata.existsAsFile();
+  if (!hadFile && !hadMetadata)
+    return false;
+  if (hadFile && !file.deleteFile())
+    return false;
+  if (hadMetadata && !metadata.deleteFile())
+    juce::Logger::writeToLog("[QuickSlots] Could not remove metadata for slot " +
+                             juce::String(oneBasedSlot));
+
+  {
+    juce::ScopedLock lock(chainMutex);
+    if (activeQuickSlot == oneBasedSlot)
+      activeQuickSlot = 0;
+    bumpChainRevision();
+  }
+  return true;
+}
 juce::var TONE3000Processor::savePreset(const juce::String& rawName) {
   const juce::String name = rawName.trim();
   if (name.isEmpty())
@@ -185,8 +364,11 @@ bool TONE3000Processor::stepPreset(int delta) {
 // were built for). With no audio running, and in offline renders, the switch
 // has nothing to keep playing and applies at once.
 
-bool TONE3000Processor::loadPreset(const juce::String& presetId) {
-  const juce::ValueTree preset = presetManager.load(presetId);
+bool TONE3000Processor::loadPresetTree(const juce::String& presetId,
+                                        const juce::ValueTree& preset, int quickSlotIndex) {
+  if (!preset.hasType(PresetManager::kPresetTag) || quickSlotIndex < 0 ||
+      quickSlotIndex > kQuickSlotCount)
+    return false;
   const juce::ValueTree snapshot = preset.getChildWithName("ChainSnapshot");
   if (!snapshot.isValid())
     return false;
@@ -195,6 +377,7 @@ bool TONE3000Processor::loadPreset(const juce::String& presetId) {
   staged->generation = supersedeStagedPreset();
   staged->presetId = presetId;
   staged->preset = preset;
+  staged->quickSlotIndex = quickSlotIndex;
   staged->requestedAtMs = juce::Time::getMillisecondCounter();
 
   const bool rigIsPlaying = isAudioActive() && !isNonRealtime() &&
@@ -202,15 +385,25 @@ bool TONE3000Processor::loadPreset(const juce::String& presetId) {
   if (rigIsPlaying) {
     juce::ScopedLock lock(chainMutex);
     staged->engines = planStagedEngines(snapshot);
-    if (!staged->engines.empty())
-      pendingPresetId = presetId;
+    if (!staged->engines.empty()) {
+      if (quickSlotIndex > 0)
+        pendingQuickSlot = quickSlotIndex;
+      else
+        pendingPresetId = presetId;
+    }
   }
 
+  // Keep the staging context even on the immediate path so applyPreset can
+  // distinguish a quick-slot recall from a normal preset load.
   if (staged->engines.empty())
-    applyPreset(presetId, preset);  // nothing to build: splice now
+    applyPreset(presetId, preset, staged.get());
   else
     presetStagePool.addJob([this, staged] { buildStagedPreset(staged); });
   return true;
+}
+
+bool TONE3000Processor::loadPreset(const juce::String& presetId) {
+  return loadPresetTree(presetId, presetManager.load(presetId), 0);
 }
 
 std::map<std::string, TONE3000Processor::StagedEngine> TONE3000Processor::planStagedEngines(
@@ -318,6 +511,7 @@ bool TONE3000Processor::installStagedEngine(ChainBlock& block) {
 int TONE3000Processor::supersedeStagedPreset() {
   juce::ScopedLock lock(chainMutex);
   pendingPresetId.clear();
+  pendingQuickSlot = 0;
   return presetStageGeneration.fetch_add(1) + 1;
 }
 
@@ -326,6 +520,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   // The whole chain is replaced and the faceplate parameters jump with it,
   // so the output is muted across the splice.
   ChainEditFade editFade(*this, kSwitchFadeSeconds);
+  const int quickSlotIndex = staged != nullptr ? staged->quickSlotIndex : 0;
 
   Lane retired;  // destroyed after the lock; see restoreChainSnapshot
   {
@@ -334,9 +529,19 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
     stagedEngines = staged != nullptr ? &staged->engines : nullptr;
     retired = restoreChainSnapshot(preset.getChildWithName("ChainSnapshot"));
     stagedEngines = nullptr;
-    activePresetId = presetId;
-    activePresetName = preset.getProperty("name").toString();
+
+    if (quickSlotIndex > 0) {
+      // Quick slots are not entries in the normal preset list.
+      activePresetId.clear();
+      activePresetName.clear();
+      activeQuickSlot = quickSlotIndex;
+    } else {
+      activePresetId = presetId;
+      activePresetName = preset.getProperty("name").toString();
+      activeQuickSlot = 0;
+    }
     pendingPresetId.clear();
+    pendingQuickSlot = 0;
   }
   retired.clear();
 
@@ -344,20 +549,21 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   // incoming rig's settings.
   applyPresetParameters(preset.getChildWithName("Params"));
 
+  const auto loadedName = quickSlotIndex > 0
+      ? "Quick Slot " + juce::String(quickSlotIndex) + " (" + preset.getProperty("name").toString() + ")"
+      : activePresetName;
   juce::Logger::writeToLog(
-      "[Presets] Loaded preset: " + activePresetName +
-      (staged != nullptr ? " (" + juce::String(static_cast<int>(staged->engines.size())) +
-                               " engines built ahead in " + juce::String(staged->buildMs) + " ms)"
-                         : juce::String()));
+      "[Presets] Loaded " + loadedName +
+      (staged != nullptr && !staged->engines.empty()
+           ? " (" + juce::String(static_cast<int>(staged->engines.size())) +
+                 " engines built ahead in " + juce::String(staged->buildMs) + " ms)"
+           : juce::String()));
 
-  // Tell hosts the current program moved so their program parameter/menus
-  // follow (the VST3 wrapper syncs its program parameter off this; its echo
-  // is suppressed by applyHostProgram's target guard).
-  updateHostDisplay(ChangeDetails{}.withProgramChanged(true));
+  // A quick-slot recall is not a host/MIDI program change. Normal presets
+  // continue to notify hosts exactly as before.
+  if (quickSlotIndex == 0)
+    updateHostDisplay(ChangeDetails{}.withProgramChanged(true));
 
-  // Immediate when every engine was staged. Blocks the restore had to queue
-  // hold the mute until they land (bounded), so the chain never comes back
-  // up on unloaded pass-through blocks.
   editFade.releaseWhenChainLoadsSettle();
 }
 
@@ -477,6 +683,8 @@ bool TONE3000Processor::resetToDefault() {
     retired = restoreChainSnapshot(juce::ValueTree("ChainSnapshot"));
     activePresetId.clear();
     activePresetName.clear();
+    activeQuickSlot = 0;
+    pendingQuickSlot = 0;
   }
   retired.clear();
 

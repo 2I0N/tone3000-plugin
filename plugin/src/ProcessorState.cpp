@@ -334,6 +334,7 @@ void TONE3000Processor::getStateInformation(juce::MemoryBlock& destData) {
     captureVst3StatesUnderLock();
     state.setProperty("activePresetId", activePresetId, nullptr);
     state.setProperty("activePresetName", activePresetName, nullptr);
+    state.setProperty("activeQuickSlot", activeQuickSlot, nullptr);
     // The same ChainSnapshot tree that undo and presets use, with the
     // referenced models' bytes embedded so the project reopens offline
     // (see serializeChainToTree for what qualifies).
@@ -428,6 +429,9 @@ void TONE3000Processor::setStateInformation(const void* data, int sizeInBytes) {
     pendingAddSide = ChainSide::Left;
     activePresetId = state.getProperty("activePresetId").toString();
     activePresetName = state.getProperty("activePresetName").toString();
+    activeQuickSlot = juce::jlimit(
+        0, kQuickSlotCount, static_cast<int>(state.getProperty("activeQuickSlot", 0)));
+    pendingQuickSlot = 0;
     // A project/state load replaces the whole session; undoing across it
     // would resurrect chains the user never saw in this session.
     chainHistory.clear();
