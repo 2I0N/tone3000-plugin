@@ -250,6 +250,7 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
              const int removed = services_.backend.clearVst3Thumbnails();
              if (vst3CacheWarning_ != nullptr)
                vst3CacheRow_.content().setShown(*vst3CacheWarning_, false);
+             services_.chain.refresh();
              refreshVst3List();
              services_.toast.show(removed == 1
                                       ? "Deleted 1 cached image"
