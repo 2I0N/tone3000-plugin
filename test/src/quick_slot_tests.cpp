@@ -83,7 +83,9 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   processor.restoreFromTree(makeQuickSlotRig("other", 3));
   ASSERT_TRUE(waitForChainLoaded(processor));
   bass->setValueNotifyingHost(0.21f);
-  EXPECT_EQ(laneOf(processor.getChainState(-1), "chain").front(), "amp-other");
+  const auto otherLane = laneOf(processor.getChainState(-1), "chain");
+  ASSERT_FALSE(otherLane.empty());
+  EXPECT_EQ(otherLane.front(), "amp-other");
 
   ASSERT_TRUE(processor.loadQuickSlot(1));
   ASSERT_TRUE(waitForChainLoaded(processor));
@@ -99,8 +101,12 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   configureTestProcessor(reopened, paths);
   ASSERT_TRUE(reopened.loadQuickSlot(1));
   ASSERT_TRUE(waitForChainLoaded(reopened));
-  EXPECT_EQ(laneOf(reopened.getChainState(-1), "chain").front(), "amp-original");
-  EXPECT_NEAR(reopened.parameters.getParameter("toneBass")->getValue(), savedBass, 1.0e-4f);
+  const auto reopenedLane = laneOf(reopened.getChainState(-1), "chain");
+  ASSERT_FALSE(reopenedLane.empty());
+  EXPECT_EQ(reopenedLane.front(), "amp-original");
+  auto* reopenedBass = reopened.parameters.getParameter("toneBass");
+  ASSERT_NE(reopenedBass, nullptr);
+  EXPECT_NEAR(reopenedBass->getValue(), savedBass, 1.0e-4f);
 
   // Clearing an active slot removes only the saved copy, not the live rig.
   const auto liveBeforeClear = laneOf(processor.getChainState(-1), "chain");
@@ -144,7 +150,8 @@ TEST(QuickSlotTest, FourSlotsPersistIndependentlyAndCanBeCleared) {
   }
 
   const auto state = processor.getQuickSlotState();
-  const auto* slots = state.getProperty("slots", juce::var()).getArray();
+  const juce::var allSlotsValue = state.getProperty("slots", juce::var());
+  const auto* slots = allSlotsValue.getArray();
   ASSERT_NE(slots, nullptr);
   ASSERT_EQ(slots->size(), 4);
   for (const auto& slot : *slots)
