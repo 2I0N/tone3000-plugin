@@ -4,12 +4,21 @@
 #include "DarkLookAndFeel.h"
 
 #include <algorithm>
+#include <array>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#endif
 
 namespace t3k::vst3 {
 
 namespace {
 void scheduleVst3ThumbnailCapture(
     juce::Component::SafePointer<juce::Component> editor,
+    juce::Component::SafePointer<juce::Component> hostWindow,
     const juce::String& identifier, int attemptsRemaining);
 }  // namespace
 
@@ -701,7 +710,8 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
   instance->fillInPluginDescription(desc);
   const juce::String identifier = desc.createIdentifierString();
 
-  auto scheduleCapture = [this, &identifier](juce::Component* editor) {
+  auto scheduleCapture = [this, &identifier](juce::Component* editor,
+                                               juce::Component* hostWindow) {
     if (identifier.isEmpty()) {
       juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: plug-in identifier is empty");
       return;
@@ -721,14 +731,15 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
         juce::String(editor->getHeight()) + ", showing=" +
         juce::String(editor->isShowing() ? "yes" : "no") + ")");
     scheduleVst3ThumbnailCapture(
-        juce::Component::SafePointer<juce::Component>(editor), identifier, 6);
+        juce::Component::SafePointer<juce::Component>(editor),
+        juce::Component::SafePointer<juce::Component>(hostWindow), identifier, 6);
   };
 
   auto existing = editorWindows_.find(blockId);
   if (existing != editorWindows_.end()) {
     existing->second->setVisible(true);
     existing->second->toFront(true);
-    scheduleCapture(existing->second->getContentComponent());
+    scheduleCapture(existing->second->getContentComponent(), existing->second.get());
     return true;
   }
 
@@ -745,12 +756,14 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
         onClose();
     });
   });
+  auto* hostWindow = window.get();
   editorWindows_[blockId] = std::move(window);
 
-  // The editor must belong to its visible window before asking JUCE to paint
-  // a component snapshot. VST3 editors can also take several message-loop
-  // turns to render their first frame, so the capture helper retries.
-  scheduleCapture(editor);
+  // The editor must belong to its visible window before capturing. On Windows,
+  // the VST3 view can render into a native child surface that JUCE's component
+  // snapshot API does not include, so the capture helper also receives the
+  // owning native window.
+  scheduleCapture(editor, hostWindow);
   juce::Logger::writeToLog("[VST3] Opened editor for '" + title + "'");
   return true;
 }
@@ -776,6 +789,173 @@ juce::Image resizeThumbnail(const juce::Image& src) {
   const int targetH = juce::jmax(1, juce::roundToInt(h * scale));
   return src.rescaled(targetW, targetH, juce::Graphics::highResamplingQuality);
 }
+
+bool hasThumbnailDetail(const juce::Image& source) {
+  if (source.isNull() || source.getWidth() < 2 || source.getHeight() < 2)
+    return false;
+
+  // Inspect the same maximum dimensions that are stored on disk. A valid PNG
+  // can still be an entirely black/transparent surface; don't treat that as a
+  // usable editor capture or let it replace the AudioLines placeholder.
+  const auto image = resizeThumbnail(source);
+  constexpr int kColourBins = 4096;  // 4 bits per RGB channel
+  std::array<int, kColourBins> bins{};
+  int dominant = 0;
+  int distinct = 0;
+  const int width = image.getWidth();
+  const int height = image.getHeight();
+  const int pixels = width * height;
+
+  for (int y = 0; y < height; ++y) {
+    for (int x = 0; x < width; ++x) {
+      const auto colour = image.getPixelAt(x, y);
+      const int key = ((colour.getRed() >> 4) << 8) |
+                      ((colour.getGreen() >> 4) << 4) |
+                      (colour.getBlue() >> 4);
+      const int count = ++bins[static_cast<size_t>(key)];
+      if (count == 1)
+        ++distinct;
+      dominant = juce::jmax(dominant, count);
+    }
+  }
+
+  // At least 0.5% of the image must differ from its dominant colour, with
+  // several distinct colour buckets. This rejects blank captures while still
+  // allowing deliberately dark plugin interfaces with small controls/text.
+  return distinct >= 4 &&
+         (pixels - dominant) >= juce::jmax(12, pixels / 200);
+}
+
+#if defined(_WIN32)
+juce::Image captureWindowPixels(HWND hwnd, const RECT& windowRect, bool fromDesktop) {
+  const int width = windowRect.right - windowRect.left;
+  const int height = windowRect.bottom - windowRect.top;
+  if (width <= 0 || height <= 0 || width > 8192 || height > 8192)
+    return {};
+
+  HDC screenDc = GetDC(nullptr);
+  if (screenDc == nullptr)
+    return {};
+
+  HDC memoryDc = CreateCompatibleDC(screenDc);
+  if (memoryDc == nullptr) {
+    ReleaseDC(nullptr, screenDc);
+    return {};
+  }
+
+  BITMAPINFO bitmapInfo{};
+  bitmapInfo.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+  bitmapInfo.bmiHeader.biWidth = width;
+  bitmapInfo.bmiHeader.biHeight = -height;  // top-down DIB
+  bitmapInfo.bmiHeader.biPlanes = 1;
+  bitmapInfo.bmiHeader.biBitCount = 32;
+  bitmapInfo.bmiHeader.biCompression = BI_RGB;
+
+  void* pixels = nullptr;
+  HBITMAP dib = CreateDIBSection(screenDc, &bitmapInfo, DIB_RGB_COLORS,
+                                 &pixels, nullptr, 0);
+  if (dib == nullptr || pixels == nullptr) {
+    if (dib != nullptr)
+      DeleteObject(dib);
+    DeleteDC(memoryDc);
+    ReleaseDC(nullptr, screenDc);
+    return {};
+  }
+
+  HGDIOBJ previous = SelectObject(memoryDc, dib);
+  BOOL captured = FALSE;
+  if (fromDesktop) {
+    // Unlike a JUCE component snapshot, this reads the DWM-composited pixels
+    // actually displayed on the monitor, including native/GPU child surfaces.
+    captured = BitBlt(memoryDc, 0, 0, width, height, screenDc,
+                      windowRect.left, windowRect.top, SRCCOPY | CAPTUREBLT);
+  } else {
+    captured = PrintWindow(hwnd, memoryDc, PW_RENDERFULLCONTENT);
+  }
+  GdiFlush();
+
+  juce::Image image;
+  if (captured) {
+    image = juce::Image(juce::Image::RGB, width, height, false);
+    const auto* source = static_cast<const unsigned char*>(pixels);
+    for (int y = 0; y < height; ++y) {
+      const auto* row = source + static_cast<size_t>(y) *
+                                  static_cast<size_t>(width) * 4U;
+      for (int x = 0; x < width; ++x) {
+        const auto* pixel = row + static_cast<size_t>(x) * 4U;
+        image.setPixelAt(x, y, juce::Colour(pixel[2], pixel[1], pixel[0]));
+      }
+    }
+  }
+
+  if (previous != nullptr && previous != HGDI_ERROR)
+    SelectObject(memoryDc, previous);
+  DeleteObject(dib);
+  DeleteDC(memoryDc);
+  ReleaseDC(nullptr, screenDc);
+  return image;
+}
+
+juce::Image captureNativeEditor(juce::Component& editor,
+                                juce::Component& hostWindow,
+                                const juce::String& identifier) {
+  auto* peer = hostWindow.getPeer();
+  auto hwnd = peer != nullptr
+                  ? static_cast<HWND>(peer->getNativeHandle())
+                  : nullptr;
+  if (hwnd == nullptr || !IsWindow(hwnd) || IsIconic(hwnd)) {
+    juce::Logger::writeToLog("[VST3] Native thumbnail capture unavailable: host HWND "
+                             "is invalid or minimized for '" + identifier + "'");
+    return {};
+  }
+
+  RECT windowRect{};
+  if (!GetWindowRect(hwnd, &windowRect)) {
+    juce::Logger::writeToLog("[VST3] GetWindowRect failed for thumbnail capture of '" +
+                             identifier + "'");
+    return {};
+  }
+
+  const auto nativeBounds = juce::Rectangle<int>(
+      windowRect.left, windowRect.top,
+      windowRect.right - windowRect.left,
+      windowRect.bottom - windowRect.top);
+  const auto editorBounds = editor.getScreenBounds().translated(
+      -nativeBounds.getX(), -nativeBounds.getY());
+  const auto crop = editorBounds.getIntersection(nativeBounds.withPosition(0, 0));
+  if (crop.isEmpty()) {
+    juce::Logger::writeToLog("[VST3] Native thumbnail crop is empty for '" +
+                             identifier + "'");
+    return {};
+  }
+
+  auto fullWindow = captureWindowPixels(hwnd, windowRect, false);
+  if (fullWindow.isValid()) {
+    auto content = fullWindow.getClippedImage(crop);
+    if (hasThumbnailDetail(content)) {
+      juce::Logger::writeToLog("[VST3] Captured native editor surface with PrintWindow for '" +
+                               identifier + "'");
+      return content;
+    }
+  }
+
+  juce::Logger::writeToLog("[VST3] PrintWindow returned a blank editor surface; trying "
+                           "the visible desktop pixels for '" + identifier + "'");
+  fullWindow = captureWindowPixels(hwnd, windowRect, true);
+  if (fullWindow.isValid()) {
+    auto content = fullWindow.getClippedImage(crop);
+    if (hasThumbnailDetail(content)) {
+      juce::Logger::writeToLog("[VST3] Captured native editor surface with desktop BitBlt for '" +
+                               identifier + "'");
+      return content;
+    }
+  }
+
+  juce::Logger::writeToLog("[VST3] Native window capture contained no usable editor detail for '" +
+                           identifier + "'");
+  return {};
+}
+#endif
 }  // namespace
 
 bool HostManager::hasThumbnail(const juce::String& identifier) const {
@@ -786,7 +966,8 @@ bool HostManager::hasThumbnail(const juce::String& identifier) const {
   juce::FileInputStream input(file);
   if (!input.openedOk()) return false;
   juce::PNGImageFormat png;
-  return png.decodeImage(input).isValid();
+  const auto image = png.decodeImage(input);
+  return hasThumbnailDetail(image);
 }
 
 juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
@@ -802,7 +983,8 @@ juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
     return {};
 
   juce::PNGImageFormat png;
-  return png.decodeImage(input);
+  const auto image = png.decodeImage(input);
+  return hasThumbnailDetail(image) ? image : juce::Image{};
 }
 
 bool HostManager::saveThumbnail(const juce::String& identifier, const juce::Image& image) {
@@ -870,16 +1052,17 @@ int HostManager::clearAllThumbnails() {
 namespace {
 void scheduleVst3ThumbnailCapture(
     juce::Component::SafePointer<juce::Component> editor,
+    juce::Component::SafePointer<juce::Component> hostWindow,
     const juce::String& identifier, int attemptsRemaining) {
-  // VST3 editors often render their first frame asynchronously. Do not gate
-  // capture on Component::isShowing(): some native plug-in views report false
-  // even though their parent document window is already visible. Snapshot
-  // painting works off-screen too, provided the editor has valid bounds.
+  // VST3 editors can render asynchronously. Give the first frame time to
+  // settle, then capture the host window's native pixels on Windows because
+  // some GPU/native child surfaces are absent from JUCE component snapshots.
   constexpr int kCaptureDelayMs = 500;
-  juce::Timer::callAfterDelay(kCaptureDelayMs, [editor, identifier, attemptsRemaining] {
-    if (editor == nullptr) {
-      juce::Logger::writeToLog("[VST3] Thumbnail capture cancelled: editor was destroyed for '" +
-                               identifier + "'");
+  juce::Timer::callAfterDelay(kCaptureDelayMs,
+      [editor, hostWindow, identifier, attemptsRemaining] {
+    if (editor == nullptr || hostWindow == nullptr) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture cancelled: editor window was "
+                               "destroyed for '" + identifier + "'");
       return;
     }
 
@@ -888,28 +1071,42 @@ void scheduleVst3ThumbnailCapture(
       juce::Logger::writeToLog("[VST3] Thumbnail capture attempt had empty editor bounds for '" +
                                identifier + "'");
       if (attemptsRemaining > 0)
-        scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+        scheduleVst3ThumbnailCapture(editor, hostWindow, identifier, attemptsRemaining - 1);
       else
         juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
       return;
     }
 
     editor->repaint();
-    const auto snapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
+    juce::Image snapshot;
+#if defined(_WIN32)
+    snapshot = captureNativeEditor(*editor, *hostWindow, identifier);
+    if (snapshot.isNull()) {
+      const auto componentSnapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
+      if (hasThumbnailDetail(componentSnapshot)) {
+        juce::Logger::writeToLog("[VST3] Native window capture unavailable; using JUCE component "
+                                 "snapshot for '" + identifier + "'");
+        snapshot = componentSnapshot;
+      } else {
+        juce::Logger::writeToLog("[VST3] JUCE component snapshot also contained no usable detail "
+                                 "for '" + identifier + "'");
+      }
+    }
+#else
+    snapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
+#endif
+
     if (snapshot.isValid()) {
-      // Do not reject uniform-looking images here. Many plug-in interfaces
-      // use large flat panels, so sparse controls can be missed by a coarse
-      // pixel sampler and incorrectly classified as a blank capture.
       if (HostManager::saveThumbnail(identifier, snapshot)) {
         juce::Logger::writeToLog("[VST3] Captured editor thumbnail for '" + identifier + "'");
         return;
       }
     } else {
-      juce::Logger::writeToLog("[VST3] Editor snapshot was invalid for '" + identifier + "'");
+      juce::Logger::writeToLog("[VST3] Editor snapshot was invalid or blank for '" + identifier + "'");
     }
 
     if (attemptsRemaining > 0) {
-      scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+      scheduleVst3ThumbnailCapture(editor, hostWindow, identifier, attemptsRemaining - 1);
     } else {
       juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
     }
