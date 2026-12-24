@@ -911,7 +911,12 @@ void scheduleVst3ThumbnailCapture(
 }  // namespace
 
 void HostManager::deleteThumbnail(const juce::String& identifier) {
-  getThumbnailFile(identifier).deleteFile();
+  const juce::File file = getThumbnailFile(identifier);
+  const auto cached = juce::ImageCache::getFromFile(file);
+  if (cached.isValid()) juce::ImageCache::release(cached);
+  if (file.existsAsFile() && !file.deleteFile())
+    juce::Logger::writeToLog("[VST3] Could not delete cached thumbnail: " +
+                             file.getFullPathName());
 }
 
 bool HostManager::closeEditor(const std::string& blockId) {
