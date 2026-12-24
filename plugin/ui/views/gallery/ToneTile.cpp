@@ -1,6 +1,7 @@
 #include "ToneTile.h"
 
 #include "GalleryGeometry.h"
+#include "core/Fonts.h"
 #include "core/Help.h"
 #include "core/Icons.h"
 #include "core/Paint.h"
@@ -55,6 +56,7 @@ ToneTile::ToneTile(Services& services, const ChainItem& block, int size)
 }
 
 ToneTile::~ToneTile() {
+  stopTimer();
   services().identity.removeListener(this);
   services().pointer.removeListener(this);
   removeMouseListener(&hover_);
@@ -70,7 +72,10 @@ void ToneTile::setBlock(const ChainItem& block) {
   power_.setTitle("Enable " + tone.title);
   swap_.setTitle("Replace " + tone.title);
   remove_.setTitle("Remove " + tone.title);
-  image_.setTone(tone.artwork(), tone.gear, tone.local, kGlyphSize);
+  if (block_.isVst3())
+    image_.setCachedImage(services().backend.getVst3Thumbnail(block_.vst3Identifier), "vst3");
+  else
+    image_.setTone(tone.artwork(), tone.gear, tone.local, kGlyphSize);
   syncState();
 }
 
@@ -84,7 +89,7 @@ void ToneTile::toneIdentityChanged() {
 void ToneTile::syncState() {
   const bool busy = block_.modelLoading || (!block_.loaded && !block_.loadFailed);
   const bool armed = dropArmed();
-  image_.setVisible(!armed && !block_.isVst3());
+  image_.setVisible(!armed);
   imageFade_.animateTo(enabled_ && !busy && !block_.loadFailed ? 1.0f : kDimmedImage, kImageFadeMs);
   dots_.setVisible(!armed && busy && !block_.loadFailed);
   retry_.setVisible(!armed && block_.loadFailed);
@@ -103,6 +108,31 @@ void ToneTile::togglePower() {
 
 void ToneTile::open() {
   if (onOpen) onOpen(blockId());
+  if (block_.isVst3()) watchForVst3Thumbnail();
+}
+
+void ToneTile::watchForVst3Thumbnail() {
+  if (!block_.isVst3() || image_.isVisible() && thumbnailWatchTicks_ < 0) return;
+  thumbnailWatchTicks_ = 0;
+  startTimer(300);
+}
+
+void ToneTile::timerCallback() {
+  if (!block_.isVst3()) {
+    stopTimer();
+    return;
+  }
+  const auto image = services().backend.getVst3Thumbnail(block_.vst3Identifier);
+  if (image.isValid()) {
+    image_.setCachedImage(image, "vst3");
+    thumbnailWatchTicks_ = -1;
+    stopTimer();
+    return;
+  }
+  if (++thumbnailWatchTicks_ >= 40) {
+    thumbnailWatchTicks_ = -1;
+    stopTimer();
+  }
 }
 
 std::vector<ContextMenu::Item> ToneTile::menuItems() {
@@ -110,10 +140,13 @@ std::vector<ContextMenu::Item> ToneTile::menuItems() {
   if (block_.isVst3()) {
     items.push_back({block_.vst3EditorOpen ? "Close Plugin GUI" : "Open Plugin GUI",
                      Icon::ExternalLink, help::Key{}, [this] {
-                       if (block_.vst3EditorOpen)
+                       if (block_.vst3EditorOpen) {
                          this->services().backend.closeVst3Editor(blockId());
-                       else
+                         stopTimer();
+                       } else {
                          this->services().backend.openVst3Editor(blockId());
+                         watchForVst3Thumbnail();
+                       }
                        this->services().chain.refresh();
                      },
                      /*disabled=*/!block_.loaded});
@@ -169,42 +202,66 @@ void ToneTile::resized() {
 
 void ToneTile::paint(juce::Graphics& g) {
   const auto box = getLocalBounds().toFloat();
-  paint::fill(g, box, gallery::kTileCorner,
-              block_.isVst3() ? juce::Colour(0xff1a1d24) : theme::kSurface);
+  paint::fill(g, box, gallery::kTileCorner, theme::kSurface);
+
   if (dropArmed()) {
     const float s = gallery::kFileDropGlyphSize;
     Icons::draw(g, Icon::Upload, box.withSizeKeepingCentre(s, s), theme::kGray);
     return;
   }
-  if (block_.isVst3()) {
-    const auto accent = block_.vst3Missing || block_.loadFailed
-                            ? juce::Colour(0xffe05252)
-                            : (enabled_ ? juce::Colour(0xff5b9cff) : theme::kGray);
-    paint::border(g, box, gallery::kTileCorner, accent.withAlpha(0.55f), 1.5f);
-    // Pill badge
-    const auto badge = juce::Rectangle<float>(box.getX() + 10.0f, box.getBottom() - 26.0f,
-                                              block_.vst3Missing ? 62.0f : 42.0f, 16.0f);
-    paint::fill(g, badge, 4.0f, accent.withAlpha(0.20f));
-    g.setColour(accent);
-    g.setFont(juce::FontOptions(9.5f, juce::Font::bold));
-    g.drawText(block_.vst3Missing ? "MISSING" : "VST3", badge, juce::Justification::centred, false);
 
-    // Plugin name & vendor
-    auto textArea = getLocalBounds().reduced(12, 36);
-    g.setColour(enabled_ ? theme::kWhite : theme::kGray);
-    g.setFont(juce::FontOptions(13.5f, juce::Font::bold));
-    g.drawFittedText(block_.tone.title, textArea.withTrimmedBottom(20),
-                     juce::Justification::centred, 3);
-    if (block_.tone.user && block_.tone.user->username.isNotEmpty()) {
-      g.setColour(theme::kGray);
-      g.setFont(juce::FontOptions(11.0f));
-      g.drawText(block_.tone.user->username, textArea.removeFromBottom(18),
-                 juce::Justification::centred, true);
-    }
-  }
+  // Healthy VST3 blocks use the same neutral tile surface as captures.
+  // Reserve the red accent for a genuinely missing or failed plugin.
+  if (block_.isVst3() && (block_.vst3Missing || block_.loadFailed))
+    paint::border(g, box, gallery::kTileCorner, juce::Colour(0xffe05252).withAlpha(0.65f), 1.5f);
 }
 
 void ToneTile::paintOverChildren(juce::Graphics& g) {
+  if (block_.isVst3() && !dropArmed()) {
+    const auto box = getLocalBounds().toFloat();
+
+    // A restrained lower scrim keeps the plugin name legible over captured
+    // editor artwork without adding another bright tile treatment.
+    auto fade = juce::ColourGradient::vertical(
+        juce::Colours::transparentBlack, box.getBottom() - 58.0f,
+        theme::kBlack.withAlpha(0.82f), box.getBottom());
+    g.setGradientFill(fade);
+    g.fillRect(box.withTrimmedTop(box.getHeight() - 58.0f));
+
+    const auto mono = Fonts::mono(9.5f, true);
+    const auto tag = block_.vst3Missing || block_.loadFailed
+                         ? juce::String("MISSING")
+                         : juce::String("VST3");
+    const auto tagColour = block_.vst3Missing || block_.loadFailed
+                               ? juce::Colour(0xffe05252)
+                               : theme::kSubtle;
+    const float tagWidth = Fonts::width(mono, tag);
+    paint::cssLine(g, tag, box.getRight() - 10.0f - tagWidth, box.getY() + 9.0f,
+                   14.0f, tagWidth + 1.0f, mono, tagColour);
+
+    const float textRight = box.getRight() - kLedInset - BlockLed::kSize - 8.0f;
+    const float textWidth = std::max(0.0f, textRight - box.getX() - 12.0f);
+    const auto titleFont = Fonts::sans(12.5f, true);
+    const float titleLine = static_cast<float>(Fonts::normalLineHeight(titleFont));
+    paint::cssLine(g, block_.tone.title, box.getX() + 12.0f,
+                   box.getBottom() - 40.0f, titleLine, textWidth,
+                   titleFont, enabled_ ? theme::kWhite : theme::kGray);
+
+    if (block_.tone.user && block_.tone.user->username.isNotEmpty()) {
+      const auto vendorFont = Fonts::sans(10.5f);
+      const float vendorLine = static_cast<float>(Fonts::normalLineHeight(vendorFont));
+      paint::cssLine(g, block_.tone.user->username, box.getX() + 12.0f,
+                     box.getBottom() - 22.0f, vendorLine, textWidth,
+                     vendorFont, theme::kMuted);
+    } else if (block_.vst3Missing) {
+      const auto statusFont = Fonts::sans(10.5f);
+      const float statusLine = static_cast<float>(Fonts::normalLineHeight(statusFont));
+      paint::cssLine(g, "Plugin file not found", box.getX() + 12.0f,
+                     box.getBottom() - 22.0f, statusLine, textWidth,
+                     statusFont, juce::Colour(0xffe05252));
+    }
+  }
+
   if (dropArmed())
     paint::dashedBorder(g, getLocalBounds().toFloat(), gallery::kTileCorner,
                         gallery::kFileDropBorder, gallery::kAddTileBorderWidth);
