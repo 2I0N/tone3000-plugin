@@ -175,12 +175,13 @@ void ToneBrowser::fetch() {
   // Pre-mounted during an OAuth return: the token exchange hasn't finished,
   // so we don't yet know whether to render the gate or fetch. Keep the
   // loading state; authFlowChanged reruns this once it clears.
-  if (authPending()) return;
+  if (authPending() && !vst3Browser()) return;
 
-  if (state_.query.gear != "vst3" && state_.query.sort == ToneSort::favorites)
+  if (!vst3Browser() && state_.query.sort == ToneSort::favorites)
     state_.query.sort.reset();
 
-  if (state_.query.gear == "vst3") {
+  if (vst3Browser()) {
+    fetchScope_.reset();  // A local category supersedes any pending API search.
     cards_.clear();
     fetchVst3();
     return;
@@ -273,7 +274,8 @@ void ToneBrowser::removeAudioSearch() {
 // The box holds text or a clip, never both: typed text swaps the button for
 // the field's ×.
 void ToneBrowser::syncAudioButton() {
-  const bool show = !preview() && !signInPage_ && (byAudio() || search_.text().isEmpty());
+  const bool show = !vst3Browser() && !preview() && !signInPage_ &&
+                    (byAudio() || search_.text().isEmpty());
   if (show != audioButton_.isVisible()) audioButton_.setVisible(show);
 }
 
@@ -348,6 +350,11 @@ void ToneBrowser::setSignInPageShown(bool shown) {
 }
 
 const char* ToneBrowser::emptyCopy() const {
+  if (vst3Browser()) {
+    return search_.text().trim().isNotEmpty()
+               ? "No VST3 plugins match this search."
+               : "No VST3 effects found. Scan for installed plugins in Settings.";
+  }
   if (state_.resultIsTrending) return "No trending tones of this type right now. Try another.";
   if (byAudio()) return kAudioEmptyCopy;
   if (state_.query.text.isNotEmpty()) return "No tones match. Try a different search or fewer filters.";
@@ -389,11 +396,13 @@ void ToneBrowser::rebuildCards() {
 }
 
 void ToneBrowser::rebuildBody() {
+  const bool vst3 = vst3Browser();
   const bool previewing = preview();
   if (!previewing) signInPage_ = false;  // the page belongs to the preview
   const bool signInPage = signInPage_;
   const bool showError = error_ && !loading_;
-  const bool hasCards = state_.result && !state_.result->data.empty();
+  const bool hasCards = vst3 ? !vst3Cards_.empty()
+                             : (state_.result && !state_.result->data.empty());
 
   // The header row: ← SELECT TONE closes the browser; the sign-in page has
   // the bare ← back to the cards instead.
@@ -403,9 +412,9 @@ void ToneBrowser::rebuildBody() {
   // The search box exists only for a session; signed out the filter row is
   // the gear chips alone (the trending feed's one filter). A profile
   // filter's stream searches titles alone.
-  const bool audio = byAudio();
-  search_.setVisible(!previewing && !audio);
-  audioField_.setVisible(!previewing && audio);
+  const bool audio = !vst3 && byAudio();
+  search_.setVisible(vst3 || (!previewing && !audio));
+  audioField_.setVisible(!vst3 && !previewing && audio);
   if (audio)
     audioField_.setClip(state_.audio->clipName,
                         state_.audio->failed ? AudioSearchField::State::failed : AudioSearchField::State::ready);
@@ -450,12 +459,17 @@ void ToneBrowser::rebuildBody() {
 
   // Cards stay mounted while a new page loads, dimmed and inert under the
   // busy overlay. Other cards dim while one pick resolves.
-  const bool cardsVisible = !signInPage && !showError && hasCards;
+  const bool cardsVisible = !vst3 && !signInPage && !showError && hasCards;
   for (auto& card : cards_) {
     card->setVisible(cardsVisible);
     const bool picking = pickingId_ && *pickingId_ == card->tone().id;
     card->setLoading(picking);
     card->setDisabled(ToneCard::unavailable(card->tone()) || pickingId_.has_value() || loading_);
+  }
+  const bool vst3CardsVisible = vst3 && !signInPage && !showError && hasCards;
+  for (auto& card : vst3Cards_) {
+    card->setVisible(vst3CardsVisible);
+    card->setDisabled(loading_);
   }
   if (cardsVisible && loading_) {
     if (!gridBusy_) {
@@ -533,12 +547,18 @@ void ToneBrowser::layoutBody() {
 }
 
 void ToneBrowser::layoutContent() {
-  if (state_.query.gear == "vst3") {
+  if (vst3Browser()) {
     const int w = scroller_->getWidth();
     if (w <= 0) return;
     const int colW = std::min(juce::roundToInt(kColumnWidth * zoom()), w);
     const int colX = (w - colW) / 2;
     int y = kContentPadTop;
+    if (vst3Cards_.empty() && content_->emptyCopy.isNotEmpty()) {
+      const int line = Fonts::normalLineHeight(kEmptyPx);
+      content_->emptyBox = {colX + kEmptyPadX, y + kEmptyPadY,
+                            colW - 2 * kEmptyPadX, line};
+      y += kEmptyPadY + line + kEmptyPadY;
+    }
     const size_t cols = colW >= 3 * kMinCardWidth + 2 * kGridGap ? 3 : 2;
     const int cardW = (colW - static_cast<int>(cols - 1) * kGridGap) / static_cast<int>(cols);
     float rowY = static_cast<float>(y);
@@ -705,9 +725,14 @@ void ToneBrowser::rebuildVst3Cards() {
     card->onClickAction = [this, id = data.identifier, cardPtr = card.get()] {
       if (loading_) return;
       loading_ = true;
-      cardPtr->setLoading(true);
-      juce::MessageManager::callAsync([this, id] {
-        services_.loadFlow.selectVst3(id);
+      for (auto& candidate : vst3Cards_) {
+        candidate->setDisabled(true);
+        candidate->setLoading(candidate.get() == cardPtr);
+      }
+      const juce::Component::SafePointer<ToneBrowser> safe(this);
+      juce::MessageManager::callAsync([safe, id] {
+        if (safe != nullptr)
+          safe->services_.loadFlow.selectVst3(id);
       });
     };
     content_->addAndMakeVisible(*card);

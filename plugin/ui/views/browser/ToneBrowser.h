@@ -121,8 +121,10 @@ private:
   void zoomChanged() override { resized(); }
 
   bool signedOut() const { return !services_.session.authenticated(); }
-  // The signed-out screen: the trending preview, or its sign-in page.
-  bool preview() const { return signedOut() && !authPending(); }
+  bool vst3Browser() const { return state_.query.gear == "vst3"; }
+  // The signed-out screen: the trending preview, or its sign-in page. Local
+  // VST3 effects are available independently of a TONE3000 session.
+  bool preview() const { return !vst3Browser() && signedOut() && !authPending(); }
   float zoom() const { return static_cast<float>(services_.zoom.factor()); }
   // Pre-mounted while an OAuth return still resolves its code exchange.
   bool authPending() const { return services_.session.authPending(); }

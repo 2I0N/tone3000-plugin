@@ -31,6 +31,7 @@ ChainScreen::~ChainScreen() = default;
 void ChainScreen::openDetail(const std::string& blockId) {
   if (const auto* item = services_.chain.state().findBlock(blockId); item != nullptr && item->isVst3()) {
     services_.backend.openVst3Editor(blockId);
+    services_.chain.refresh();
     return;
   }
   services_.prefs.session[UiPrefs::kDetailBlockId] = juce::String(blockId);
