@@ -46,6 +46,7 @@ public:
   void setDisabled(bool disabled);
 
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override;
+  void paintOverChildren(juce::Graphics& g) override;
   void resized() override;
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
