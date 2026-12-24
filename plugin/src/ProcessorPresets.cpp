@@ -27,11 +27,11 @@ void lowerStageThreadPriority() {
 }
 
 
-bool validQuickSlot(int slot) {
-  return slot >= 1 && slot <= TONE3000Processor::kQuickSlotCount;
-}
-
 }  // namespace
+
+bool TONE3000Processor::validQuickSlot(int slot) const {
+  return slot >= 1 && slot <= kQuickSlotCount;
+}
 
 // #############################
 // INTERNAL PRESETS

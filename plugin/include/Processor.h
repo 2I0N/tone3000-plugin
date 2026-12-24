@@ -653,6 +653,7 @@ private:
   // Quick-slot files use the machine app-data folder in production. Tests can
   // supply a private directory without changing the app-data resolver.
   juce::File quickSlotsDirForTesting;
+  bool validQuickSlot(int slot) const;
   juce::File quickSlotsDirectory() const;
   juce::File quickSlotFile(int slot) const;
   juce::File quickSlotMetadataFile(int slot) const;
