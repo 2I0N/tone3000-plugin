@@ -166,6 +166,7 @@ public:
   virtual void setVst3Favorite(const juce::String&, bool) {}
   virtual juce::Image getVst3Thumbnail(const juce::String&) { return {}; }
   virtual void deleteVst3Thumbnail(const juce::String&) {}
+  virtual int clearVst3Thumbnails() { return 0; }
 
   // Misc
   virtual juce::String pluginVersion() = 0;

@@ -332,6 +332,12 @@ void ProcessorBackend::deleteVst3Thumbnail(const juce::String& identifier) {
   processor_.deleteVst3Thumbnail(identifier);
 }
 
+int ProcessorBackend::clearVst3Thumbnails() {
+  if (auto* host = processor_.getVst3Host())
+    return host->clearAllThumbnails();
+  return 0;
+}
+
 // Misc
 juce::String ProcessorBackend::pluginVersion() { return config::kPluginVersion; }
 juce::String ProcessorBackend::uniqueDeviceId() { return juce::SystemStats::getUniqueDeviceID(); }

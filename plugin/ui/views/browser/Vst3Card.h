@@ -7,13 +7,15 @@
 
 #include "core/Icons.h"
 #include "core/TextFlow.h"
+#include "widgets/Accessible.h"
 #include "widgets/Clickable.h"
+#include "widgets/ContextMenu.h"
 #include "widgets/FormatBadge.h"
 #include "widgets/ToneImage.h"
 
 namespace t3k::ui {
 
-class Vst3Card : public Clickable {
+class Vst3Card : public Clickable, public a11y::ContextMenuTarget {
 public:
   struct PluginData {
     juce::String identifier;
@@ -50,6 +52,7 @@ public:
   void resized() override;
   void mouseDown(const juce::MouseEvent& e) override;
   void mouseUp(const juce::MouseEvent& e) override;
+  void keyboardContextMenu() override;
 
 private:
   // Keep these in lockstep with ToneCard: VST3 cards use the same two-column
@@ -85,6 +88,9 @@ private:
   std::unique_ptr<TextFlow> title_;
   juce::Rectangle<float> categoryRow_, titleBox_, manufacturerRow_;
   juce::Rectangle<int> starBounds_;
+  std::unique_ptr<ContextMenu> menu_;
+
+  void openMenu(juce::Point<int> point);
 
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(Vst3Card)
 };

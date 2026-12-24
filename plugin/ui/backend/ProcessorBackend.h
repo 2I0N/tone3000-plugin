@@ -128,6 +128,7 @@ public:
   bool closeVst3Editor(const std::string& blockId) override;
   juce::Image getVst3Thumbnail(const juce::String& identifier) override;
   void deleteVst3Thumbnail(const juce::String& identifier) override;
+  int clearVst3Thumbnails() override;
 
   juce::String pluginVersion() override;
   juce::String uniqueDeviceId() override;

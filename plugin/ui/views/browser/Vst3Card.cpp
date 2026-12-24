@@ -33,7 +33,9 @@ Vst3Card::Vst3Card(ImageLoader& images, const PluginData& plugin)
   };
 }
 
-Vst3Card::~Vst3Card() = default;
+Vst3Card::~Vst3Card() {
+  if (menu_ != nullptr) menu_->close();
+}
 
 juce::String Vst3Card::categoryLabel() const {
   const auto leaf = plugin_.category.fromLastOccurrenceOf("|", false, false).trim();
@@ -201,9 +203,35 @@ void Vst3Card::paintOverChildren(juce::Graphics& g) {
   }
 }
 
+void Vst3Card::openMenu(juce::Point<int> point) {
+  if (menu_ != nullptr && menu_->isOpen()) return;
+  if (auto* old = menu_.release()) {
+    old->close();
+    juce::MessageManager::callAsync([old] { delete old; });
+  }
+
+  const juce::Component::SafePointer<Vst3Card> safeThis(this);
+  menu_ = std::make_unique<ContextMenu>(std::vector<ContextMenu::Item>{
+      {"Clear Cached Thumbnail", Icon::Trash2, help::Key{}, [safeThis] {
+         if (safeThis != nullptr && safeThis->onDeleteThumbnail)
+           safeThis->onDeleteThumbnail();
+       }, !plugin_.hasThumbnail},
+  });
+  menu_->setTitle(plugin_.name + " menu");
+  menu_->openAtPoint(*this, point);
+}
+
+void Vst3Card::keyboardContextMenu() {
+  openMenu(getLocalBounds().getCentre());
+}
+
 void Vst3Card::mouseDown(const juce::MouseEvent& e) {
-  starPressed_ = !e.mods.isPopupMenu() && starBounds_.contains(e.getPosition());
-  if (!starPressed_ && !e.mods.isPopupMenu())
+  if (e.mods.isPopupMenu() && !e.source.isTouch()) {
+    openMenu(e.getPosition());
+    return;
+  }
+  starPressed_ = starBounds_.contains(e.getPosition());
+  if (!starPressed_)
     Clickable::mouseDown(e);
 }
 
@@ -217,18 +245,7 @@ void Vst3Card::mouseUp(const juce::MouseEvent& e) {
     }
     return;
   }
-  if (e.mods.isPopupMenu()) {
-    juce::PopupMenu menu;
-    menu.addItem(1, "Clear Cached Thumbnail");
-    menu.showMenuAsync(juce::PopupMenu::Options(),
-                       [safe = juce::Component::SafePointer<Vst3Card>(this)](int result) {
-      if (safe != nullptr && result == 1) {
-        auto callback = safe->onDeleteThumbnail;
-        if (callback) callback();
-      }
-    });
-    return;
-  }
+  if (e.mods.isPopupMenu() && !e.source.isTouch()) return;
   Clickable::mouseUp(e);
 }
 

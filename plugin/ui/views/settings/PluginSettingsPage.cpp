@@ -142,6 +142,10 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
       vst3FoldersList_("", form::kSmallPx, theme::kSubtle),
       vst3ListRow_("Detected Plugins", "List of cached VST3 effects."),
       vst3PluginListText_("", form::kSmallPx, theme::kSubtle),
+      vst3CacheRow_("Cached Editor Images",
+                    "Locally saved screenshots of VST3 plug-in interfaces."),
+      vst3ClearCacheBtn_("Clear All", FormButton::text(form::kBodyPx, false, theme::kBrandRed)),
+      vst3ClearCacheBox_(vst3ClearCacheBtn_, static_cast<float>(vst3ClearCacheBtn_.preferredHeight())),
       presets_("Presets",
                "Export your presets, with their NAM and IR files, to a ZIP file as a backup or to move them to "
                "another device. Import adds the presets in a ZIP, or preset files, to yours."),
@@ -226,6 +230,35 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
 
   vst3ListRow_.content().add(vst3PluginListText_);
   add(vst3Group_, vst3ListRow_);
+
+  vst3CacheRow_.content().add(vst3ClearCacheBox_);
+  vst3ClearCacheBtn_.onClick = [this] {
+    if (vst3CacheWarning_ != nullptr)
+      vst3CacheRow_.content().setShown(*vst3CacheWarning_, true);
+  };
+  vst3CacheWarning_ = std::make_unique<AlertCard>(
+      AlertVariant::warn,
+      RichText{TextRun::plain(
+          "This permanently deletes all locally cached VST3 editor images. "
+          "Installed plug-ins, presets and plug-in settings are not affected.")},
+      std::vector<AlertCard::Action>{
+          {"Cancel", [this] {
+             if (vst3CacheWarning_ != nullptr)
+               vst3CacheRow_.content().setShown(*vst3CacheWarning_, false);
+           }, true},
+          {"Delete All", [this] {
+             const int removed = services_.backend.clearVst3Thumbnails();
+             if (vst3CacheWarning_ != nullptr)
+               vst3CacheRow_.content().setShown(*vst3CacheWarning_, false);
+             refreshVst3List();
+             services_.toast.show(removed == 1
+                                      ? "Deleted 1 cached image"
+                                      : "Deleted " + juce::String(removed) + " cached images");
+           }, false},
+      });
+  vst3CacheRow_.content().add(*vst3CacheWarning_);
+  vst3CacheRow_.content().setShown(*vst3CacheWarning_, false);
+  add(vst3Group_, vst3CacheRow_);
 
   refreshVst3List();
 

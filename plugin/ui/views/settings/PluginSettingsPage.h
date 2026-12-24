@@ -14,6 +14,7 @@
 #include "core/DelayedCall.h"
 #include "services/ParamBinding.h"
 #include "services/Services.h"
+#include "widgets/form/AlertCard.h"
 #include "widgets/form/FormRows.h"
 #include "widgets/form/SelectField.h"
 
@@ -96,6 +97,10 @@ private:
   Paragraph vst3FoldersList_;
   FieldRow vst3ListRow_;
   Paragraph vst3PluginListText_;
+  FieldRow vst3CacheRow_;
+  FormButton vst3ClearCacheBtn_;
+  FormBox vst3ClearCacheBox_;
+  std::unique_ptr<AlertCard> vst3CacheWarning_;
   std::unique_ptr<juce::FileChooser> vst3FolderChooser_;
   bool vst3Scanning_{false};
 

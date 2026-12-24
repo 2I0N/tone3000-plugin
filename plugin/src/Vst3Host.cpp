@@ -692,13 +692,43 @@ std::unique_ptr<juce::AudioPluginInstance> HostManager::createInstanceByIdentifi
 bool HostManager::openEditor(const std::string& blockId, const juce::String& title,
                              juce::AudioPluginInstance* instance,
                              std::function<void()> onClose) {
-  if (instance == nullptr)
+  if (instance == nullptr) {
+    juce::Logger::writeToLog("[VST3] Cannot open editor: plug-in instance is null");
     return false;
+  }
+
+  juce::PluginDescription desc;
+  instance->fillInPluginDescription(desc);
+  const juce::String identifier = desc.createIdentifierString();
+
+  auto scheduleCapture = [this, &identifier](juce::Component* editor) {
+    if (identifier.isEmpty()) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: plug-in identifier is empty");
+      return;
+    }
+    if (hasThumbnail(identifier)) {
+      juce::Logger::writeToLog("[VST3] Thumbnail already cached for '" + identifier + "'");
+      return;
+    }
+    if (editor == nullptr) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture skipped: editor component is null for '" +
+                               identifier + "'");
+      return;
+    }
+    juce::Logger::writeToLog(
+        "[VST3] Queuing editor thumbnail capture for '" + identifier +
+        "' (size=" + juce::String(editor->getWidth()) + "x" +
+        juce::String(editor->getHeight()) + ", showing=" +
+        juce::String(editor->isShowing() ? "yes" : "no") + ")");
+    scheduleVst3ThumbnailCapture(
+        juce::Component::SafePointer<juce::Component>(editor), identifier, 6);
+  };
 
   auto existing = editorWindows_.find(blockId);
   if (existing != editorWindows_.end()) {
     existing->second->setVisible(true);
     existing->second->toFront(true);
+    scheduleCapture(existing->second->getContentComponent());
     return true;
   }
 
@@ -708,10 +738,6 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
   if (editor == nullptr)
     editor = new juce::GenericAudioProcessorEditor(*instance);
 
-  juce::PluginDescription desc;
-  instance->fillInPluginDescription(desc);
-  const juce::String identifier = desc.createIdentifierString();
-
   auto window = std::make_unique<EditorWindow>(title, editor, [this, blockId, onClose] {
     juce::MessageManager::callAsync([this, blockId, onClose] {
       closeEditor(blockId);
@@ -720,9 +746,11 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
     });
   });
   editorWindows_[blockId] = std::move(window);
-  if (identifier.isNotEmpty() && !hasThumbnail(identifier))
-    scheduleVst3ThumbnailCapture(
-        juce::Component::SafePointer<juce::Component>(editor), identifier, 5);
+
+  // The editor must belong to its visible window before asking JUCE to paint
+  // a component snapshot. VST3 editors can also take several message-loop
+  // turns to render their first frame, so the capture helper retries.
+  scheduleCapture(editor);
   juce::Logger::writeToLog("[VST3] Opened editor for '" + title + "'");
   return true;
 }
@@ -751,7 +779,8 @@ juce::Image resizeThumbnail(const juce::Image& src) {
 }  // namespace
 
 bool HostManager::hasThumbnail(const juce::String& identifier) const {
-  return getThumbnailFile(identifier).existsAsFile();
+  // A stale or truncated file must not suppress a new capture attempt.
+  return getThumbnail(identifier).isValid();
 }
 
 juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
@@ -761,60 +790,122 @@ juce::Image HostManager::getThumbnail(const juce::String& identifier) const {
   return juce::ImageCache::getFromFile(file);
 }
 
-void HostManager::saveThumbnail(const juce::String& identifier, const juce::Image& image) {
-  if (image.isNull() || image.getWidth() <= 0 || image.getHeight() <= 0)
-    return;
-  const juce::Image thumb = resizeThumbnail(image);
-  const juce::File dir = getThumbnailDir();
-  if (!dir.isDirectory())
-    dir.createDirectory();
-  const juce::File file = getThumbnailFile(identifier);
-  juce::FileOutputStream out(file);
-  if (out.openedOk()) {
-    juce::PNGImageFormat png;
-    png.writeImageToStream(thumb, out);
+bool HostManager::saveThumbnail(const juce::String& identifier, const juce::Image& image) {
+  if (image.isNull() || image.getWidth() <= 0 || image.getHeight() <= 0) {
+    juce::Logger::writeToLog("[VST3] Refusing to save an empty thumbnail for '" + identifier + "'");
+    return false;
   }
+
+  const juce::File dir = getThumbnailDir();
+  const auto dirResult = dir.createDirectory();
+  if (dirResult.failed() && !dir.isDirectory()) {
+    juce::Logger::writeToLog("[VST3] Could not create thumbnail directory '" +
+                             dir.getFullPathName() + "': " + dirResult.getErrorMessage());
+    return false;
+  }
+
+  const juce::File file = getThumbnailFile(identifier);
+  // Release any older cached version before replacing the file.
+  if (file.existsAsFile()) {
+    const auto previous = juce::ImageCache::getFromFile(file);
+    if (previous.isValid()) juce::ImageCache::release(previous);
+  }
+
+  const juce::Image thumb = resizeThumbnail(image);
+  juce::FileOutputStream out(file);
+  if (!out.openedOk()) {
+    juce::Logger::writeToLog("[VST3] Could not open thumbnail file for writing: " +
+                             file.getFullPathName());
+    return false;
+  }
+
+  juce::PNGImageFormat png;
+  const bool encoded = png.writeImageToStream(thumb, out);
+  out.flush();
+  const bool saved = encoded && !out.getStatus().failed() &&
+                     file.existsAsFile() && file.getSize() > 0;
+  if (!saved) {
+    juce::Logger::writeToLog("[VST3] Thumbnail write failed for '" + identifier +
+                             "' at '" + file.getFullPathName() + "'");
+    return false;
+  }
+
+  juce::Logger::writeToLog("[VST3] Thumbnail saved: " + file.getFullPathName() +
+                           " (" + juce::String(file.getSize()) + " bytes, " +
+                           juce::String(thumb.getWidth()) + "x" +
+                           juce::String(thumb.getHeight()) + ")");
+  return true;
+}
+
+int HostManager::clearAllThumbnails() {
+  const juce::File dir = getThumbnailDir();
+  if (!dir.isDirectory()) return 0;
+
+  juce::Array<juce::File> files;
+  dir.findChildFiles(files, juce::File::findFiles, false, "*.png");
+
+  int removed = 0;
+  for (const auto& file : files) {
+    const auto cached = juce::ImageCache::getFromFile(file);
+    if (cached.isValid()) juce::ImageCache::release(cached);
+    if (file.deleteFile()) ++removed;
+    else juce::Logger::writeToLog("[VST3] Could not delete cached thumbnail: " +
+                                  file.getFullPathName());
+  }
+
+  if (dir.getNumberOfChildFiles() == 0)
+    dir.deleteFile();
+  juce::Logger::writeToLog("[VST3] Cleared " + juce::String(removed) +
+                           " cached editor thumbnails from '" + dir.getFullPathName() + "'");
+  return removed;
 }
 
 namespace {
 void scheduleVst3ThumbnailCapture(
     juce::Component::SafePointer<juce::Component> editor,
     const juce::String& identifier, int attemptsRemaining) {
-  // Wait until the editor window is visible and has had time to paint.
-  // Some plug-in editors render asynchronously after their component is created.
-  juce::Timer::callAfterDelay(350, [editor, identifier, attemptsRemaining] {
-    if (editor == nullptr) return;
-    if (!editor->isShowing() || editor->getWidth() <= 0 || editor->getHeight() <= 0) {
+  // VST3 editors often render their first frame asynchronously. Do not gate
+  // capture on Component::isShowing(): some native plug-in views report false
+  // even though their parent document window is already visible. Snapshot
+  // painting works off-screen too, provided the editor has valid bounds.
+  constexpr int kCaptureDelayMs = 500;
+  juce::Timer::callAfterDelay(kCaptureDelayMs, [editor, identifier, attemptsRemaining] {
+    if (editor == nullptr) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture cancelled: editor was destroyed for '" +
+                               identifier + "'");
+      return;
+    }
+
+    const auto bounds = editor->getLocalBounds();
+    if (bounds.isEmpty()) {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture attempt had empty editor bounds for '" +
+                               identifier + "'");
       if (attemptsRemaining > 0)
         scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+      else
+        juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
       return;
     }
 
-    const auto snapshot = editor->createComponentSnapshot(editor->getLocalBounds());
-    bool hasVisibleContent = false;
-    if (!snapshot.isNull() && snapshot.getWidth() > 0 && snapshot.getHeight() > 0) {
-      const int width = snapshot.getWidth();
-      const int height = snapshot.getHeight();
-      const auto first = snapshot.getPixelAt(0, 0);
-      for (int y = 0; y < height && !hasVisibleContent; y += std::max(1, height / 12)) {
-        for (int x = 0; x < width; x += std::max(1, width / 12)) {
-          if (snapshot.getPixelAt(x, y) != first) {
-            hasVisibleContent = true;
-            break;
-          }
-        }
+    editor->repaint();
+    const auto snapshot = editor->createComponentSnapshot(bounds, true, 1.0f);
+    if (snapshot.isValid()) {
+      // Do not reject uniform-looking images here. Many plug-in interfaces
+      // use large flat panels, so sparse controls can be missed by a coarse
+      // pixel sampler and incorrectly classified as a blank capture.
+      if (HostManager::saveThumbnail(identifier, snapshot)) {
+        juce::Logger::writeToLog("[VST3] Captured editor thumbnail for '" + identifier + "'");
+        return;
       }
+    } else {
+      juce::Logger::writeToLog("[VST3] Editor snapshot was invalid for '" + identifier + "'");
     }
 
-    if (hasVisibleContent) {
-      HostManager::saveThumbnail(identifier, snapshot);
-      juce::Logger::writeToLog("[VST3] Captured editor thumbnail for '" + identifier + "'");
-      return;
-    }
-
-    // Retry blank/early snapshots briefly; stop immediately if the editor closes.
-    if (attemptsRemaining > 0)
+    if (attemptsRemaining > 0) {
       scheduleVst3ThumbnailCapture(editor, identifier, attemptsRemaining - 1);
+    } else {
+      juce::Logger::writeToLog("[VST3] Thumbnail capture exhausted retries for '" + identifier + "'");
+    }
   });
 }
 }  // namespace
