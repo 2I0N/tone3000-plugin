@@ -966,7 +966,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
        (staged != nullptr && !staged->engines.empty()
            ? " (" + juce::String(static_cast<int>(staged->engines.size())) +
                  " engines built ahead in " + juce::String(staged->buildMs) + " ms)"
-           : juce::String()));
+           : juce::String())));
 
   // A quick-slot recall is not a host/MIDI program change. Normal presets
   // continue to notify hosts exactly as before.
