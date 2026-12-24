@@ -193,6 +193,7 @@ private:
   std::vector<std::unique_ptr<Vst3Card>> vst3Cards_;
   int vst3PluginCount_ = 0;
   bool vst3ScanRunning_ = false;
+  juce::String vst3PluginListFingerprint_;
   void fetchVst3();
   void rebuildVst3Cards();
   void syncVst3ScanTimer();
