@@ -6,6 +6,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <vector>
 
 #if defined(_WIN32)
 #ifndef NOMINMAX
@@ -749,7 +750,7 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
     scheduleVst3ThumbnailCapture(
         juce::Component::SafePointer<juce::Component>(editor),
         juce::Component::SafePointer<juce::Component>(hostWindow), identifier,
-        18, {}, 0, 0, onCaptureComplete);
+        48, {}, 0, 0, onCaptureComplete);
   };
 
   auto existing = editorWindows_.find(blockId);
@@ -791,13 +792,13 @@ juce::File HostManager::getThumbnailDir() {
 
 juce::File HostManager::getThumbnailFile(const juce::String& identifier) {
   const juce::String hex = juce::String::toHexString(identifier.toUTF8(), identifier.getNumBytesAsUTF8());
-  return getThumbnailDir().getChildFile(hex + "-v2.png");
+  return getThumbnailDir().getChildFile(hex + "-v3.png");
 }
 
 namespace {
-juce::Image resizeThumbnail(const juce::Image& src) {
+juce::Image resizeThumbnail(const juce::Image& src, int maxDimension = 1440) {
   if (src.isNull()) return {};
-  constexpr int kMaxDim = 640;
+  const int kMaxDim = juce::jmax(1, maxDimension);
   const int w = src.getWidth();
   const int h = src.getHeight();
   if (w <= kMaxDim && h <= kMaxDim) return src;
@@ -814,7 +815,7 @@ int thumbnailDetailScore(const juce::Image& source) {
   // A valid PNG can still be an entirely black/transparent surface. Score
   // colour variety and local edges so an almost-empty host background does
   // not win over the actual on-screen native plug-in surface.
-  const auto image = resizeThumbnail(source);
+  const auto image = resizeThumbnail(source, 640);
   constexpr int kColourBins = 4096;
   std::array<int, kColourBins> bins{};
   int dominant = 0;
@@ -964,6 +965,31 @@ juce::Image captureWindowPixels(HWND hwnd, const RECT& windowRect, bool fromDesk
   return image;
 }
 
+struct NativeWindowCapture {
+  juce::Image image;
+  int detailScore{0};
+};
+
+NativeWindowCapture captureBestNativeWindowPixels(HWND hwnd, const RECT& windowRect) {
+  const auto printWindow = captureWindowPixels(hwnd, windowRect, false);
+  const auto desktop = captureWindowPixels(hwnd, windowRect, true);
+  const int printScore = thumbnailDetailScore(printWindow);
+  const int desktopScore = thumbnailDetailScore(desktop);
+
+  if (desktopScore > 0 && desktopScore >= printScore)
+    return {desktop, desktopScore};
+  if (printScore > 0)
+    return {printWindow, printScore};
+  return {};
+}
+
+BOOL CALLBACK collectNativeChildWindows(HWND child, LPARAM userData) {
+  auto* windows = reinterpret_cast<std::vector<HWND>*>(userData);
+  if (windows != nullptr && IsWindowVisible(child) && windows->size() < 64)
+    windows->push_back(child);
+  return windows == nullptr || windows->size() < 64 ? TRUE : FALSE;
+}
+
 juce::Image captureNativeEditor(juce::Component& editor,
                                 juce::Component& hostWindow,
                                 const juce::String& identifier) {
@@ -988,46 +1014,101 @@ juce::Image captureNativeEditor(juce::Component& editor,
       windowRect.left, windowRect.top,
       windowRect.right - windowRect.left,
       windowRect.bottom - windowRect.top);
-  const auto editorBounds = editor.getScreenBounds().translated(
+  const auto editorScreenBounds = editor.getScreenBounds();
+  const auto editorBounds = editorScreenBounds.translated(
       -nativeBounds.getX(), -nativeBounds.getY());
   const auto crop = editorBounds.getIntersection(nativeBounds.withPosition(0, 0));
-  if (crop.isEmpty()) {
+  const auto visibleEditorScreenBounds = editorScreenBounds.getIntersection(nativeBounds);
+  if (crop.isEmpty() || visibleEditorScreenBounds.isEmpty()) {
     juce::Logger::writeToLog("[VST3] Native thumbnail crop is empty for '" +
                              identifier + "'");
     return {};
   }
 
-  const auto printWindow = captureWindowPixels(hwnd, windowRect, false);
-  const auto desktop = captureWindowPixels(hwnd, windowRect, true);
-  const auto printContent = printWindow.isValid() ? printWindow.getClippedImage(crop)
-                                                   : juce::Image{};
-  const auto desktopContent = desktop.isValid() ? desktop.getClippedImage(crop)
-                                                 : juce::Image{};
-  const int printScore = thumbnailDetailScore(printContent);
-  const int desktopScore = thumbnailDetailScore(desktopContent);
+  const auto parentCapture = captureBestNativeWindowPixels(hwnd, windowRect);
+  const auto parentContent = parentCapture.image.isValid()
+                                 ? parentCapture.image.getClippedImage(crop)
+                                 : juce::Image{};
 
-  // PrintWindow can omit a custom/GPU child surface while still returning the
-  // JUCE host background. Prefer the actual DWM-composited pixels when they
-  // contain at least as much visible detail.
-  if (desktopScore > 0 && desktopScore >= printScore) {
-    juce::Logger::writeToLog(
-        "[VST3] Captured native editor surface with desktop BitBlt for '" + identifier +
-        "' (PrintWindow score=" + juce::String(printScore) +
-        ", desktop score=" + juce::String(desktopScore) + ")");
-    return desktopContent;
+  juce::Image combined;
+  if (parentContent.isValid()) {
+    combined = parentContent;
+  } else {
+    combined = juce::Image(juce::Image::RGB,
+                           visibleEditorScreenBounds.getWidth(),
+                           visibleEditorScreenBounds.getHeight(), true);
+    juce::Graphics graphics(combined);
+    graphics.fillAll(juce::Colour(0xff141416));
   }
 
-  if (printScore > 0) {
-    juce::Logger::writeToLog(
-        "[VST3] Captured native editor surface with PrintWindow for '" + identifier +
-        "' (score=" + juce::String(printScore) + ")");
-    return printContent;
+  // A few VST3 editors render their controls into separate native child HWNDs.
+  // A screenshot of only the JUCE host window can omit those surfaces even
+  // though the editor looks correct on screen. Capture visible descendants
+  // individually and composite them over the parent in reverse Z-order.
+  std::vector<HWND> childWindows;
+  EnumChildWindows(hwnd, collectNativeChildWindows,
+                   reinterpret_cast<LPARAM>(&childWindows));
+
+  int childSurfacesUsed = 0;
+  for (auto childIt = childWindows.rbegin(); childIt != childWindows.rend(); ++childIt) {
+    const HWND child = *childIt;
+    if (child == nullptr || !IsWindow(child) || !IsWindowVisible(child) || IsIconic(child))
+      continue;
+
+    RECT childRect{};
+    if (!GetWindowRect(child, &childRect))
+      continue;
+
+    const int childWidth = childRect.right - childRect.left;
+    const int childHeight = childRect.bottom - childRect.top;
+    if (childWidth < 16 || childHeight < 16 || childWidth > 4096 || childHeight > 4096)
+      continue;
+
+    const auto childBounds = juce::Rectangle<int>(
+        childRect.left, childRect.top, childWidth, childHeight);
+    const auto overlap = childBounds.getIntersection(visibleEditorScreenBounds);
+    if (overlap.isEmpty())
+      continue;
+
+    const auto childCapture = captureBestNativeWindowPixels(child, childRect);
+    if (childCapture.detailScore <= 0 || childCapture.image.isNull())
+      continue;
+
+    const auto sourceCrop = overlap.translated(
+        -childBounds.getX(), -childBounds.getY());
+    const auto childContent = childCapture.image.getClippedImage(sourceCrop);
+    if (childContent.isNull())
+      continue;
+
+    const auto destination = overlap.translated(
+        -visibleEditorScreenBounds.getX(), -visibleEditorScreenBounds.getY());
+    juce::Graphics graphics(combined);
+    graphics.drawImageAt(childContent, destination.getX(), destination.getY());
+    ++childSurfacesUsed;
   }
+
+  const int combinedScore = thumbnailDetailScore(combined);
+  juce::Logger::writeToLog(
+      "[VST3] Native capture summary for '" + identifier +
+      "': parent score=" + juce::String(parentCapture.detailScore) +
+      ", visible child HWNDs=" + juce::String(static_cast<int>(childWindows.size())) +
+      ", child surfaces used=" + juce::String(childSurfacesUsed) +
+      ", combined score=" + juce::String(combinedScore));
+
+  if (combinedScore > 0 &&
+      (parentCapture.detailScore == 0 ||
+       (childSurfacesUsed > 0 && combinedScore >= parentCapture.detailScore))) {
+    juce::Logger::writeToLog(
+        "[VST3] Captured native editor surface with child-window composition for '" +
+        identifier + "'");
+    return combined;
+  }
+
+  if (parentCapture.detailScore > 0 && parentContent.isValid())
+    return parentContent;
 
   juce::Logger::writeToLog(
-      "[VST3] Native capture contained no usable editor detail for '" + identifier +
-      "' (PrintWindow score=" + juce::String(printScore) +
-      ", desktop score=" + juce::String(desktopScore) + ")");
+      "[VST3] Native capture contained no usable editor detail for '" + identifier + "'");
   return {};
 }
 #endif
