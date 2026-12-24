@@ -7,6 +7,7 @@
 #include "core/Fonts.h"
 #include "core/Paint.h"
 #include "core/Theme.h"
+#include "widgets/Accessible.h"
 #include "widgets/Clickable.h"
 #include "widgets/ContextMenu.h"
 
