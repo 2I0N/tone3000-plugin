@@ -685,10 +685,9 @@ void ToneBrowser::fetchVst3() {
 void ToneBrowser::syncVst3ScanTimer() {
   const auto scanState = services_.backend.getVst3ScanState();
   vst3ScanRunning_ = scanState.isObject() && static_cast<bool>(scanState["scanning"]);
-  if (vst3ScanRunning_)
-    startTimer(500);
-  else
-    stopTimer();
+  // Keep polling while the VST3 category is active. Settings can start a
+  // scan while the browser is mounted underneath the Settings takeover.
+  startTimer(500);
 }
 
 void ToneBrowser::timerCallback() {
