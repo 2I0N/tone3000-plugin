@@ -1,0 +1,114 @@
+# Focused Windows CI for the native Windows build and automated tests.
+# The release workflow remains manual and continues to own packaging/signing.
+name: Windows CI
+
+on:
+  push:
+    branches:
+      - codex/vst3-ui-fixes
+  pull_request:
+    branches:
+      - feat/windows-vst3-hosting
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: windows-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BUILD_TYPE: Release
+  SCCACHE_GHA_ENABLED: "true"
+
+jobs:
+  build-and-test:
+    name: MSVC x64 build and tests
+    runs-on: windows-latest
+    timeout-minutes: 90
+
+    steps:
+      - name: Checkout (including submodules)
+        uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: Set up MSVC x64
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Set up sccache
+        uses: mozilla-actions/sccache-action@v0.0.11
+
+      - name: Cache CPM dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            libs/juce
+            libs/googletest
+            libs/clap-juce-extensions
+          key: cpm-deps-windows-${{ hashFiles('CMakeLists.txt', 'plugin/CMakeLists.txt') }}
+
+      # ASIO is not vendored because Steinberg's SDK is not redistributable.
+      # This mirrors the Windows setup used by the existing release workflow.
+      - name: Download ASIO SDK
+        shell: pwsh
+        run: |
+          $archive = Join-Path $env:RUNNER_TEMP "asiosdk.zip"
+          $destination = Join-Path $env:RUNNER_TEMP "asiosdk"
+          curl.exe --fail --location --silent --show-error --output $archive https://www.steinberg.net/asiosdk
+          if ($LASTEXITCODE -ne 0) {
+            throw "ASIO SDK download failed."
+          }
+
+          Expand-Archive -Path $archive -DestinationPath $destination -Force
+          $header = Get-ChildItem -Path $destination -Filter "iasiodrv.h" -Recurse |
+            Select-Object -First 1
+          if (-not $header) {
+            throw "ASIO SDK layout unexpected: iasiodrv.h was not found."
+          }
+
+          $sdk = Split-Path (Split-Path $header.FullName -Parent) -Parent
+          $sdk = $sdk.Replace('\', '/')
+          "ASIO_SDK_PATH=$sdk" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          Write-Host "ASIO SDK extracted to $sdk"
+
+      - name: Configure CMake with Ninja
+        shell: bash
+        run: |
+          cmake -B build -S . -G Ninja \
+            -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
+            -DBUILD_AAX=ON \
+            -DT3K_BUILD_UI_TESTBED=ON \
+            -DASIO_SDK_PATH="$ASIO_SDK_PATH" \
+            -DCMAKE_C_COMPILER_LAUNCHER=sccache \
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache
+
+      - name: Build all targets
+        shell: pwsh
+        run: cmake --build build --config $env:BUILD_TYPE --parallel 2
+
+      - name: Run DSP and processor tests
+        shell: pwsh
+        run: ctest --test-dir build/test --output-on-failure
+
+      - name: Run UI self-tests
+        shell: pwsh
+        run: ctest --test-dir build/plugin/ui/testbed --output-on-failure
+
+      - name: Show compiler cache statistics
+        if: always()
+        shell: pwsh
+        run: sccache --show-stats
+
+      - name: Upload CTest logs
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: windows-ctest-logs
+          path: |
+            build/test/Testing/Temporary/LastTest.log
+            build/plugin/ui/testbed/Testing/Temporary/LastTest.log
+          if-no-files-found: warn
