@@ -201,12 +201,16 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
 }
 
 void TONE3000Processor::refreshQuickSlotActiveRevision() {
+  if (!quickSlotBaselineRefreshPending)
+    return;
+
   if (validQuickSlot(activeQuickSlot) &&
       pendingParamBumpAt.load(std::memory_order_relaxed) == 0 &&
       quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
                                   chainBranch.active)) {
     quickSlotActiveRevision = chainRevision.load(std::memory_order_relaxed);
     quickSlotActiveRevisionValid = true;
+    quickSlotBaselineRefreshPending = false;
   } else {
     quickSlotActiveRevisionValid = false;
   }
@@ -317,6 +321,7 @@ void TONE3000Processor::setActivePreset(const juce::String& id, const juce::Stri
   activePresetName = name;
   activeQuickSlot = 0;
   quickSlotActiveRevisionValid = false;
+  quickSlotBaselineRefreshPending = false;
   bumpChainRevision();
 }
 
@@ -472,6 +477,7 @@ bool TONE3000Processor::storeQuickSlot(int oneBasedSlot) {
     activeQuickSlot = oneBasedSlot;
     bumpChainRevision();
     quickSlotActiveRevisionValid = false;
+    quickSlotBaselineRefreshPending = true;
     if (chainRevision.load(std::memory_order_relaxed) == snapshotRevision + 1 &&
         pendingParamBumpAt.load(std::memory_order_relaxed) == 0)
       refreshQuickSlotActiveRevision();
@@ -521,6 +527,7 @@ bool TONE3000Processor::clearQuickSlot(int oneBasedSlot) {
     if (activeQuickSlot == oneBasedSlot) {
       activeQuickSlot = 0;
       quickSlotActiveRevisionValid = false;
+      quickSlotBaselineRefreshPending = false;
     }
     bumpChainRevision();
   }
@@ -800,6 +807,7 @@ int TONE3000Processor::supersedeStagedPreset() {
   juce::ScopedLock lock(chainMutex);
   pendingPresetId.clear();
   pendingQuickSlot = 0;
+  quickSlotBaselineRefreshPending = false;
   return presetStageGeneration.fetch_add(1) + 1;
 }
 
@@ -935,6 +943,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
       activeQuickSlot = 0;
     }
     quickSlotActiveRevisionValid = false;
+    quickSlotBaselineRefreshPending = false;
     pendingPresetId.clear();
     pendingQuickSlot = 0;
   }
@@ -943,6 +952,10 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   // Under the mute, after the splice: the outgoing rig never plays with the
   // incoming rig's settings.
   applyPresetParameters(preset.getChildWithName("Params"));
+  {
+    juce::ScopedLock lock(chainMutex);
+    quickSlotBaselineRefreshPending = quickSlotIndex > 0;
+  }
 
   const auto loadedName = quickSlotIndex > 0
       ? "Quick Slot " + juce::String(quickSlotIndex) + " (" + preset.getProperty("name").toString() + ")"
@@ -1082,6 +1095,7 @@ bool TONE3000Processor::resetToDefault() {
     activePresetName.clear();
     activeQuickSlot = 0;
     quickSlotActiveRevisionValid = false;
+    quickSlotBaselineRefreshPending = false;
     pendingQuickSlot = 0;
   }
   retired.clear();

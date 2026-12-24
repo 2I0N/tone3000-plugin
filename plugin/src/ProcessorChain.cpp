@@ -2460,6 +2460,8 @@ bool TONE3000Processor::reloadVst3Plugin(const std::string& blockId) {
     block->vst3StateDirty.store(false, std::memory_order_relaxed);
     refreshVst3LatencyCompensation();
     bumpChainRevision();
+    if (quickSlotBaselineRefreshPending)
+      refreshQuickSlotActiveRevision();
   }
 
   oldListener.reset();
@@ -2509,6 +2511,8 @@ bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
     if (ChainBlock* block = findBlockById(blockId)) {
       block->vst3EditorOpen.store(false);
       bumpChainRevision();
+      if (quickSlotBaselineRefreshPending)
+        refreshQuickSlotActiveRevision();
     }
   }
   return closed;
@@ -2532,8 +2536,11 @@ void TONE3000Processor::closeAllVst3Editors() {
           stateChanged = true;
       }
     }
-    if (stateChanged)
+    if (stateChanged) {
       bumpChainRevision();
+      if (quickSlotBaselineRefreshPending)
+        refreshQuickSlotActiveRevision();
+    }
   }
 }
 

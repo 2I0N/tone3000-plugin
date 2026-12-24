@@ -1632,5 +1632,11 @@ void TONE3000Processor::applyPreparedModelToChainBlock(ChainBlock& block, ChainB
     block.wetFadeGain.reset(chainSampleRate(), kWetFadeSeconds);
     block.wetFadeGain.setCurrentAndTargetValue(0.0f);
   }
+
+  // A quick-slot restore may still be waiting on another model when the
+  // release waiter's stall cap expires. Retry the baseline check at each
+  // successful install; it passes only after the final block is ready.
+  if (quickSlotBaselineRefreshPending)
+    refreshQuickSlotActiveRevision();
 }
 

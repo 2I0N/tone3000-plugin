@@ -432,6 +432,7 @@ void TONE3000Processor::setStateInformation(const void* data, int sizeInBytes) {
     activeQuickSlot = juce::jlimit(
         0, kQuickSlotCount, static_cast<int>(state.getProperty("activeQuickSlot", 0)));
     quickSlotActiveRevisionValid = false;
+    quickSlotBaselineRefreshPending = false;
     pendingQuickSlot = 0;
     // A project/state load replaces the whole session; undoing across it
     // would resurrect chains the user never saw in this session.

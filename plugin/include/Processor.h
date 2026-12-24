@@ -1120,6 +1120,9 @@ private:
   // A parked copy is valid only while this revision remains unchanged.
   juce::uint32 quickSlotActiveRevision{0};
   bool quickSlotActiveRevisionValid{false};
+  // Set only by a quick-slot load/store; generic undo/redo restores must not
+  // establish a new baseline for a slot whose saved file they did not load.
+  bool quickSlotBaselineRefreshPending{false};
 
   // Host program API internals (ProcessorPresets.cpp). The count is a hard
   // constant: JUCE's VST3 wrapper sizes its program parameter once at
