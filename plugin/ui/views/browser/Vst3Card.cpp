@@ -8,12 +8,26 @@
 
 namespace t3k::ui {
 
-Vst3Card::Vst3Card(const PluginData& plugin)
-    : Clickable(plugin.name), plugin_(plugin) {
+namespace {
+const juce::String kDotSeparator = juce::String::fromUTF8(" \xC2\xB7 ");
+}
+
+Vst3Card::Vst3Card(ImageLoader& images, const PluginData& plugin)
+    : Clickable(plugin.name), plugin_(plugin), image_(images) {
   setMouseCursor(juce::MouseCursor::PointingHandCursor);
   setDescription(plugin_.manufacturer.isNotEmpty()
                      ? "VST3 effect by " + plugin_.manufacturer
                      : "VST3 effect");
+
+  image_.setCornerRadius(kImageCorner);
+  image_.setCachedImage(plugin_.thumbnail, "vst3");
+  addAndMakeVisible(image_);
+
+  // Use the same format chip as the catalog cards instead of drawing a
+  // separate one-off VST3 label.
+  badge_.setFormat("VST3", false);
+  addAndMakeVisible(badge_);
+
   onClick = [this] {
     if (!disabled_ && !loading_ && onClickAction) onClickAction();
   };
@@ -23,7 +37,7 @@ Vst3Card::~Vst3Card() = default;
 
 juce::String Vst3Card::categoryLabel() const {
   const auto leaf = plugin_.category.fromLastOccurrenceOf("|", false, false).trim();
-  return leaf.isNotEmpty() ? leaf : "Audio effect";
+  return leaf.isNotEmpty() ? leaf : "Audio Effect";
 }
 
 juce::String Vst3Card::manufacturerInitials() const {
@@ -46,7 +60,8 @@ void Vst3Card::measure(int width) {
   title_ = std::make_unique<TextFlow>(Fonts::sans(kTitlePx, true), kTitleLine,
                                       plugin_.name, columnWidth);
   const float titleHeight = title_->clampedHeight(kTitleLines);
-  const float categoryHeight = static_cast<float>(Fonts::normalLineHeight(kMetaPx));
+  const float categoryHeight = static_cast<float>(
+      std::max(Fonts::normalLineHeight(kBodyPx), badge_.isVisible() ? badge_.getHeight() : 0));
   columnHeight_ = categoryHeight + kRowGap + titleHeight + kRowGap + kAvatar;
 }
 
@@ -81,14 +96,13 @@ void Vst3Card::resized() {
                                : static_cast<float>(getHeight())) -
                           2.0f * kPad;
 
-  imageBox_ = {static_cast<float>(kPad),
-               static_cast<float>(kPad) + juce::roundToInt((rowHeight - kImage) / 2.0f),
-               static_cast<float>(kImage), static_cast<float>(kImage)};
-  starBounds_ = juce::Rectangle<int>(juce::roundToInt(imageBox_.getRight()) - 28,
-                                     juce::roundToInt(imageBox_.getY()) + 4, 24, 24);
+  const int imageY = kPad + juce::roundToInt((rowHeight - kImage) / 2.0f);
+  image_.setBounds(kPad, imageY, kImage, kImage);
+  starBounds_ = juce::Rectangle<int>(kPad + kImage - 28, imageY + 4, 24, 24);
 
   float y = static_cast<float>(kPad) + (rowHeight - columnHeight_) / 2.0f;
-  const float categoryHeight = static_cast<float>(Fonts::normalLineHeight(kMetaPx));
+  const float categoryHeight = static_cast<float>(
+      std::max(Fonts::normalLineHeight(kBodyPx), badge_.isVisible() ? badge_.getHeight() : 0));
   const float titleHeight = title_->clampedHeight(kTitleLines);
 
   categoryRow_ = {x, y, columnWidth, categoryHeight};
@@ -96,95 +110,86 @@ void Vst3Card::resized() {
   titleBox_ = {x, y, columnWidth, titleHeight};
   y += titleHeight + kRowGap;
   manufacturerRow_ = {x, y, columnWidth, static_cast<float>(kAvatar)};
+
+  // Match ToneCard's category/badge packing: the category text yields first;
+  // the format badge retains its natural width.
+  const auto label = categoryLabel();
+  const float labelWidth = label.isEmpty() ? 0.0f : Fonts::width(Fonts::sans(kBodyPx), label);
+  const float labelMax = categoryRow_.getWidth() -
+                         (badge_.isVisible() ? badge_.getWidth() + kBadgeGap : 0.0f);
+  const float badgeX = categoryRow_.getX() +
+                       (label.isEmpty() ? 0.0f : std::min(labelWidth, labelMax) + kBadgeGap);
+  badge_.setTopLeftPosition(juce::roundToInt(badgeX),
+                            juce::roundToInt(categoryRow_.getY() +
+                                             (categoryRow_.getHeight() - badge_.getHeight()) / 2.0f));
 }
 
-void Vst3Card::paintButton(juce::Graphics& g, bool highlighted, bool down) {
-  const auto bounds = getLocalBounds().toFloat();
-  paint::fill(g, bounds, kCorner, theme::kSurface);
-  paint::border(g, bounds, kCorner,
-                highlighted ? theme::kWhite.withAlpha(0.3f) : theme::kBorder,
-                1.0f);
-
-  // The artwork area matches the regular tone cards. Cached plugin artwork
-  // is preferred; a restrained monogram is the deterministic fallback.
-  paint::fill(g, imageBox_, 8.0f, theme::kSurfaceRaised);
-  if (plugin_.hasThumbnail && plugin_.thumbnail.isValid()) {
-    g.drawImageWithin(plugin_.thumbnail,
-                      juce::roundToInt(imageBox_.getX()),
-                      juce::roundToInt(imageBox_.getY()),
-                      juce::roundToInt(imageBox_.getWidth()),
-                      juce::roundToInt(imageBox_.getHeight()),
-                      juce::RectanglePlacement::centred);
-  } else {
-    g.setColour(theme::kWhite);
-    g.setFont(Fonts::mono(26.0f, true));
-    g.drawText(manufacturerInitials(), imageBox_.toNearestInt(),
-               juce::Justification::centred, true);
-  }
-
-  // The favorite control stays in the same corner of the artwork as before.
-  const auto star = starBounds_.toFloat();
-  g.setColour(theme::kBlack.withAlpha(0.58f));
-  g.fillEllipse(star);
-  Icons::draw(g, Icon::Bookmark, star.reduced(5.0f),
-              plugin_.isFavorite ? juce::Colours::gold : theme::kWhite);
+void Vst3Card::paintButton(juce::Graphics& g, bool, bool) {
+  // Same surface and corner treatment as ToneCard. Artwork is a ToneImage
+  // child, so cached captures and fallback artwork use the same renderer too.
+  paint::fill(g, getLocalBounds().toFloat(), kCorner, theme::kSurface);
 
   const auto bodyFont = Fonts::sans(kBodyPx);
   const float bodyLine = static_cast<float>(Fonts::normalLineHeight(bodyFont));
 
-  // Category at the top, like the gear label on a regular capture card.
-  paint::cssLine(g, categoryLabel(), categoryRow_.getX(), categoryRow_.getY(),
-                 categoryRow_.getHeight(), categoryRow_.getWidth(), bodyFont,
-                 theme::kMuted);
-  const auto format = Fonts::mono(kMetaPx, true);
-  const auto formatWidth = Fonts::width(format, "VST3");
-  paint::cssLine(g, "VST3", categoryRow_.getRight() - formatWidth,
-                 categoryRow_.getY(), categoryRow_.getHeight(), formatWidth + 1,
-                 format, theme::kGray);
+  paint::cssLine(g, categoryLabel(), categoryRow_.getX(),
+                 categoryRow_.getY() + (categoryRow_.getHeight() - bodyLine) / 2.0f,
+                 bodyLine, categoryRow_.getWidth() -
+                               (badge_.isVisible() ? badge_.getWidth() + kBadgeGap : 0.0f),
+                 bodyFont, theme::kMuted);
 
   if (title_)
     title_->draw(g, titleBox_.getTopLeft(), theme::kWhite, kTitleLines, true);
 
-  // Manufacturer row: a small monogram in place of a creator portrait. The
-  // version is metadata, not a fabricated download/time counter.
+  // The manufacturer occupies the exact same 22px avatar row as a capture's
+  // creator. A monogram is used because plugin vendors do not provide
+  // TONE3000 creator-avatar URLs.
   const auto avatar = juce::Rectangle<float>(
       manufacturerRow_.getX(), manufacturerRow_.getY(), kAvatar, kAvatar);
   g.setColour(theme::kSurfaceRaised);
   g.fillEllipse(avatar);
-  g.setColour(theme::kGray);
+  g.setColour(theme::kMuted);
   g.setFont(Fonts::mono(9.0f, true));
   g.drawText(manufacturerInitials(), avatar.toNearestInt(),
              juce::Justification::centred, true);
 
-  const float textX = avatar.getRight() + kAvatarGap;
-  const auto versionText = plugin_.version.isNotEmpty()
-                               ? "v" + plugin_.version
-                               : juce::String();
-  const float versionWidth = versionText.isNotEmpty()
-                                 ? Fonts::width(bodyFont, versionText)
-                                 : 0.0f;
-  const float versionGap = versionText.isNotEmpty() ? 8.0f : 0.0f;
-  const float manufacturerWidth = std::max(
-      0.0f, manufacturerRow_.getRight() - textX - versionWidth - versionGap);
-  paint::cssLine(g, plugin_.manufacturer.isNotEmpty() ? plugin_.manufacturer : "Unknown manufacturer",
-                 textX, manufacturerRow_.getY() + (manufacturerRow_.getHeight() - bodyLine) / 2.0f,
-                 bodyLine, manufacturerWidth, bodyFont, theme::kMuted);
-  if (versionText.isNotEmpty()) {
-    paint::cssLine(g, versionText,
-                   manufacturerRow_.getRight() - versionWidth,
-                   manufacturerRow_.getY() + (manufacturerRow_.getHeight() - bodyLine) / 2.0f,
-                   bodyLine, versionWidth + 1.0f, bodyFont, theme::kGray);
+  const float lineTop = manufacturerRow_.getY() +
+                        (manufacturerRow_.getHeight() - bodyLine) / 2.0f;
+  float x = avatar.getRight() + kCreatorGap;
+  const auto manufacturer = plugin_.manufacturer.isNotEmpty()
+                                ? plugin_.manufacturer
+                                : juce::String("Unknown manufacturer");
+  const auto version = plugin_.version.isNotEmpty()
+                           ? "v" + plugin_.version
+                           : juce::String();
+  const float versionWidth = version.isNotEmpty() ? Fonts::width(bodyFont, version) : 0.0f;
+  const float separatorWidth = version.isNotEmpty() ? Fonts::width(bodyFont, kDotSeparator) : 0.0f;
+  const float nameMax = std::max(0.0f, manufacturerRow_.getRight() - x -
+                                            versionWidth - separatorWidth -
+                                            (version.isNotEmpty() ? kCreatorGap : 0));
+  x += paint::cssLine(g, manufacturer, x, lineTop, bodyLine, nameMax,
+                      bodyFont, theme::kMuted);
+  if (version.isNotEmpty()) {
+    x += paint::cssLine(g, kDotSeparator, x, lineTop, bodyLine, separatorWidth + 1,
+                        bodyFont, theme::kMuted);
+    paint::cssLine(g, version, x, lineTop, bodyLine, versionWidth + 1,
+                   bodyFont, theme::kGray);
   }
+
+  // Keep the favorite affordance, but let the actual bookmark glyph carry
+  // the state instead of a large bright chip.
+  const auto star = starBounds_.toFloat();
+  g.setColour(theme::kBlack.withAlpha(0.42f));
+  g.fillEllipse(star);
+  Icons::draw(g, Icon::Bookmark, star.reduced(5.0f),
+              plugin_.isFavorite ? juce::Colours::gold : theme::kWhite.withAlpha(0.8f));
 
   if (loading_) {
     g.setColour(theme::kBlack.withAlpha(0.6f));
-    g.fillRoundedRectangle(bounds, kCorner);
+    g.fillRoundedRectangle(getLocalBounds().toFloat(), kCorner);
     g.setColour(theme::kWhite);
     g.setFont(Fonts::sans(14.0f, true));
-    g.drawText("Loading...", bounds, juce::Justification::centred, true);
-  } else if (down) {
-    g.setColour(theme::kBlack.withAlpha(0.08f));
-    g.fillRoundedRectangle(bounds, kCorner);
+    g.drawText("Loading...", getLocalBounds(), juce::Justification::centred, true);
   }
 }
 
