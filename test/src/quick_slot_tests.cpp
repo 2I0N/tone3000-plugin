@@ -70,7 +70,7 @@ TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
   ASSERT_NE(slots, nullptr);
   ASSERT_EQ(slots->size(), 4);
   EXPECT_TRUE(static_cast<bool>((*slots)[0].getProperty("stored", false)));
-  EXPECT_EQ((*slots)[0].getProperty("name").toString(), juce::String("Quick Slot 1"));
+  EXPECT_EQ((*slots)[0].getProperty("name", juce::var()).toString(), juce::String("Quick Slot 1"));
 
   // Quick slots must not become normal presets or MIDI/host programs.
   const auto presetState = processor.getPresetList();
