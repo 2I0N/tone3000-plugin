@@ -587,6 +587,12 @@ public:
     hostProgramInfoCache.clear();
   }
 
+  // Re-root quick slots in tests so they never read or write the user's
+  // machine-wide app-data folder. Message thread only, before slot calls.
+  void setQuickSlotStoreForTesting(const juce::File& directory) {
+    quickSlotsDirForTesting = directory;
+  }
+
   // Tuner: enabled by the UI while the tuner screen is visible. Reads the raw
   // (pre-gain, pre-gate) input so gating never starves the pitch detector.
   // Closing the tuner also clears the mute, so the output can't stay silenced
@@ -643,6 +649,13 @@ public:
 private:
   // One lane of blocks. `lanes` (declared below) holds one per ChainSide.
   using Lane = std::vector<std::unique_ptr<ChainBlock>>;
+
+  // Quick-slot files use the machine app-data folder in production. Tests can
+  // supply a private directory without changing the app-data resolver.
+  juce::File quickSlotsDirForTesting;
+  juce::File quickSlotsDirectory() const;
+  juce::File quickSlotFile(int slot) const;
+  juce::File quickSlotMetadataFile(int slot) const;
 
   // Helper methods
   // Attenuation-only unit-energy gain for an IR file, matched to what the

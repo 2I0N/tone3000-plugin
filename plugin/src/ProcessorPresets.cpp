@@ -26,17 +26,6 @@ void lowerStageThreadPriority() {
 #endif
 }
 
-juce::File quickSlotsDirectory() {
-  return t3k::appdata::root().getChildFile("QuickSlots");
-}
-
-juce::File quickSlotFile(int slot) {
-  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".t3kquick");
-}
-
-juce::File quickSlotMetadataFile(int slot) {
-  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".json");
-}
 
 bool validQuickSlot(int slot) {
   return slot >= 1 && slot <= TONE3000Processor::kQuickSlotCount;
@@ -99,6 +88,20 @@ juce::var TONE3000Processor::getPresetList() const {
   return root.get();
 }
 
+
+juce::File TONE3000Processor::quickSlotsDirectory() const {
+  return quickSlotsDirForTesting != juce::File()
+             ? quickSlotsDirForTesting
+             : t3k::appdata::root().getChildFile("QuickSlots");
+}
+
+juce::File TONE3000Processor::quickSlotFile(int slot) const {
+  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".t3kquick");
+}
+
+juce::File TONE3000Processor::quickSlotMetadataFile(int slot) const {
+  return quickSlotsDirectory().getChildFile("slot-" + juce::String(slot) + ".json");
+}
 
 // #############################
 // QUICK TONE SLOTS

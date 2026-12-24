@@ -1,0 +1,146 @@
+// Quick tone slot tests
+//
+// Quick slots are machine-local snapshots, separate from the normal preset
+// list. These tests re-root their files into a temporary directory, then
+// exercise the real processor serialization and restore paths.
+#include "Processor.h"
+#include "chain_test_helpers.h"
+
+#include <gtest/gtest.h>
+
+namespace {
+
+struct TempQuickSlotDir {
+  TempQuickSlotDir()
+      : dir(juce::File::getSpecialLocation(juce::File::tempDirectory)
+                .getChildFile("t3k-quick-slot-tests-" + juce::Uuid().toString())),
+        presets(dir.getChildFile("Presets")),
+        slots(dir.getChildFile("QuickSlots")) {
+    dir.createDirectory();
+    presets.createDirectory();
+    slots.createDirectory();
+  }
+
+  ~TempQuickSlotDir() { dir.deleteRecursively(); }
+
+  juce::File dir;
+  juce::File presets;
+  juce::File slots;
+};
+
+juce::ValueTree makeQuickSlotRig(const juce::String& suffix, int seed) {
+  juce::ValueTree snapshot("ChainSnapshot");
+  juce::ValueTree lane("ChainBlocks");
+  lane.appendChild(makeNamBlockTree("amp-" + suffix, seed, seed * 100,
+                                    "a2-amp-test.nam"),
+                   nullptr);
+  lane.appendChild(makeIrBlockTree("cab-" + suffix, seed + 1, seed * 100 + 1,
+                                   "cab-ir-test.wav"),
+                   nullptr);
+  snapshot.appendChild(lane, nullptr);
+  return snapshot;
+}
+
+void configureTestProcessor(ChainTestProcessor& processor, const TempQuickSlotDir& paths) {
+  processor.setPresetStoreForTesting(paths.presets);
+  processor.setQuickSlotStoreForTesting(paths.slots);
+  processor.setPlayConfigDetails(2, 2, kFs, 256);
+  processor.prepareToPlay(kFs, 256);
+}
+
+TEST(QuickSlotTest, StoresAndRecallsCompleteRigAndFaceplateParameters) {
+  TempQuickSlotDir paths;
+  ChainTestProcessor processor;
+  configureTestProcessor(processor, paths);
+
+  processor.restoreFromTree(makeQuickSlotRig("original", 1));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+
+  auto* bass = processor.parameters.getParameter("toneBass");
+  ASSERT_NE(bass, nullptr);
+  bass->setValueNotifyingHost(0.73f);
+  const float savedBass = bass->getValue();
+
+  ASSERT_TRUE(processor.storeQuickSlot(1));
+  const auto savedState = processor.getQuickSlotState();
+  EXPECT_EQ(static_cast<int>(savedState.getProperty("active", 0)), 1);
+
+  const auto* slots = savedState.getProperty("slots", juce::var()).getArray();
+  ASSERT_NE(slots, nullptr);
+  ASSERT_EQ(slots->size(), 4);
+  EXPECT_TRUE(static_cast<bool>((*slots)[0].getProperty("stored", false)));
+  EXPECT_EQ((*slots)[0].getProperty("name").toString(), juce::String("Quick Slot 1"));
+
+  // Quick slots must not become normal presets or MIDI/host programs.
+  const auto presetState = processor.getPresetList();
+  const auto* presets = presetState.getProperty("presets", juce::var()).getArray();
+  ASSERT_NE(presets, nullptr);
+  EXPECT_TRUE(presets->isEmpty());
+
+  // Replace the live chain and alter the parameter; recall must restore both.
+  processor.restoreFromTree(makeQuickSlotRig("other", 3));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  bass->setValueNotifyingHost(0.21f);
+  EXPECT_EQ(laneOf(processor.getChainState(-1), "chain").front(), "amp-other");
+
+  ASSERT_TRUE(processor.loadQuickSlot(1));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+
+  const auto restoredLane = laneOf(processor.getChainState(-1), "chain");
+  ASSERT_FALSE(restoredLane.empty());
+  EXPECT_EQ(restoredLane.front(), "amp-original");
+  EXPECT_NEAR(bass->getValue(), savedBass, 1.0e-4f);
+  EXPECT_EQ(static_cast<int>(processor.getQuickSlotState().getProperty("active", 0)), 1);
+}
+
+TEST(QuickSlotTest, EmptyInvalidAndCorruptSlotsFailWithoutChangingTheRig) {
+  TempQuickSlotDir paths;
+  ChainTestProcessor processor;
+  configureTestProcessor(processor, paths);
+
+  processor.restoreFromTree(makeQuickSlotRig("live", 5));
+  ASSERT_TRUE(waitForChainLoaded(processor));
+  const auto before = laneOf(processor.getChainState(-1), "chain");
+
+  EXPECT_FALSE(processor.loadQuickSlot(1));
+  EXPECT_FALSE(processor.storeQuickSlot(0));
+  EXPECT_FALSE(processor.loadQuickSlot(5));
+
+  const auto corrupt = paths.slots.getChildFile("slot-2.t3kquick");
+  ASSERT_TRUE(corrupt.replaceWithText("not a TONE3000 quick-slot tree"));
+  EXPECT_FALSE(processor.loadQuickSlot(2));
+  EXPECT_EQ(laneOf(processor.getChainState(-1), "chain"), before);
+
+  EXPECT_TRUE(processor.clearQuickSlot(2));
+  EXPECT_FALSE(corrupt.existsAsFile());
+}
+
+TEST(QuickSlotTest, FourSlotsPersistIndependentlyAndCanBeCleared) {
+  TempQuickSlotDir paths;
+  ChainTestProcessor processor;
+  configureTestProcessor(processor, paths);
+
+  for (int slot = 1; slot <= TONE3000Processor::kQuickSlotCount; ++slot) {
+    processor.restoreFromTree(makeQuickSlotRig("slot-" + juce::String(slot), slot * 2));
+    ASSERT_TRUE(waitForChainLoaded(processor));
+    ASSERT_TRUE(processor.storeQuickSlot(slot));
+  }
+
+  const auto state = processor.getQuickSlotState();
+  const auto* slots = state.getProperty("slots", juce::var()).getArray();
+  ASSERT_NE(slots, nullptr);
+  ASSERT_EQ(slots->size(), 4);
+  for (const auto& slot : *slots)
+    EXPECT_TRUE(static_cast<bool>(slot.getProperty("stored", false)));
+
+  ASSERT_TRUE(processor.clearQuickSlot(2));
+  const auto afterClear = processor.getQuickSlotState();
+  const auto* remaining = afterClear.getProperty("slots", juce::var()).getArray();
+  ASSERT_NE(remaining, nullptr);
+  EXPECT_FALSE(static_cast<bool>((*remaining)[1].getProperty("stored", true)));
+  EXPECT_TRUE(static_cast<bool>((*remaining)[0].getProperty("stored", false)));
+  EXPECT_TRUE(static_cast<bool>((*remaining)[2].getProperty("stored", false)));
+  EXPECT_TRUE(static_cast<bool>((*remaining)[3].getProperty("stored", false)));
+}
+
+}  // namespace
