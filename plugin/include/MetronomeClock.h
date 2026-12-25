@@ -209,7 +209,7 @@ public:
       if (countInBeatsRemaining_ > 0) {
         const auto meter = timeSignature_.load(std::memory_order_acquire);
         const int numerator = static_cast<int>((meter >> 8) & 0xffu);
-        beatInBar_ = countInBeatInBar_ % juce::jmax(1, numerator);
+        beatInBar_ = countInBeatInBar_ % std::max(1, numerator);
       }
       countInBeatsRemaining_ = 0;
       countInBeatInBar_ = 0;
