@@ -242,8 +242,8 @@ juce::String LooperView::formatTime(double seconds) const {
 
 juce::Rectangle<int> LooperView::waveformBounds() const {
   const auto area = getLocalBounds();
-  const int height = juce::jlimit(180, 270, area.getHeight() * 32 / 100);
-  const int top = area.getHeight() * 29 / 100;
+  const int height = juce::jlimit(220, 320, area.getHeight() * 42 / 100);
+  const int top = area.getHeight() * 25 / 100;
   return {area.getX() + 32, top, juce::jmax(1, area.getWidth() - 64), height};
 }
 
@@ -284,7 +284,7 @@ void LooperView::updateTransportControls() {
   const int state = backend_.getLooperState();
   const bool playing = state == kPlaying || state == kOverdubbing;
   const bool busy = state == kRecording || recordQueued_ || recordStopQueued_;
-  const bool canChangeLock = !busy && (state == kEmpty || state == kStopped);
+  const bool canChangeLock = !busy;
 
   if (state == kRecording || recordStopQueued_)
     record_.setLabel("STOP");
@@ -419,8 +419,8 @@ void LooperView::resized() {
   const int controlsWidth = playWidth + recordWidth + overdubWidth +
       clickWidth + lockWidth + feedbackWidth + 4 * gap + groupGap;
   int x = (area.getWidth() - controlsWidth) / 2;
-  const int rowTop = area.getBottom() - 112;
-  const int buttonY = rowTop + 18;
+  const int controlCentreY = area.getBottom() - 48;
+  const int buttonY = controlCentreY - 22;
 
   playStop_.setBounds(x, buttonY, playWidth, 44);
   x += playWidth + gap;
@@ -433,7 +433,8 @@ void LooperView::resized() {
   lockToneOff_.setBounds(x, buttonY, lockWidth, 44);
   lockToneOn_.setBounds(x, buttonY, lockWidth, 44);
   x += lockWidth + gap;
-  feedback_.setBounds(x, rowTop, feedbackWidth, Knob::heightFor(48));
+  feedback_.setBounds(x, controlCentreY - Knob::heightFor(48) / 2,
+                      feedbackWidth, Knob::heightFor(48));
 
   close_.toFront(false);
 }
