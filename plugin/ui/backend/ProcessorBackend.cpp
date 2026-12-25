@@ -330,6 +330,9 @@ void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(
 int ProcessorBackend::getLooperState() { return static_cast<int>(processor_.getLooperState()); }
 bool ProcessorBackend::hasLooperLoop() { return processor_.hasLooperLoop(); }
 std::size_t ProcessorBackend::getLooperLoopLengthSamples() { return processor_.getLooperLoopLengthSamples(); }
+std::size_t ProcessorBackend::getLooperDisplayLengthSamples() { return processor_.getLooperDisplayLengthSamples(); }
+float ProcessorBackend::getLooperPlayheadNormalised() { return processor_.getLooperPlayheadNormalised(); }
+void ProcessorBackend::copyLooperWaveform(float* output, int numPoints) { processor_.copyLooperWaveform(output, numPoints); }
 bool ProcessorBackend::isLooperCapacityReached() { return processor_.isLooperCapacityReached(); }
 float ProcessorBackend::getLooperFeedback() { return processor_.getLooperFeedback(); }
 void ProcessorBackend::setLooperFeedback(float feedback) { processor_.setLooperFeedback(feedback); }
