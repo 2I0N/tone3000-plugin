@@ -142,6 +142,48 @@ TEST(Vst3HostTest, LoadProcessSaveRestoreAndRemoveRealVst3Effect) {
 #endif
 }
 
+TEST(Vst3HostTest, AsyncEditorCloseRetainsPluginInstanceUntilWindowIsDestroyed) {
+#if !(T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3)
+  GTEST_SKIP() << "VST3 hosting disabled in this build";
+#else
+  const juce::File vst3File = findTestableVst3Effect();
+  if (!vst3File.exists())
+    GTEST_SKIP() << "No local VST3 effect found for async editor teardown test";
+
+  TONE3000Processor proc;
+  proc.setRateAndBufferSizeDetails(48000.0, 256);
+  proc.prepareToPlay(48000.0, 256);
+  auto* host = proc.getVst3Host();
+  ASSERT_NE(host, nullptr);
+
+  std::vector<t3k::vst3::PluginEntry> entries;
+  ASSERT_TRUE(host->scanFile(vst3File, &entries));
+  ASSERT_FALSE(entries.empty());
+
+  juce::String error;
+  auto instance = host->createInstance(entries.front(), 48000.0, 256, error);
+  ASSERT_NE(instance, nullptr) << error;
+  instance->setRateAndBufferSizeDetails(48000.0, 256);
+  instance->prepareToPlay(48000.0, 256);
+
+  auto retainedInstance = std::make_shared<std::unique_ptr<juce::AudioPluginInstance>>(
+      std::move(instance));
+  std::weak_ptr<std::unique_ptr<juce::AudioPluginInstance>> weakInstance = retainedInstance;
+  const std::string blockId = "async-editor-close-test";
+  ASSERT_TRUE(host->openEditor(blockId, entries.front().name, retainedInstance->get()));
+  ASSERT_TRUE(host->hasEditorWindow(blockId));
+
+  ASSERT_TRUE(host->closeEditorsAsync({blockId}, retainedInstance));
+  retainedInstance.reset();
+  EXPECT_FALSE(weakInstance.expired());
+  EXPECT_TRUE(host->hasEditorWindow(blockId));
+
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+  EXPECT_FALSE(host->hasEditorWindow(blockId));
+  EXPECT_TRUE(weakInstance.expired());
+#endif
+}
+
 TEST(Vst3HostTest, MissingPluginStateIsPreservedAndFlaggedOnRestore) {
 #if !(T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3)
   GTEST_SKIP() << "VST3 hosting disabled in this build";

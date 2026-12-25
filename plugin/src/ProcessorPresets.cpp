@@ -224,14 +224,15 @@ void TONE3000Processor::refreshQuickSlotActiveRevision() {
 }
 
 void TONE3000Processor::disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig) {
-  // Cached VST3 listeners and hidden editor windows are owned separately from
-  // their ChainBlocks. Dispose both on the message thread before destroying
-  // the underlying plugin instances, and do so outside chainMutex.
+  // Detach listeners before the blocks leave processor ownership. A hosted
+  // editor must be destroyed before its AudioProcessor, but doing that inline
+  // can block an audio callback waiting for chainMutex during a slot splice.
+  std::vector<std::string> editorBlockIds;
   for (auto& laneBlocks : rig) {
     for (auto& block : laneBlocks) {
       if (block != nullptr && block->type == ChainBlockType::VST3) {
-        if (vst3Host_ != nullptr)
-          vst3Host_->closeEditor(block->id);
+        if (vst3Host_ != nullptr && vst3Host_->hasEditorWindow(block->id))
+          editorBlockIds.push_back(block->id);
         block->vst3EditorOpen.store(false);
         if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
           block->vst3Instance->removeListener(block->vst3Listener.get());
@@ -239,8 +240,29 @@ void TONE3000Processor::disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig) {
         }
       }
     }
-    laneBlocks.clear();
   }
+
+  if (!editorBlockIds.empty() && vst3Host_ != nullptr) {
+    // The host window owns an editor component that references its processor.
+    // Keep every retired block alive until the queued window destruction ends.
+    auto retainedRig = std::make_shared<std::array<Lane, kNumLanes>>(std::move(rig));
+    if (vst3Host_->closeEditorsAsync(editorBlockIds, retainedRig)) {
+      juce::Logger::writeToLog("[QuickSlots] Deferred teardown of " +
+                               juce::String(static_cast<int>(editorBlockIds.size())) +
+                               " VST3 editor(s)");
+      return;
+    }
+
+    // A shutting-down message manager cannot accept the deferred operation.
+    // Fall back to ordered synchronous cleanup while retainedRig owns the blocks.
+    for (const auto& blockId : editorBlockIds)
+      vst3Host_->closeEditor(blockId);
+    retainedRig.reset();
+    return;
+  }
+
+  for (auto& laneBlocks : rig)
+    laneBlocks.clear();
 }
 
 void TONE3000Processor::resetCachedQuickSlotRigForActivation() {
@@ -869,7 +891,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   ChainEditFade editFade(*this, kSwitchFadeSeconds);
   const int quickSlotIndex = staged != nullptr ? staged->quickSlotIndex : 0;
 
-  Lane retired;  // destroyed after the lock; see restoreChainSnapshot
+  std::array<Lane, kNumLanes> retired;  // disposed after the chain lock is released
   bool activatedCachedRig = false;
   {
     juce::ScopedLock lock(chainMutex);
@@ -884,11 +906,10 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
                                        std::memory_order_relaxed);
 
     auto retireCachedRig = [&](std::array<Lane, kNumLanes>& rig) {
-      for (auto& laneBlocks : rig) {
+      for (size_t laneIndex = 0; laneIndex < rig.size(); ++laneIndex) {
+        auto& laneBlocks = rig[laneIndex];
         for (auto& block : laneBlocks) {
           if (block && block->type == ChainBlockType::VST3) {
-            if (vst3Host_ != nullptr)
-              vst3Host_->closeEditor(block->id);
             block->vst3EditorOpen.store(false);
             if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
               block->vst3Instance->removeListener(block->vst3Listener.get());
@@ -896,18 +917,17 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
             }
           }
           if (block)
-            retired.push_back(std::move(block));
+            retired[laneIndex].push_back(std::move(block));
         }
         laneBlocks.clear();
       }
     };
 
     auto retireLiveRig = [&] {
-      for (auto& laneBlocks : lanes) {
+      for (size_t laneIndex = 0; laneIndex < lanes.size(); ++laneIndex) {
+        auto& laneBlocks = lanes[laneIndex];
         for (auto& block : laneBlocks) {
           if (block && block->type == ChainBlockType::VST3) {
-            if (vst3Host_ != nullptr)
-              vst3Host_->closeEditor(block->id);
             block->vst3EditorOpen.store(false);
             if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
               block->vst3Instance->removeListener(block->vst3Listener.get());
@@ -915,7 +935,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
             }
           }
           if (block)
-            retired.push_back(std::move(block));
+            retired[laneIndex].push_back(std::move(block));
         }
         laneBlocks.clear();
       }
@@ -985,7 +1005,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
         restoreChainSnapshot(preset.getChildWithName("ChainSnapshot"), activatedCachedRig);
     for (auto& block : restoredRetired)
       if (block)
-        retired.push_back(std::move(block));
+        retired[0].push_back(std::move(block));
     stagedEngines = nullptr;
 
     if (activatedCachedRig)
@@ -1006,7 +1026,7 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
     pendingPresetId.clear();
     pendingQuickSlot = 0;
   }
-  retired.clear();
+  disposeQuickSlotRig(retired);
 
   // Under the mute, after the splice: the outgoing rig never plays with the
   // incoming rig's settings.

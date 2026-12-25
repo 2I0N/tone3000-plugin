@@ -1501,6 +1501,25 @@ bool HostManager::hideEditorAsync(const std::string& blockId) {
       });
 }
 
+bool HostManager::closeEditorsAsync(const std::vector<std::string>& blockIds,
+                                     std::shared_ptr<void> keepAlive) {
+  jassert(juce::MessageManager::existsAndIsCurrentThread());
+  if (blockIds.empty())
+    return false;
+
+  const std::weak_ptr<int> weakLife(lifetimeToken_);
+  return juce::MessageManager::callAsync(
+      [this, weakLife, blockIds, keepAlive = std::move(keepAlive)] {
+        if (weakLife.expired())
+          return;
+
+        // keepAlive intentionally remains captured until all editor windows
+        // have been destroyed, so no editor can outlive its AudioProcessor.
+        for (const auto& id : blockIds)
+          closeEditor(id);
+      });
+}
+
 bool HostManager::hideEditor(const std::string& blockId) {
   auto it = editorWindows_.find(blockId);
   if (it == editorWindows_.end() || !it->second->isVisible())

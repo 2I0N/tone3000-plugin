@@ -122,6 +122,10 @@ public:
   // Queue native window hiding for the next message-loop turn so Quick Slot
   // activation does not synchronously wait for a third-party editor window.
   bool hideEditorAsync(const std::string& blockId);
+  // Close retired editors on the next message-loop turn. keepAlive must own
+  // the corresponding plugin instances until their editor components are gone.
+  bool closeEditorsAsync(const std::vector<std::string>& blockIds,
+                         std::shared_ptr<void> keepAlive);
   bool closeEditor(const std::string& blockId);
   void closeAllEditors();
   // True while a window is still owned by the host, including when hidden.

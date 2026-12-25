@@ -244,6 +244,8 @@ TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
   EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
   EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
   ASSERT_TRUE(processor.clearQuickSlot(1));
+  EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
   EXPECT_FALSE(processor.getVst3Host()->hasEditorWindow(blockId));
 #endif
 }
