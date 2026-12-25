@@ -213,11 +213,6 @@ void LooperView::refresh() {
     recordStopQueued_ = false;
     statusOverride_.clear();
   }
-  if (state == kEmpty && !recordQueued_ && !recordStopQueued_ &&
-      statusOverride_ == "COUNT-IN CANCELLED") {
-    // Keep the cancellation result visible until the next real action.
-  }
-
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
   const float playhead = backend_.getLooperPlayheadNormalised();
 
