@@ -37,9 +37,12 @@ private:
 
   void timerCallback() override;
   void refresh();
+  void handleRecordAction();
   void beginRecording();
   void stopRecording();
   void cancelQueuedRecording();
+  void startOverdub();
+  void stopOverdub();
   void togglePlayback();
   void toggleOverdub();
   void updateTransportControls();
@@ -66,6 +69,8 @@ private:
   float lastPlayhead_ = -1.0f;
   bool recordQueued_ = false;
   bool recordStopQueued_ = false;
+  bool overdubArmed_ = false;
+  bool overdubCommandQueued_ = false;
   bool startedTransportForRecord_ = false;
 };
 

@@ -145,6 +145,7 @@ public:
   void requestLooperStop() override;
   void requestLooperStopImmediately() override;
   void requestLooperStopAtPreviousBar() override;
+  void resetLooperTransportBarPhase() override;
   void requestLooperOverdub() override;
   void setLooperLockTone(bool enabled) override;
   bool getLooperLockTone() override;

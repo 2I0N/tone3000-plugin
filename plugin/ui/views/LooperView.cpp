@@ -48,15 +48,7 @@ LooperView::LooperView(Backend& backend)
   record_.setMetrics({24, 12, 15.0f, 8});
   record_.setTitle("Record or stop recording");
   record_.setHelpText("Record a loop or finish the current take.");
-  record_.onClick = [this] {
-    if (backend_.getLooperState() == kRecording) {
-      stopRecording();
-    } else if (recordQueued_) {
-      cancelQueuedRecording();
-    } else {
-      beginRecording();
-    }
-  };
+  record_.onClick = [this] { handleRecordAction(); };
 
   playStop_.setMetrics(kCompactPill);
   playStop_.setTitle("Play or stop the loop");
@@ -156,12 +148,14 @@ void LooperView::stopRecording() {
   recordStopQueued_ = true;
   expectedStateAfterCommand_ = kPlaying;
 
-  // Use the nearest bar boundary. If the previous one is closer, the engine
-  // trims the partial bar; otherwise it waits for the next downbeat.
-  if (backend_.getMetronomeBarPhase() <= 0.5f)
+  // Use the nearest bar boundary. When trimming back to the previous one,
+  // realign the transport to the loop's new start at the same sample.
+  if (backend_.getMetronomeBarPhase() <= 0.5f) {
+    backend_.resetLooperTransportBarPhase();
     backend_.requestLooperStopAtPreviousBar();
-  else
+  } else {
     backend_.requestLooperStop();
+  }
 
   updateTransportControls();
   repaint();
@@ -208,15 +202,67 @@ void LooperView::togglePlayback() {
   repaint();
 }
 
-void LooperView::toggleOverdub() {
+void LooperView::handleRecordAction() {
   const int state = backend_.getLooperState();
-  if (state != kPlaying && state != kOverdubbing)
+
+  if (state == kRecording) {
+    stopRecording();
+    return;
+  }
+  if (state == kOverdubbing) {
+    stopOverdub();
+    return;
+  }
+  if (recordQueued_) {
+    cancelQueuedRecording();
+    return;
+  }
+  if (recordStopQueued_ || overdubCommandQueued_)
+    return;
+
+  if (state == kPlaying && overdubArmed_) {
+    startOverdub();
+    return;
+  }
+
+  beginRecording();
+}
+
+void LooperView::startOverdub() {
+  if (backend_.getLooperState() != kPlaying || !overdubArmed_ ||
+      overdubCommandQueued_)
     return;
 
   if (!backend_.isMetronomeTransportRunning())
     backend_.startLooperTransport();
 
   backend_.requestLooperOverdub();
+  expectedStateAfterCommand_ = kOverdubbing;
+  overdubCommandQueued_ = true;
+  updateTransportControls();
+  repaint();
+}
+
+void LooperView::stopOverdub() {
+  if (backend_.getLooperState() != kOverdubbing || overdubCommandQueued_)
+    return;
+
+  backend_.requestLooperOverdub();
+  expectedStateAfterCommand_ = kPlaying;
+  overdubCommandQueued_ = true;
+  updateTransportControls();
+  repaint();
+}
+
+void LooperView::toggleOverdub() {
+  const int state = backend_.getLooperState();
+  if (state == kRecording || state == kOverdubbing ||
+      recordQueued_ || recordStopQueued_ || overdubCommandQueued_)
+    return;
+
+  // Arming overdub is only a mode selection. The RECORD control starts and
+  // stops the actual overdub at the next bar boundary.
+  overdubArmed_ = !overdubArmed_;
   updateTransportControls();
   repaint();
 }
@@ -259,6 +305,7 @@ void LooperView::refresh() {
       state == expectedStateAfterCommand_) {
     expectedStateAfterCommand_ = -1;
     recordStopQueued_ = false;
+    overdubCommandQueued_ = false;
   }
 
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
@@ -283,28 +330,49 @@ void LooperView::refresh() {
 void LooperView::updateTransportControls() {
   const int state = backend_.getLooperState();
   const bool playing = state == kPlaying || state == kOverdubbing;
-  const bool busy = state == kRecording || recordQueued_ || recordStopQueued_;
-  const bool canChangeLock = !busy && (state == kEmpty || state == kStopped);
   const bool recordModeMatchesLoop =
       backend_.getLooperLockTone() == backend_.isLooperLoopToneLocked();
-  record_.setEnabled(!playing || recordModeMatchesLoop);
+  const bool canStartOverdub = state == kPlaying && overdubArmed_;
+  const bool canPressRecord =
+      state == kRecording || state == kOverdubbing || recordQueued_ ||
+      recordStopQueued_ || canStartOverdub || !playing || recordModeMatchesLoop;
+  record_.setEnabled(canPressRecord && !recordStopQueued_ &&
+                     !overdubCommandQueued_);
 
   if (state == kRecording || recordStopQueued_)
     record_.setLabel("STOP");
   else if (recordQueued_)
     record_.setLabel("CANCEL");
+  else if (overdubCommandQueued_)
+    record_.setLabel(expectedStateAfterCommand_ == kOverdubbing
+                         ? "OVERDUB..."
+                         : "STOPPING...");
+  else if (state == kOverdubbing)
+    record_.setLabel("STOP OVERDUB");
+  else if (state == kPlaying && overdubArmed_)
+    record_.setLabel("OVERDUB");
   else
     record_.setLabel("RECORD");
 
   playStop_.setLabel(playing ? "STOP" : "PLAY");
   playStop_.setEnabled(backend_.hasLooperLoop() && state != kRecording &&
-                       !recordQueued_ && !recordStopQueued_);
-  overdub_.setEnabled(playing && !recordStopQueued_);
-  overdub_.setLabel(state == kOverdubbing ? "OVERDUB ON" : "OVERDUB");
+                       !recordQueued_ && !recordStopQueued_ &&
+                       !overdubCommandQueued_);
+
+  overdub_.setEnabled(state != kRecording && state != kOverdubbing &&
+                      !recordQueued_ && !recordStopQueued_ &&
+                      !overdubCommandQueued_);
+  overdub_.setLabel(overdubArmed_ ? "OVERDUB ON" : "OVERDUB");
 
   click_.setLabel(backend_.isMetronomeRunning() ? "CLICK ON" : "CLICK OFF");
-  lockToneOff_.setVisible(!backend_.getLooperLockTone());
-  lockToneOn_.setVisible(backend_.getLooperLockTone());
+  const bool lockPreference = backend_.getLooperLockTone();
+  const bool currentLoopLocked = backend_.isLooperLoopToneLocked();
+  lockToneOff_.setVisible(!lockPreference);
+  lockToneOn_.setVisible(lockPreference);
+  lockToneOn_.setLabel(currentLoopLocked ? "LOCKED" : "LOCK NEXT");
+  lockToneOff_.setLabel(currentLoopLocked ? "LOOP LOCKED" : "LOCK TONE");
+  const bool canChangeLock = state != kRecording && state != kOverdubbing &&
+                             !recordStopQueued_ && !overdubCommandQueued_;
   lockToneOff_.setEnabled(canChangeLock);
   lockToneOn_.setEnabled(canChangeLock);
   feedback_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperFeedback()));
@@ -335,7 +403,7 @@ void LooperView::paint(juce::Graphics& g) {
               theme::kGray);
   paint::text(g, recordQueued_ ? "COUNT-IN" : stateName(state),
               {32, 48, 280, 34}, Fonts::sans(22, true),
-              recordQueued_ ? theme::kBrandBlue : theme::kWhite);
+              recordQueued_ ? theme::kBrandYellow : theme::kWhite);
 
   const auto wave = waveformBounds().toFloat();
   if (recordQueued_) {
@@ -350,7 +418,7 @@ void LooperView::paint(juce::Graphics& g) {
         : juce::String("WAITING");
     paint::text(g, counter,
                 {area.getCentreX() - 100, 48, 200, 34},
-                Fonts::mono(24, true), theme::kBrandBlue,
+                Fonts::mono(24, true), theme::kBrandYellow,
                 juce::Justification::centred);
   } else {
     juce::String timeText;
@@ -390,10 +458,13 @@ void LooperView::paint(juce::Graphics& g) {
     g.drawLine(x, centreY - height, x, centreY + height, barWidth);
   }
 
-  if (backend_.hasLooperLoop() && state != kRecording) {
-    const float playheadX =
-        wave.getX() + backend_.getLooperPlayheadNormalised() * wave.getWidth();
-    g.setColour(theme::kBrandBlue);
+  if (recordStopQueued_ ||
+      (backend_.hasLooperLoop() && state != kRecording)) {
+    const float normalised = recordStopQueued_
+        ? 0.0f
+        : backend_.getLooperPlayheadNormalised();
+    const float playheadX = wave.getX() + normalised * wave.getWidth();
+    g.setColour(theme::kBrandYellow);
     g.drawLine(playheadX, wave.getY() + 4.0f, playheadX,
                wave.getBottom() - 4.0f, 2.0f);
     g.fillEllipse(playheadX - 4.0f, wave.getY(), 8.0f, 8.0f);
@@ -451,12 +522,7 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
 
   const int code = key.getKeyCode();
   if (code == 'r' || code == 'R') {
-    if (backend_.getLooperState() == kRecording)
-      stopRecording();
-    else if (recordQueued_)
-      cancelQueuedRecording();
-    else
-      beginRecording();
+    handleRecordAction();
     return true;
   }
   if (code == 'p' || code == 'P') {

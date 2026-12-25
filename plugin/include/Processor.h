@@ -663,6 +663,7 @@ public:
   void requestLooperStop() noexcept { looper.requestStop(); }
   void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
   void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
+  void resetLooperTransportBarPhase() noexcept { metronome.resetBarPhase(); }
   void requestLooperOverdub() noexcept { looper.requestOverdub(); }
   void setLooperLockTone(bool enabled) noexcept { looper.setLockTone(enabled); }
   bool getLooperLockTone() const noexcept { return looper.getLockTone(); }

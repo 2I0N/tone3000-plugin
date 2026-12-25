@@ -78,6 +78,13 @@ public:
     return barPhase_.load(std::memory_order_acquire);
   }
 
+  // Realign the transport to a fresh bar on the next audio callback. The
+  // request is consumed by collectBeatEvents(), so the resulting downbeat is
+  // shared with the looper at sample offset zero.
+  void resetBarPhase() noexcept {
+    pendingResetBarPhase_.store(true, std::memory_order_release);
+  }
+
   // Published count-in position for UI feedback. Beat number is one-based
   // and advances from the exact same sample-clock events as the click.
   int getCountInBeatNumber() const noexcept {
@@ -248,6 +255,21 @@ public:
       firstBeatAfterStart_ = true;
       clickActive_ = false;
       samplesUntilNextBeat_ = 0.0;
+    }
+
+    if (pendingResetBarPhase_.exchange(false, std::memory_order_acq_rel) &&
+        audioRunning_) {
+      beatInBar_ = 0;
+      countInBeatInBar_ = 0;
+      countInBeatsRemaining_ = 0;
+      countInBeatNumber_.store(0, std::memory_order_release);
+      countInBeatsTotal_.store(0, std::memory_order_release);
+      samplesSinceLastBarDownbeat_ = 0;
+      barPhase_.store(0.0f, std::memory_order_release);
+      samplesUntilNextBeat_ = 0.0;
+      nextBeat_ = true;
+      firstBeatAfterStart_ = true;
+      clickActive_ = false;
     }
 
     if (!audioRunning_)
@@ -483,6 +505,7 @@ private:
   std::atomic<int> countInBeatsTotal_{0};
   std::atomic<int> pendingCountInBarsAtNextBar_{-1};
   std::atomic<bool> pendingCancelCountIn_{false};
+  std::atomic<bool> pendingResetBarPhase_{false};
   std::atomic<float> barPhase_{0.0f};
   std::atomic<float> level_{1.0f};
   std::atomic<int> sound_{0};

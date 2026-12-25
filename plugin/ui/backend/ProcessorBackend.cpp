@@ -335,6 +335,7 @@ void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
 void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
 void ProcessorBackend::requestLooperStopImmediately() { processor_.requestLooperStopImmediately(); }
 void ProcessorBackend::requestLooperStopAtPreviousBar() { processor_.requestLooperStopAtPreviousBar(); }
+void ProcessorBackend::resetLooperTransportBarPhase() { processor_.resetLooperTransportBarPhase(); }
 void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(); }
 void ProcessorBackend::setLooperLockTone(bool enabled) { processor_.setLooperLockTone(enabled); }
 bool ProcessorBackend::getLooperLockTone() { return processor_.getLooperLockTone(); }

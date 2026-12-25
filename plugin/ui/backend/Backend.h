@@ -176,6 +176,7 @@ public:
   virtual void requestLooperStop() {}
   virtual void requestLooperStopImmediately() { requestLooperStop(); }
   virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
+  virtual void resetLooperTransportBarPhase() {}
   virtual void requestLooperOverdub() {}
   virtual void setLooperLockTone(bool) {}
   virtual bool getLooperLockTone() { return false; }

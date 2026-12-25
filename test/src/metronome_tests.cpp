@@ -421,6 +421,28 @@ TEST(MetronomeClockTest, PublishesNormalisedPositionWithinTheCurrentBar) {
   EXPECT_NEAR(clock.getBarPhase(), 0.25f, 0.0001f);
 }
 
+TEST(MetronomeClockTest, ResetBarPhaseEmitsADownbeatAtTheNextBlockStart) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  clock.collectBeatEvents(12000, events.data(), static_cast<int>(events.size()));
+  EXPECT_NEAR(clock.getBarPhase(), 0.125f, 0.0001f);
+
+  clock.resetBarPhase();
+  const int count = clock.collectBeatEvents(
+      64, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 1);
+  EXPECT_EQ(events[0].sampleOffset, 0);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_LT(clock.getBarPhase(), 0.001f);
+}
+
 
 TEST(MetronomeClockTest, SilentTransportStartDoesNotEnableTheClick) {
   MetronomeClock clock;

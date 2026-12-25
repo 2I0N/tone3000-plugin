@@ -11,6 +11,7 @@
 #include "core/CustomIcons.h"
 #include "core/Design.h"
 #include "services/Services.h"
+#include "core/CustomIcons.h"
 #include "widgets/IconButton.h"
 #include "widgets/AccessibleGroup.h"
 
@@ -61,7 +62,7 @@ private:
   IconButton tuner_;
   IconButton metronome_{custom_icons::kMetronome, 24, 16};
   MetronomePopover metronomePanel_;
-  IconButton looper_{Icon::AudioLines, 24};
+  IconButton looper_{custom_icons::kLooper, 24, 16};
   bool looperShown_ = false;
   IconButton closePluginWindows_{Icon::X, 24};
   IconButton undo_{Icon::Undo2, 24};
