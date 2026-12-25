@@ -200,7 +200,7 @@ void LooperView::togglePlayback() {
     backend_.requestLooperStopImmediately();
   } else {
     if (!backend_.isMetronomeTransportRunning())
-      backend_.startMetronome();
+      backend_.startLooperTransport();
     backend_.requestLooperPlay();
   }
 
@@ -214,7 +214,7 @@ void LooperView::toggleOverdub() {
     return;
 
   if (!backend_.isMetronomeTransportRunning())
-    backend_.startMetronome();
+    backend_.startLooperTransport();
 
   backend_.requestLooperOverdub();
   updateTransportControls();
