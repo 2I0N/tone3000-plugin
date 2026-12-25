@@ -613,7 +613,8 @@ public:
     tuner.setEnabled(enabled);
     if (!enabled) tunerMuted.store(false);
   }
-  // Silences the output (faded) while the tuner screen is open; no effect otherwise.
+  // Hard-mutes the processed guitar / looper output while the tuner is open.
+  // The independent metronome click remains audible.
   void setTunerMuted(bool muted) { tunerMuted.store(muted); }
   juce::var getTunerReading() { return tuner.getReading(); }
 
@@ -1450,9 +1451,9 @@ private:
   // of stepping once per block. Audio thread only.
   juce::SmoothedValue<float> outputGainSmoother;
 
-  // Tuner mute: UI-set flag, faded through outputGainSmoother in the output
-  // stage. Only honoured while the tuner is enabled (setTunerEnabled(false)
-  // clears it).
+  // Tuner mute: UI-set flag. outputGainSmoother provides the release ramp;
+  // processBlock hard-clears the guitar / looper bus while muted. The
+  // independent metronome click is mixed afterward and remains audible.
   std::atomic<bool> tunerMuted{false};
   bool tunerMuteActive() const { return tunerMuted.load() && tuner.isEnabled(); }
 

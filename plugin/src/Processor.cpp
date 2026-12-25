@@ -2422,9 +2422,11 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // moves glide instead of stepping once per block. Per-channel output
   // meters are refreshed after the independent metronome mix.
   // ###########
+  const bool tunerMuteForBlock = tunerMuteActive();
   {
-    // The tuner mute rides the same glide: only honoured while the tuner is open.
-    outputGainSmoother.setTargetValue(tunerMuteActive() ? 0.0f : mainStageGain(cacheOutputLevel));
+    // Keep the 20ms gain ramp for clean transitions, with a hard zero applied
+    // below so no guitar signal leaks through while the mute is active.
+    outputGainSmoother.setTargetValue(tunerMuteForBlock ? 0.0f : mainStageGain(cacheOutputLevel));
 
     auto* l = buffer.getWritePointer(0);
     auto* r = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
@@ -2444,6 +2446,12 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                             numSamples, transportBeatEvents.data(),
                             transportBeatEventCount);
   }
+
+  // The tuner button promises an actual mute, not just a -20ms fade toward
+  // silence. Clear the complete guitar / looper bus here; metronome clicks
+  // are mixed below and intentionally remain available.
+  if (tunerMuteForBlock)
+    buffer.clear();
 
   // A muted metronome can keep driving a live loop. Once that loop is stopped
   // and no command is queued, release the silent transport automatically.

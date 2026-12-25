@@ -522,6 +522,30 @@ TEST(ProcessorTest, LooperNearestBarStopChoosesTheFollowingBoundaryWhenCloser) {
   EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
 }
 
+TEST(ProcessorTest, TunerMuteHardClearsTheGuitarOutput) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+  proc.setTunerEnabled(true);
+  proc.setTunerMuted(true);
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+      buffer.setSample(channel, sample, 0.25f);
+  }
+
+  proc.processBlock(buffer, midi);
+
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+      EXPECT_FLOAT_EQ(buffer.getSample(channel, sample), 0.0f)
+          << "tuner mute must not leak signal at channel " << channel
+          << ", sample " << sample;
+  }
+}
+
 TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
   // No IRs loaded → the report must still cover the 5 Hz DC blocker decay
   // (2 s), so hosts don't truncate render tails.
