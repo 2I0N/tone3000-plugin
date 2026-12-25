@@ -33,7 +33,7 @@ Knob::Options tempoOptions() {
 Knob::Options levelOptions() {
   Knob::Options options;
   options.label = "LEVEL";
-  options.size = 36;
+  options.size = 48;
   options.min = 0.0f;
   options.max = 1.0f;
   options.scale = &scales::percent();
@@ -413,7 +413,7 @@ void MetronomePopover::paint(juce::Graphics& g) {
   // version so the outline and pendulum keep the same proportions.
   constexpr int centreX = kWidth / 2;
   constexpr float scale = 2.5f;
-  constexpr float topY = 8.0f;
+  constexpr float topY = 16.0f;
   const auto iconX = [centreX, scale](float x) {
     return static_cast<float>(centreX) + (x - 12.0f) * scale;
   };
@@ -465,7 +465,7 @@ void MetronomePopover::paint(juce::Graphics& g) {
 
   // Keep the tempo readable below the enlarged glyph.
   const auto tempoText = juce::String(juce::roundToInt(bpm)) + " BPM";
-  paint::text(g, tempoText, juce::Rectangle<int>(centreX - 42, 62, 84, 18),
+  paint::text(g, tempoText, juce::Rectangle<int>(centreX - 42, 70, 84, 18),
               Fonts::mono(12, true), theme::kWhite, juce::Justification::centred);
 }
 
@@ -508,7 +508,7 @@ void MetronomePopover::resized() {
   }
 
   tempo_.setBounds(12, 12, 76, Knob::heightFor(48));
-  level_.setBounds(kWidth - 72, 16, 60, Knob::heightFor(36));
+  level_.setBounds(kWidth - 88, 12, 76, Knob::heightFor(48));
 
   // Equal fixed-size transport controls. START/STOP and TAP share geometry.
   startStop_.setBounds(104, 96, 72, 28);
