@@ -150,3 +150,30 @@ TEST(LooperEngineTest, LoopStorageIsBoundedAndRecordingStopsAtCapacity) {
   EXPECT_EQ(looper.getLoopLengthSamples(), 4u);
   EXPECT_TRUE(looper.wasCapacityReached());
 }
+
+TEST(LooperEngineTest, PublishesWaveformAndRecordingProgressForTheUi) {
+  LooperEngine looper;
+  looper.prepare(4.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 4> input{{0.25f, -0.5f, 0.75f, -1.0f}};
+  looper.process(input.data(), nullptr, static_cast<int>(input.size()),
+                 downbeat.data(), 1);
+
+  EXPECT_EQ(looper.getState(), State::Recording);
+  EXPECT_EQ(looper.getDisplayLengthSamples(), 4u);
+
+  std::array<float, 4> waveform{};
+  looper.copyWaveform(waveform.data(), static_cast<int>(waveform.size()));
+  EXPECT_NEAR(waveform[0], 0.25f, 1e-6f);
+  EXPECT_NEAR(waveform[1], 0.5f, 1e-6f);
+  EXPECT_NEAR(waveform[2], 0.75f, 1e-6f);
+  EXPECT_NEAR(waveform[3], 1.0f, 1e-6f);
+
+  looper.requestStop();
+  std::array<float, 1> tail{{0.0f}};
+  looper.process(tail.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_FLOAT_EQ(looper.getPlayheadNormalised(), 0.0f);
+}
