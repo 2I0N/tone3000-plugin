@@ -36,7 +36,7 @@ TEST(MetronomeClockTest, LevelSupportsBoostAndClampsRange) {
   EXPECT_FLOAT_EQ(clock.getLevel(), 2.5f);
 
   clock.setLevel(99.0f);
-  EXPECT_FLOAT_EQ(clock.getLevel(), 5.0f);
+  EXPECT_FLOAT_EQ(clock.getLevel(), 10.0f);
 
   clock.setLevel(-1.0f);
   EXPECT_FLOAT_EQ(clock.getLevel(), 0.0f);
@@ -46,7 +46,7 @@ TEST(MetronomeClockTest, BoostedClickUsesAvailableHeadroomWithoutClipping) {
   MetronomeClock clock;
   clock.prepare(48000.0);
   clock.setTempo(120.0);
-  clock.setLevel(5.0f);
+  clock.setLevel(10.0f);
   clock.start();
 
   std::vector<float> left(2048, 0.95f);
@@ -76,6 +76,27 @@ TEST(MetronomeClockTest, SilentProcessingKeepsTheClockMoving) {
   std::vector<float> audible(512, 0.0f);
   clock.process(audible.data(), nullptr, static_cast<int>(audible.size()), true);
   EXPECT_NEAR(audible[0], 0.24f, 1.0e-5f);
+}
+
+
+TEST(MetronomeClockTest, HigherBoostProducesMoreClickEnergy) {
+  const auto renderEnergy = [](float level) {
+    MetronomeClock clock;
+    clock.prepare(48000.0);
+    clock.setTempo(120.0);
+    clock.setLevel(level);
+    clock.start();
+
+    std::vector<float> output(2048, 0.0f);
+    clock.process(output.data(), nullptr, static_cast<int>(output.size()));
+
+    double energy = 0.0;
+    for (const float sample : output)
+      energy += static_cast<double>(sample) * sample;
+    return energy;
+  };
+
+  EXPECT_GT(renderEnergy(10.0f), renderEnergy(5.0f));
 }
 
 TEST(MetronomeClockTest, EmitsQuarterNoteBeatsAtExactSamplePositions) {

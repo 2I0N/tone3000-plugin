@@ -32,9 +32,9 @@ Knob::Options tempoOptions() {
 
 const KnobScale& metronomeLevelScale() {
   static const auto scale = scales::make(
-      [](double normalised) { return 500.0 * normalised * normalised; },
+      [](double normalised) { return 1000.0 * normalised * normalised; },
       [](double percent) {
-        return std::sqrt(juce::jlimit(0.0, 500.0, percent) / 500.0);
+        return std::sqrt(juce::jlimit(0.0, 1000.0, percent) / 1000.0);
       },
       "%", 0);
   return scale;
@@ -42,7 +42,7 @@ const KnobScale& metronomeLevelScale() {
 
 float normalisedLevel(float gain) {
   return static_cast<float>(
-      metronomeLevelScale().fromDisplay(juce::jlimit(0.0, 500.0,
+      metronomeLevelScale().fromDisplay(juce::jlimit(0.0, 1000.0,
                                                      static_cast<double>(gain) * 100.0)));
 }
 

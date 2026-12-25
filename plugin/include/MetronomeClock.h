@@ -75,10 +75,10 @@ public:
     return countInBars_.load(std::memory_order_relaxed);
   }
 
-  // Linear click gain: 1.0 is the existing level, 5.0 is +14 dB.
+  // Linear click gain: 1.0 is the existing level, 10.0 is +20 dB.
   void setLevel(float level) noexcept {
     if (std::isfinite(level))
-      level_.store(std::clamp(level, 0.0f, 5.0f), std::memory_order_relaxed);
+      level_.store(std::clamp(level, 0.0f, 10.0f), std::memory_order_relaxed);
   }
 
   float getLevel() const noexcept {
