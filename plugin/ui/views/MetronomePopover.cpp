@@ -1,6 +1,7 @@
 #include "MetronomePopover.h"
 
 #include <array>
+#include <cmath>
 #include <utility>
 
 #include "core/Fonts.h"
@@ -157,9 +158,8 @@ MetronomePopover::MetronomePopover(Backend& backend)
 
   tempo_.onChange = [this](float value) {
     backend_.setMetronomeTempo(tempoScale().toDisplay(value));
-    // The large BPM readout is painted by this parent, not by the knob.
-    // Child repainting does not invalidate the parent's separate readout.
-    repaint({88, 8, 180, 78});
+    // Repaint the pendulum and its base-mounted BPM display while dragging.
+    repaint({120, 4, 116, 92});
   };
   level_.onChange = [this](float value) { backend_.setMetronomeLevel(value); };
 
@@ -173,7 +173,7 @@ MetronomePopover::MetronomePopover(Backend& backend)
   tap_.onClick = [this] {
     backend_.tapMetronomeTempo();
     tempo_.setValue(normalisedTempo(backend_.getMetronomeTempo()));
-    repaint({88, 8, 180, 78});
+    repaint({120, 4, 116, 92});
   };
   back_.onClick = [this] { closeMenu(); };
 
@@ -241,7 +241,10 @@ MetronomePopover::MetronomePopover(Backend& backend)
   syncRunning();
 }
 
-MetronomePopover::~MetronomePopover() { close(); }
+MetronomePopover::~MetronomePopover() {
+  stopTimer();
+  close();
+}
 
 void MetronomePopover::refresh() {
   closeMenu();
@@ -285,7 +288,59 @@ void MetronomePopover::syncRunning() {
 
   startStop_.setTitle(running ? "Stop metronome" : "Start metronome");
   startStop_.setHelpText(running ? "Stop the metronome click." : "Start the metronome click.");
+  updateAnimationTimer();
   if (onRunningChanged) onRunningChanged(running);
+}
+
+void MetronomePopover::updateAnimationTimer() {
+  // Animate only while this popup is attached to the overlay and the clock is
+  // running. The timer belongs to the message thread; it never drives audio.
+  const bool shouldAnimate = isOpen() && backend_.isMetronomeRunning();
+  if (shouldAnimate) {
+    if (!isTimerRunning()) {
+      pendulumPhase_ = 0.0;
+      pendulumAngle_ = 0.43;
+      lastAnimationTimeMs_ = juce::Time::getMillisecondCounterHiRes();
+      startTimerHz(60);
+    }
+    return;
+  }
+
+  if (isTimerRunning())
+    stopTimer();
+
+  if (pendulumAngle_ != 0.0) {
+    pendulumPhase_ = 0.0;
+    pendulumAngle_ = 0.0;
+    repaint({120, 4, 116, 92});
+  }
+}
+
+void MetronomePopover::parentHierarchyChanged() {
+  updateAnimationTimer();
+}
+
+void MetronomePopover::timerCallback() {
+  if (!isOpen() || !backend_.isMetronomeRunning()) {
+    updateAnimationTimer();
+    return;
+  }
+
+  const double nowMs = juce::Time::getMillisecondCounterHiRes();
+  // Cap a delayed UI frame so returning from a drag or window stall doesn't
+  // make the pendulum jump across several swings in one repaint.
+  const double elapsedMs = juce::jlimit(0.0, 50.0, nowMs - lastAnimationTimeMs_);
+  lastAnimationTimeMs_ = nowMs;
+
+  // BPM is quarter-note BPM. A denominator of 8/16 makes the click faster,
+  // so the pendulum follows the actual metronome beat rate, not just the dial.
+  const double bpm = backend_.getMetronomeTempo();
+  const int denominator = backend_.getMetronomeTimeSignatureDenominator();
+  const double clickRateBpm = juce::jlimit(30.0, 1200.0, bpm * denominator / 4.0);
+  pendulumPhase_ += juce::MathConstants<double>::pi * clickRateBpm * elapsedMs / 60000.0;
+  pendulumPhase_ = std::fmod(pendulumPhase_, juce::MathConstants<double>::twoPi);
+  pendulumAngle_ = std::cos(pendulumPhase_) * 0.43;
+  repaint({120, 4, 116, 92});
 }
 
 void MetronomePopover::setMainControlsVisible(bool visible) {
@@ -351,11 +406,106 @@ void MetronomePopover::paint(juce::Graphics& g) {
     return;
   }
 
-  const auto tempoText = juce::String(juce::roundToInt(backend_.getMetronomeTempo()));
-  paint::text(g, tempoText, juce::Rectangle<int>(92, 10, 168, 60),
-              Fonts::sans(52, true), theme::kWhite, juce::Justification::centred);
-  paint::text(g, "BPM", juce::Rectangle<int>(110, 67, 132, 16),
-              Fonts::sans(10, true), theme::kGray, juce::Justification::centred);
+  // Draw a compact, stylised wooden metronome. Its pendulum is animated by a
+  // message-thread timer, while the actual click remains sample-clock driven.
+  constexpr float centreX = kWidth * 0.5f;
+  constexpr float pivotY = 16.0f;
+  const auto woodDark = juce::Colour(0xff211710);
+  const auto woodLight = juce::Colour(0xff493123);
+  const auto brass = juce::Colour(0xffb18a5d);
+
+  juce::Path casing;
+  casing.startNewSubPath(centreX - 18.0f, 8.0f);
+  casing.lineTo(centreX + 18.0f, 8.0f);
+  casing.lineTo(centreX + 45.0f, 78.0f);
+  casing.lineTo(centreX - 45.0f, 78.0f);
+  casing.closeSubPath();
+
+  g.setGradientFill(juce::ColourGradient(woodLight, centreX, 8.0f,
+                                         woodDark, centreX, 78.0f, false));
+  g.fillPath(casing);
+  g.setColour(brass.withAlpha(0.82f));
+  g.strokePath(casing, juce::PathStrokeType(1.0f));
+
+  // Subtle inner rails and grain keep the silhouette recognisably wooden
+  // without turning it into a photographic texture inside the dark UI.
+  juce::Path innerRail;
+  innerRail.startNewSubPath(centreX - 13.0f, 13.0f);
+  innerRail.lineTo(centreX - 39.0f, 73.0f);
+  innerRail.startNewSubPath(centreX + 13.0f, 13.0f);
+  innerRail.lineTo(centreX + 39.0f, 73.0f);
+  g.setColour(juce::Colour(0xffd2a477).withAlpha(0.20f));
+  g.strokePath(innerRail, juce::PathStrokeType(1.0f));
+
+  g.setColour(juce::Colour(0xff0d0907).withAlpha(0.34f));
+  g.fillRoundedRectangle(centreX - 12.0f, 17.0f, 24.0f, 57.0f, 5.0f);
+
+  for (int tick = 0; tick < 6; ++tick) {
+    const float y = 27.0f + static_cast<float>(tick) * 7.0f;
+    const float inset = 15.0f + static_cast<float>(tick) * 2.4f;
+    g.setColour(brass.withAlpha(0.42f));
+    g.drawLine(centreX - inset, y, centreX - inset + 3.0f, y, 0.8f);
+    g.drawLine(centreX + inset - 3.0f, y, centreX + inset, y, 0.8f);
+  }
+
+  const double bpm = backend_.getMetronomeTempo();
+  const int denominator = backend_.getMetronomeTimeSignatureDenominator();
+  const double clickRateBpm = juce::jlimit(30.0, 1200.0, bpm * denominator / 4.0);
+  const float weightDistance = juce::jmap(static_cast<float>(clickRateBpm),
+                                          30.0f, 300.0f, 43.0f, 23.0f);
+  const float armLength = 56.0f;
+  const float angle = static_cast<float>(pendulumAngle_);
+  const juce::Point<float> pivot{centreX, pivotY};
+  const juce::Point<float> tip{pivot.x + std::sin(angle) * armLength,
+                               pivot.y + std::cos(angle) * armLength};
+  const juce::Point<float> weight{pivot.x + std::sin(angle) * weightDistance,
+                                  pivot.y + std::cos(angle) * weightDistance};
+
+  // Dark edge under a narrow brass shaft gives it enough contrast against
+  // the case at every point in the swing.
+  g.setColour(juce::Colour(0xff100b08));
+  g.drawLine(pivot.x, pivot.y, tip.x, tip.y, 4.0f);
+  g.setColour(juce::Colour(0xffd5b17c));
+  g.drawLine(pivot.x, pivot.y, tip.x, tip.y, 1.6f);
+
+  g.saveState();
+  g.addTransform(juce::AffineTransform::rotation(angle, weight.x, weight.y));
+  g.setColour(juce::Colour(0xff120d09).withAlpha(0.85f));
+  g.fillRoundedRectangle(weight.x - 10.0f, weight.y - 4.5f, 20.0f, 9.0f, 3.0f);
+  g.setGradientFill(juce::ColourGradient(juce::Colour(0xffd1ad78),
+                                         weight.x, weight.y - 4.0f,
+                                         juce::Colour(0xff80603d),
+                                         weight.x, weight.y + 4.0f, false));
+  g.fillRoundedRectangle(weight.x - 9.0f, weight.y - 4.0f, 18.0f, 8.0f, 2.5f);
+  g.setColour(juce::Colour(0xffffe0a7).withAlpha(0.58f));
+  g.drawLine(weight.x - 5.5f, weight.y - 2.4f,
+             weight.x + 5.5f, weight.y - 2.4f, 0.8f);
+  g.restoreState();
+
+  g.setColour(juce::Colour(0xff120d09));
+  g.fillEllipse(pivot.x - 4.0f, pivot.y - 4.0f, 8.0f, 8.0f);
+  g.setColour(brass);
+  g.fillEllipse(pivot.x - 2.2f, pivot.y - 2.2f, 4.4f, 4.4f);
+
+  // The foot carries the tempo instead of leaving a large numeric readout
+  // floating above the rest of the controls.
+  const juce::Rectangle<float> foot{centreX - 53.0f, 76.0f, 106.0f, 17.0f};
+  g.setGradientFill(juce::ColourGradient(juce::Colour(0xff513626),
+                                         foot.getX(), foot.getY(),
+                                         juce::Colour(0xff241811),
+                                         foot.getX(), foot.getBottom(), false));
+  g.fillRoundedRectangle(foot, 3.0f);
+  g.setColour(brass.withAlpha(0.88f));
+  g.drawRoundedRectangle(foot.reduced(0.5f), 3.0f, 1.0f);
+
+  const juce::Rectangle<float> display{centreX - 25.0f, 79.0f, 50.0f, 11.0f};
+  paint::fill(g, display, 2.0f, juce::Colour(0xff100d0b));
+  paint::border(g, display, 2.0f, brass.withAlpha(0.55f));
+  const auto tempoText = juce::String(juce::roundToInt(bpm));
+  paint::text(g, tempoText, juce::Rectangle<int>(centreX - 22, 79, 28, 11),
+              Fonts::mono(9, true), theme::kWhite, juce::Justification::centred);
+  paint::text(g, "BPM", juce::Rectangle<int>(centreX + 5, 79, 17, 11),
+              Fonts::mono(6, true), brass, juce::Justification::centred);
 }
 
 void MetronomePopover::resized() {

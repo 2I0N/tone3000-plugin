@@ -14,7 +14,7 @@
 
 namespace t3k::ui {
 
-class MetronomePopover : public Popover {
+class MetronomePopover : public Popover, private juce::Timer {
 public:
   explicit MetronomePopover(Backend& backend);
   ~MetronomePopover() override;
@@ -22,6 +22,7 @@ public:
   void refresh();
   void paint(juce::Graphics& g) override;
   void resized() override;
+  void parentHierarchyChanged() override;
 
   std::function<void(bool)> onRunningChanged;
 
@@ -39,6 +40,8 @@ private:
   void syncChoices();
   void syncRunning();
   void setMainControlsVisible(bool visible);
+  void updateAnimationTimer();
+  void timerCallback() override;
 
   Backend& backend_;
   Knob tempo_;
@@ -54,6 +57,12 @@ private:
   std::vector<std::unique_ptr<ChoiceButton>> beatUnitChoices_;
   std::vector<std::unique_ptr<ChoiceButton>> soundChoices_;
   Menu activeMenu_ = Menu::none;
+
+  // Visual-only pendulum phase, integrated from wall-clock time on the
+  // message thread. It never schedules or modifies audio clicks.
+  double pendulumPhase_ = 0.0;
+  double lastAnimationTimeMs_ = 0.0;
+  double pendulumAngle_ = 0.0;
 };
 
 }  // namespace t3k::ui
