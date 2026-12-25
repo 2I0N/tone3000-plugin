@@ -284,7 +284,10 @@ void LooperView::updateTransportControls() {
   const int state = backend_.getLooperState();
   const bool playing = state == kPlaying || state == kOverdubbing;
   const bool busy = state == kRecording || recordQueued_ || recordStopQueued_;
-  const bool canChangeLock = !busy;
+  const bool canChangeLock = !busy && (state == kEmpty || state == kStopped);
+  const bool recordModeMatchesLoop =
+      backend_.getLooperLockTone() == backend_.isLooperLoopToneLocked();
+  record_.setEnabled(!playing || recordModeMatchesLoop);
 
   if (state == kRecording || recordStopQueued_)
     record_.setLabel("STOP");
