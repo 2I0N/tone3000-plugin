@@ -35,6 +35,16 @@ public:
   static constexpr double kDefaultMaxLoopSeconds = 32.0;
   static constexpr std::size_t kWaveformBins = 2048;
 
+  // Prefer ending at the previous bar for most of the current bar. Keep the
+  // final 20% as a forward window in case the stop request was early.
+  static constexpr float kSnapBackPhaseLimit = 0.80f;
+
+  static bool shouldSnapBackToPreviousBar(
+      float barPhase, bool previousBarAvailable) noexcept {
+    return previousBarAvailable && std::isfinite(barPhase) &&
+           barPhase <= kSnapBackPhaseLimit;
+  }
+
   // Allocate a fixed-capacity stereo loop buffer. Re-preparing clears the
   // current loop, which is appropriate when the host changes sample rate.
   void prepare(double sampleRate,

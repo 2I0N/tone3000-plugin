@@ -511,3 +511,18 @@ TEST(LooperEngineTest, ClearResetsACompletedLoopOnTheAudioThread) {
   for (const float peak : waveform)
     EXPECT_FLOAT_EQ(peak, 0.0f);
 }
+
+ 
+TEST(LooperEngineTest, StopPolicyPrefersPreviousBarWithFinalForwardWindow) {
+  EXPECT_TRUE(LooperEngine::shouldSnapBackToPreviousBar(0.0f, true));
+  EXPECT_TRUE(LooperEngine::shouldSnapBackToPreviousBar(0.50f, true));
+  EXPECT_TRUE(LooperEngine::shouldSnapBackToPreviousBar(0.79f, true));
+  EXPECT_TRUE(LooperEngine::shouldSnapBackToPreviousBar(0.80f, true));
+  EXPECT_FALSE(LooperEngine::shouldSnapBackToPreviousBar(0.81f, true));
+  EXPECT_FALSE(LooperEngine::shouldSnapBackToPreviousBar(0.99f, true));
+
+  // Recording cannot trim before its first full bar has been completed.
+  EXPECT_FALSE(LooperEngine::shouldSnapBackToPreviousBar(0.50f, false));
+  EXPECT_FALSE(LooperEngine::shouldSnapBackToPreviousBar(
+      std::numeric_limits<float>::quiet_NaN(), true));
+}

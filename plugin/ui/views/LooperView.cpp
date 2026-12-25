@@ -104,6 +104,22 @@ LooperView::LooperView(Backend& backend)
     backend_.setLooperFeedback(value);
   };
 
+  // Keyboard shortcuts are handled by this view; child controls are mouse-only
+  // so clicking them cannot move keyboard focus away from the shortcut target.
+  const auto makeMouseOnly = [](juce::Component& component) {
+    component.setWantsKeyboardFocus(false);
+    component.setMouseClickGrabsKeyboardFocus(false);
+  };
+  makeMouseOnly(close_);
+  makeMouseOnly(record_);
+  makeMouseOnly(playStop_);
+  makeMouseOnly(clear_);
+  makeMouseOnly(overdub_);
+  makeMouseOnly(click_);
+  makeMouseOnly(lockToneOff_);
+  makeMouseOnly(lockToneOn_);
+  makeMouseOnly(feedback_);
+
   addAndMakeVisible(close_);
   addAndMakeVisible(record_);
   addAndMakeVisible(playStop_);
@@ -123,6 +139,7 @@ LooperView::~LooperView() {
 
 void LooperView::parentHierarchyChanged() {
   if (getParentComponent() != nullptr) {
+    grabKeyboardFocus();
     refresh();
     startTimerHz(30);
   } else {
@@ -320,6 +337,12 @@ void LooperView::refresh() {
   const int state = backend_.getLooperState();
   const auto length = backend_.getLooperDisplayLengthSamples();
   const double now = juce::Time::getMillisecondCounterHiRes();
+
+  // Key-up can be missed if focus changes while Space is held. Polling from
+  // the existing UI timer guarantees the shortcut rearms after physical release.
+  if (spaceKeyDown_ &&
+      !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+    spaceKeyDown_ = false;
 
   if (clearConfirmPending_ &&
       (state != kStopped || now > clearConfirmDeadlineMs_))
@@ -582,10 +605,11 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
   return false;
 }
 
-bool LooperView::keyStateChanged(bool) {
-  // JUCE can repeat keyPressed while Space is held. Only toggle once per
-  // physical press; the release notification rearms the shortcut.
-  if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+bool LooperView::keyStateChanged(bool isKeyDown) {
+  // JUCE can repeat keyPressed while Space is held. Use the callback as the
+  // fast path; refresh() polls as a fallback if the view loses key focus.
+  if (!isKeyDown ||
+      !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
     spaceKeyDown_ = false;
   return false;
 }

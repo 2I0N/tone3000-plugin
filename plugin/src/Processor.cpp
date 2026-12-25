@@ -2184,23 +2184,27 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   }
 
   // Resolve user stop requests against the exact transport phase at this
-  // audio-callback boundary. Reading the phase in the UI can be one host block
-  // stale, which is enough to choose the wrong side just after a downbeat.
+  // audio-callback boundary. Prefer snapping back for the first 80% of a bar;
+  // the final 20% remains a forward window for stops that happen slightly early.
   const int nearestBarCommand =
       pendingLooperNearestBarCommand.exchange(0, std::memory_order_acq_rel);
-  if (nearestBarCommand == 1) {
-    if (metronome.getBarPhase() <= 0.5f && looper.canTrimToPreviousBar()) {
-      metronome.resetBarPhase();
-      looper.requestStopAtPreviousBar();
-    } else {
-      looper.requestStop();
-    }
-  } else if (nearestBarCommand == 2) {
-    if (metronome.getBarPhase() <= 0.5f) {
-      metronome.resetBarPhase();
-      looper.requestEndOverdubAtPreviousBar();
-    } else {
-      looper.requestEndOverdub();
+  if (nearestBarCommand != 0) {
+    const float barPhase = metronome.getBarPhase();
+    if (nearestBarCommand == 1) {
+      if (LooperEngine::shouldSnapBackToPreviousBar(
+              barPhase, looper.canTrimToPreviousBar())) {
+        metronome.resetBarPhase();
+        looper.requestStopAtPreviousBar();
+      } else {
+        looper.requestStop();
+      }
+    } else if (nearestBarCommand == 2) {
+      if (LooperEngine::shouldSnapBackToPreviousBar(barPhase, true)) {
+        metronome.resetBarPhase();
+        looper.requestEndOverdubAtPreviousBar();
+      } else {
+        looper.requestEndOverdub();
+      }
     }
   }
 
