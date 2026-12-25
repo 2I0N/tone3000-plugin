@@ -652,6 +652,15 @@ public:
   std::size_t getLooperLoopLengthSamples() const noexcept {
     return looper.getLoopLengthSamples();
   }
+  std::size_t getLooperDisplayLengthSamples() const noexcept {
+    return looper.getDisplayLengthSamples();
+  }
+  float getLooperPlayheadNormalised() const noexcept {
+    return looper.getPlayheadNormalised();
+  }
+  void copyLooperWaveform(float* output, int numPoints) const noexcept {
+    looper.copyWaveform(output, numPoints);
+  }
   bool isLooperCapacityReached() const noexcept {
     return looper.wasCapacityReached();
   }
