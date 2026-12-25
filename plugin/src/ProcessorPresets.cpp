@@ -506,6 +506,43 @@ bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
   if (!input.openedOk())
     return false;
   const auto preset = juce::ValueTree::readFromStream(input);
+  if (!preset.hasType(PresetManager::kPresetTag) ||
+      !preset.getChildWithName("ChainSnapshot").isValid())
+    return false;
+
+  // An editor window is owned by the VST3 host, while the processor instance
+  // belongs to its ChainBlock. Close editors on the message thread before
+  // evaluating the outgoing rig for parking; this releases only the UI and
+  // leaves an unchanged plug-in instance eligible for the warm-rig cache.
+  std::vector<std::string> openEditorBlockIds;
+  {
+    juce::ScopedLock lock(chainMutex);
+    for (const auto& laneBlocks : lanes) {
+      for (const auto& block : laneBlocks) {
+        if (block != nullptr && block->type == ChainBlockType::VST3 &&
+            block->vst3EditorOpen.load(std::memory_order_relaxed))
+          openEditorBlockIds.push_back(block->id);
+      }
+    }
+  }
+
+  if (!openEditorBlockIds.empty()) {
+    if (!juce::MessageManager::existsAndIsCurrentThread()) {
+      juce::Logger::writeToLog(
+          "[QuickSlots] Cannot close VST3 editors off the message thread; slot switch cancelled");
+      return false;
+    }
+
+    int closedEditorCount = 0;
+    for (const auto& blockId : openEditorBlockIds)
+      if (closeVst3Editor(blockId))
+        ++closedEditorCount;
+
+    if (closedEditorCount > 0)
+      juce::Logger::writeToLog("[QuickSlots] Closed " + juce::String(closedEditorCount) +
+                               " VST3 editor(s) before switching");
+  }
+
   return loadPresetTree({}, preset, oneBasedSlot);
 }
 

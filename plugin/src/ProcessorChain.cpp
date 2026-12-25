@@ -2513,7 +2513,7 @@ bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
     if (ChainBlock* block = findBlockById(blockId)) {
       block->vst3EditorOpen.store(false);
       bumpChainRevision();
-      if (quickSlotBaselineRefreshPending)
+      if (quickSlotBaselineRefreshPending || quickSlotActiveRevisionValid)
         refreshQuickSlotActiveRevision();
     }
   }
@@ -2540,7 +2540,7 @@ void TONE3000Processor::closeAllVst3Editors() {
     }
     if (stateChanged) {
       bumpChainRevision();
-      if (quickSlotBaselineRefreshPending)
+      if (quickSlotBaselineRefreshPending || quickSlotActiveRevisionValid)
         refreshQuickSlotActiveRevision();
     }
   }

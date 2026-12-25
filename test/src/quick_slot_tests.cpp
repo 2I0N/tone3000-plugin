@@ -207,9 +207,15 @@ TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
   ASSERT_TRUE(processor.storeQuickSlot(1));
   ASSERT_EQ(processor.getVst3InstanceForTesting(blockId), originalInstance);
 
-  // Leaving slot 1 must park its loaded VST3 instance rather than destroy it.
+  // Leave the native editor open. Switching slots must close that window
+  // before parking the rig, while retaining the exact VST3 processor instance.
+  ASSERT_TRUE(processor.openVst3Editor(blockId));
+  EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+
   ASSERT_TRUE(processor.loadQuickSlot(2));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+  EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
   EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(1));
   EXPECT_EQ(processor.getVst3InstanceForTesting(blockId), nullptr);
 
