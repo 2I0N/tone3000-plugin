@@ -654,6 +654,8 @@ public:
   bool isLooperCapacityReached() const noexcept {
     return looper.wasCapacityReached();
   }
+  float getLooperFeedback() const noexcept { return looper.getFeedback(); }
+  double getLooperSampleRate() const noexcept { return getSampleRate(); }
 
   // Auto balance: one-shot chain energy match.
   // startAutoBalance() arms a "listening" measurement: the audio thread
