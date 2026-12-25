@@ -7,6 +7,8 @@
 #include <limits>
 #include <vector>
 
+#include "TransportBeatEvent.h"
+
 // Audio-thread looper core. The host transport supplies beat events with
 // sample offsets for each callback; this class deliberately owns no tempo or
 // clock. That keeps quantized looper actions phase-locked to the metronome.
@@ -27,11 +29,7 @@ public:
     Overdubbing
   };
 
-  struct BeatEvent {
-    int sampleOffset = 0;
-    bool isDownbeat = false;
-    bool isCountIn = false;
-  };
+  using BeatEvent = TransportBeatEvent;
 
   static constexpr double kDefaultMaxLoopSeconds = 32.0;
 
