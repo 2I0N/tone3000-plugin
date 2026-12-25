@@ -170,6 +170,12 @@ public:
   virtual int getLooperState() { return 0; }
   virtual bool hasLooperLoop() { return false; }
   virtual std::size_t getLooperLoopLengthSamples() { return 0; }
+  virtual std::size_t getLooperDisplayLengthSamples() { return getLooperLoopLengthSamples(); }
+  virtual float getLooperPlayheadNormalised() { return 0.0f; }
+  virtual void copyLooperWaveform(float* output, int numPoints) {
+    if (output != nullptr)
+      std::fill(output, output + std::max(0, numPoints), 0.0f);
+  }
   virtual bool isLooperCapacityReached() { return false; }
   virtual float getLooperFeedback() { return 1.0f; }
   virtual void setLooperFeedback(float) {}
