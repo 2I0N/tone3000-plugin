@@ -127,6 +127,12 @@ void LooperView::stopRecording() {
 }
 
 void LooperView::cancelQueuedRecording() {
+  // The downbeat may have committed between the button press and the UI's
+  // next timer tick. In that case this is now a real recording to stop.
+  if (backend_.getLooperState() == kRecording) {
+    stopRecording();
+    return;
+  }
   backend_.cancelLooperPendingCommand();
   recordQueued_ = false;
   recordStopQueued_ = false;
