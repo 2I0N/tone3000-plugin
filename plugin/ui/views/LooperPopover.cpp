@@ -179,7 +179,7 @@ void LooperPopover::paint(juce::Graphics& g) {
       ? juce::String(seconds, 2) + " s loop"
       : "No loop recorded";
   if (backend_.isLooperCapacityReached())
-    detail += "  ·  32 s limit reached";
+    detail += "  ·  Capacity reached";
   else
     detail += "  ·  Commands apply on the next bar";
   paint::text(g, detail, juce::Rectangle<int>(16, 57, 294, 18),
