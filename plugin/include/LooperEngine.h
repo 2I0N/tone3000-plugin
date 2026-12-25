@@ -69,12 +69,6 @@ public:
 
   // Commands are applied at the next non-count-in bar downbeat.
   void requestRecord() noexcept {
-    // The waveform is a separate atomic envelope; clearing it here is safe
-    // while the audio thread is playing the old loop and avoids any audio-
-    // thread bulk clear at the quantized record boundary.
-    for (auto& peak : waveformPeaks_)
-      peak.store(0.0f, std::memory_order_relaxed);
-    reportedRecordingLength_.store(0, std::memory_order_release);
     pendingCommand_.store(kRecordCommand, std::memory_order_release);
   }
 
@@ -244,6 +238,9 @@ private:
       case kRecordCommand:
         if (capacity_ == 0)
           break;
+        for (auto& peak : waveformPeaks_)
+          peak.store(0.0f, std::memory_order_relaxed);
+        reportedRecordingLength_.store(0, std::memory_order_release);
         loopLength_ = 0;
         writePosition_ = 0;
         playPosition_ = 0;
