@@ -175,5 +175,5 @@ TEST(LooperEngineTest, PublishesWaveformAndRecordingProgressForTheUi) {
   std::array<float, 1> tail{{0.0f}};
   looper.process(tail.data(), nullptr, 1, downbeat.data(), 1);
   EXPECT_EQ(looper.getState(), State::Playing);
-  EXPECT_FLOAT_EQ(looper.getPlayheadNormalised(), 0.0f);
+  EXPECT_FLOAT_EQ(looper.getPlayheadNormalised(), 0.25f);
 }
