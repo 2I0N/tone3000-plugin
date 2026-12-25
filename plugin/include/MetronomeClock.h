@@ -168,7 +168,9 @@ public:
     const auto meter = timeSignature_.load(std::memory_order_acquire);
     const int numerator = static_cast<int>((meter >> 8) & 0xffu);
     const int denominator = static_cast<int>(meter & 0xffu);
-    const double beatsPerQuarter = 4.0 / static_cast<double>(denominator);
+    // BPM is quarter-note BPM. A denominator of 8 therefore produces
+    // two metronome beats per quarter note (eighth-note clicks).
+    const double beatsPerQuarter = static_cast<double>(denominator) / 4.0;
     const double samplesPerBeat =
         sampleRate * 60.0 / (bpm * beatsPerQuarter);
     if (!std::isfinite(samplesPerBeat) || samplesPerBeat < 1.0)
