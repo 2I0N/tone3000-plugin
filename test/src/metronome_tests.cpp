@@ -420,3 +420,23 @@ TEST(MetronomeClockTest, PublishesNormalisedPositionWithinTheCurrentBar) {
   clock.collectBeatEvents(24000, events.data(), static_cast<int>(events.size()));
   EXPECT_NEAR(clock.getBarPhase(), 0.25f, 0.0001f);
 }
+
+
+TEST(MetronomeClockTest, SilentTransportStartDoesNotEnableTheClick) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.startTransport();
+
+  EXPECT_TRUE(clock.isTransportRunning());
+  EXPECT_FALSE(clock.isRunning());
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      1, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(count, 1);
+  EXPECT_TRUE(events[0].isDownbeat);
+
+  std::array<float, 1> output{{0.0f}};
+  clock.renderClicks(output.data(), nullptr, 1, events.data(), count, true);
+  EXPECT_FLOAT_EQ(output[0], 0.0f);
+}
