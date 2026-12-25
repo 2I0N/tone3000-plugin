@@ -162,7 +162,10 @@ public:
   virtual void startMetronome() {}
   virtual void startMetronomeForLooperRecord() { startMetronome(); }
   virtual void stopMetronome() {}
+  virtual void cancelMetronomeCountIn() {}
   virtual bool isMetronomeRunning() { return false; }
+  virtual bool isMetronomeTransportRunning() { return isMetronomeRunning(); }
+  virtual float getMetronomeBarPhase() { return 0.0f; }
   virtual int getMetronomeCountInBeatNumber() { return 0; }
   virtual int getMetronomeCountInBeatsTotal() { return 0; }
   // Shared-clock looper controls. Preview backends remain inert.
@@ -170,7 +173,12 @@ public:
   virtual void cancelLooperPendingCommand() {}
   virtual void requestLooperPlay() {}
   virtual void requestLooperStop() {}
+  virtual void requestLooperStopImmediately() { requestLooperStop(); }
+  virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
   virtual void requestLooperOverdub() {}
+  virtual void setLooperLockTone(bool) {}
+  virtual bool getLooperLockTone() { return false; }
+  virtual bool isLooperLoopToneLocked() { return false; }
   virtual int getLooperState() { return 0; }
   virtual bool hasLooperLoop() { return false; }
   virtual std::size_t getLooperLoopLengthSamples() { return 0; }
