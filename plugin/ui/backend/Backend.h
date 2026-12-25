@@ -159,6 +159,7 @@ public:
 
   // Independent host-rate metronome. Preview backends default to an idle 120 BPM clock.
   virtual void startMetronome() {}
+  virtual void startMetronomeForLooperRecord() { startMetronome(); }
   virtual void stopMetronome() {}
   virtual bool isMetronomeRunning() { return false; }
   // Shared-clock looper controls. Preview backends remain inert.
