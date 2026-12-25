@@ -669,7 +669,17 @@ public:
     pendingLooperRecordWithCountIn.store(false, std::memory_order_release);
     looper.cancelPendingCommand();
   }
-  void requestLooperPlay() noexcept { looper.requestPlay(); }
+  void requestLooperPlay() noexcept {
+    // Start or resume the shared sample clock before queuing playback. If it
+    // was paused, startTransport() resumes its saved phase rather than zeroing it.
+    if (!metronome.isTransportRunning())
+      metronome.startTransport();
+    looper.requestPlay();
+  }
+  void requestLooperPause() noexcept {
+    looper.requestPause();
+    metronome.pauseTransport();
+  }
   void requestLooperStop() noexcept { looper.requestStop(); }
   void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
   void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
