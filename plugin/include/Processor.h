@@ -32,6 +32,7 @@
 #include "StereoOffset.h"
 #include "PresetManager.h"
 #include "TunerDetector.h"
+#include "MetronomeClock.h"
 #include "Vst3Host.h"
 
 class TONE3000Processor;
@@ -614,6 +615,22 @@ public:
   // Silences the output (faded) while the tuner screen is open; no effect otherwise.
   void setTunerMuted(bool muted) { tunerMuted.store(muted); }
   juce::var getTunerReading() { return tuner.getReading(); }
+
+  // Independent host-rate metronome. The click is mixed after the guitar
+  // chain, so it never passes through NAM, IR or hosted VST3 effects.
+  void startMetronome() noexcept { metronome.start(); }
+  void stopMetronome() noexcept { metronome.stop(); }
+  bool isMetronomeRunning() const noexcept { return metronome.isRunning(); }
+  void setMetronomeTempo(double bpm) noexcept { metronome.setTempo(bpm); }
+  double getMetronomeTempo() const noexcept { return metronome.getTempo(); }
+  void setMetronomeTimeSignature(int numerator, int denominator) noexcept {
+    metronome.setTimeSignature(numerator, denominator);
+  }
+  void setMetronomeCountInBars(int bars) noexcept { metronome.setCountInBars(bars); }
+  void setMetronomeLevel(float level) noexcept { metronome.setLevel(level); }
+  bool tapMetronomeTempo() noexcept {
+    return metronome.tapTempo(juce::Time::getMillisecondCounterHiRes());
+  }
 
   // Auto balance: one-shot chain energy match.
   // startAutoBalance() arms a "listening" measurement: the audio thread
@@ -1752,6 +1769,7 @@ private:
 
   // Tuner pitch detection (fed from processBlock when enabled)
   TunerDetector tuner;
+  MetronomeClock metronome;
 
   // Auto balance measurement state.
   // Lock-free audio↔message thread handshake. The audio thread only touches

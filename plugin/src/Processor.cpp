@@ -930,6 +930,7 @@ static float clampBelowNyquist(double sampleRate, float frequency) {
 void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   hostSampleRate = sampleRate;
   maxBlockSize = samplesPerBlock;
+  metronome.prepare(sampleRate);
 
   tuner.prepare(sampleRate);
 
@@ -1124,6 +1125,7 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 // #################
 void TONE3000Processor::releaseResources() {
   juce::Logger::writeToLog("[Processor] releaseResources() called");
+  metronome.stop();
 
   // The worker pool only lives while the host is running audio callbacks
   // (prepareToPlay restarts it). Stopping here also guarantees no worker
@@ -2374,6 +2376,13 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // applied (see AutoOffset.h). Sits before the output stage so the meters
   // show the mute honestly. Idle cost: one atomic load.
   // ##########
+  // The click is injected at the host rate after the full guitar rig and
+  // tone stack. It is consequently independent of chain oversampling,
+  // parallel routing and third-party VST3 effect processing.
+  metronome.process(buffer.getWritePointer(0),
+                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                    numSamples);
+
   autoOffset.applyOutputGain(buffer);
 
   // ###########

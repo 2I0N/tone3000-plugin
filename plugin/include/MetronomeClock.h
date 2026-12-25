@@ -1,0 +1,267 @@
+#pragma once
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <cstdint>
+
+// Sample-clock metronome renderer. All audio-thread state is private to
+// process(); control changes cross threads through atomics. Tap history is
+// message-thread-only (the UI is its sole caller).
+class MetronomeClock {
+public:
+  static constexpr double kMinTempoBpm = 30.0;
+  static constexpr double kMaxTempoBpm = 300.0;
+
+  void prepare(double sampleRate) noexcept {
+    if (std::isfinite(sampleRate) && sampleRate > 0.0)
+      sampleRate_.store(sampleRate, std::memory_order_relaxed);
+  }
+
+  void start() noexcept {
+    pendingCommand_.store(kStartCommand, std::memory_order_release);
+    running_.store(true, std::memory_order_release);
+  }
+
+  void stop() noexcept {
+    running_.store(false, std::memory_order_release);
+    pendingCommand_.store(kStopCommand, std::memory_order_release);
+  }
+
+  bool isRunning() const noexcept {
+    return running_.load(std::memory_order_acquire);
+  }
+
+  void setTempo(double bpm) noexcept {
+    if (std::isfinite(bpm))
+      tempoBpm_.store(std::clamp(bpm, kMinTempoBpm, kMaxTempoBpm),
+                      std::memory_order_relaxed);
+  }
+
+  double getTempo() const noexcept {
+    return tempoBpm_.load(std::memory_order_relaxed);
+  }
+
+  // The denominator is the note value represented by one metronome beat.
+  // BPM therefore remains quarter-note BPM: 6/8 at 120 BPM ticks twice per
+  // quarter note, while 4/4 ticks once per quarter note.
+  void setTimeSignature(int numerator, int denominator) noexcept {
+    numerator = std::clamp(numerator, 1, 16);
+    if (denominator != 1 && denominator != 2 && denominator != 4 &&
+        denominator != 8 && denominator != 16)
+      denominator = 4;
+
+    const auto packed = (static_cast<std::uint32_t>(numerator) << 8) |
+                        static_cast<std::uint32_t>(denominator);
+    timeSignature_.store(packed, std::memory_order_release);
+  }
+
+  int getTimeSignatureNumerator() const noexcept {
+    return static_cast<int>((timeSignature_.load(std::memory_order_acquire) >> 8) & 0xffu);
+  }
+
+  int getTimeSignatureDenominator() const noexcept {
+    return static_cast<int>(timeSignature_.load(std::memory_order_acquire) & 0xffu);
+  }
+
+  void setCountInBars(int bars) noexcept {
+    countInBars_.store(std::clamp(bars, 0, 4), std::memory_order_relaxed);
+  }
+
+  int getCountInBars() const noexcept {
+    return countInBars_.load(std::memory_order_relaxed);
+  }
+
+  void setLevel(float level) noexcept {
+    if (std::isfinite(level))
+      level_.store(std::clamp(level, 0.0f, 1.0f), std::memory_order_relaxed);
+  }
+
+  float getLevel() const noexcept {
+    return level_.load(std::memory_order_relaxed);
+  }
+
+  // Called on the message thread with a monotonic millisecond timestamp.
+  // A five-interval median rejects an occasional early/late tap without
+  // allowing one outlier to drag the tempo. A pause over 2.5 s starts a new
+  // tap sequence. The returned value is true when the tempo was updated.
+  bool tapTempo(double timestampMs) noexcept {
+    if (!std::isfinite(timestampMs))
+      return false;
+
+    if (lastTapMs_ < 0.0) {
+      lastTapMs_ = timestampMs;
+      tapIntervalCount_ = 0;
+      tapIntervalWrite_ = 0;
+      return false;
+    }
+
+    const double intervalMs = timestampMs - lastTapMs_;
+    lastTapMs_ = timestampMs;
+
+    if (intervalMs < 200.0 || intervalMs > 2000.0) {
+      tapIntervalCount_ = 0;
+      tapIntervalWrite_ = 0;
+      return false;
+    }
+
+    tapIntervalsMs_[tapIntervalWrite_] = intervalMs;
+    tapIntervalWrite_ = (tapIntervalWrite_ + 1) % tapIntervalsMs_.size();
+    tapIntervalCount_ = std::min(tapIntervalCount_ + 1, tapIntervalsMs_.size());
+
+    auto sorted = tapIntervalsMs_;
+    std::sort(sorted.begin(), sorted.begin() + static_cast<std::ptrdiff_t>(tapIntervalCount_));
+
+    double medianMs = 0.0;
+    if ((tapIntervalCount_ & 1u) != 0u) {
+      medianMs = sorted[tapIntervalCount_ / 2];
+    } else {
+      const auto upper = tapIntervalCount_ / 2;
+      medianMs = 0.5 * (sorted[upper - 1] + sorted[upper]);
+    }
+
+    setTempo(60000.0 / medianMs);
+    return true;
+  }
+
+  // Adds the click to the final, host-rate output buffer. This function is
+  // allocation-free, lock-free and does not touch the guitar/effect chain.
+  // Pass nullptr for right on a mono output.
+  void process(float* left, float* right, int numSamples) noexcept {
+    if (left == nullptr || numSamples <= 0)
+      return;
+
+    const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
+    if (command == kStopCommand) {
+      audioRunning_ = false;
+      nextBeat_ = false;
+      clickActive_ = false;
+      samplesUntilNextBeat_ = 0.0;
+      return;
+    }
+
+    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
+    if (sampleRate <= 0.0)
+      return;
+
+    if (command == kStartCommand) {
+      audioRunning_ = true;
+      beatInBar_ = 0;
+      countInBeatInBar_ = 0;
+      const auto meter = timeSignature_.load(std::memory_order_acquire);
+      const int numerator = static_cast<int>((meter >> 8) & 0xffu);
+      countInBeatsRemaining_ =
+          countInBars_.load(std::memory_order_relaxed) * numerator;
+      nextBeat_ = true;
+      clickActive_ = false;
+      samplesUntilNextBeat_ = 0.0;
+    }
+
+    if (!audioRunning_)
+      return;
+
+    const double bpm = tempoBpm_.load(std::memory_order_relaxed);
+    const auto meter = timeSignature_.load(std::memory_order_acquire);
+    const int numerator = static_cast<int>((meter >> 8) & 0xffu);
+    const int denominator = static_cast<int>(meter & 0xffu);
+    const double beatsPerQuarter = 4.0 / static_cast<double>(denominator);
+    const double samplesPerBeat =
+        sampleRate * 60.0 / (bpm * beatsPerQuarter);
+    if (!std::isfinite(samplesPerBeat) || samplesPerBeat < 1.0)
+      return;
+
+    for (int i = 0; i < numSamples; ++i) {
+      if (nextBeat_) {
+        beginBeat(sampleRate, numerator);
+        nextBeat_ = false;
+        samplesUntilNextBeat_ = samplesPerBeat;
+      }
+
+      float click = 0.0f;
+      if (clickActive_) {
+        click = clickAmplitude_ * clickEnvelope_ * clickCos_;
+        const float nextCos = clickCos_ * clickCosDelta_ - clickSin_ * clickSinDelta_;
+        clickSin_ = clickSin_ * clickCosDelta_ + clickCos_ * clickSinDelta_;
+        clickCos_ = nextCos;
+        clickEnvelope_ *= clickDecay_;
+        if (clickEnvelope_ < 0.001f)
+          clickActive_ = false;
+      }
+
+      const float scaledClick = click * level_.load(std::memory_order_relaxed);
+      left[i] += scaledClick;
+      if (right != nullptr)
+        right[i] += scaledClick;
+
+      samplesUntilNextBeat_ -= 1.0;
+      if (samplesUntilNextBeat_ <= 0.0) {
+        // Preserve fractional overshoot. This alternates adjacent integer
+        // sample intervals when the ideal beat period is fractional.
+        samplesUntilNextBeat_ += samplesPerBeat;
+        nextBeat_ = true;
+      }
+    }
+  }
+
+private:
+  static constexpr int kNoCommand = 0;
+  static constexpr int kStartCommand = 1;
+  static constexpr int kStopCommand = 2;
+
+  void beginBeat(double sampleRate, int numerator) noexcept {
+    bool accented = false;
+
+    if (countInBeatsRemaining_ > 0) {
+      accented = countInBeatInBar_ == 0;
+      countInBeatInBar_ = (countInBeatInBar_ + 1) % numerator;
+      --countInBeatsRemaining_;
+      if (countInBeatsRemaining_ == 0)
+        beatInBar_ = 0;
+    } else {
+      accented = beatInBar_ == 0;
+      beatInBar_ = (beatInBar_ + 1) % numerator;
+    }
+
+    const double frequency = accented ? 1760.0 : 1320.0;
+    const double phaseStep = 6.28318530717958647692 * frequency / sampleRate;
+    clickAmplitude_ = accented ? 0.34f : 0.24f;
+    clickEnvelope_ = 1.0f;
+    clickCos_ = 1.0f;
+    clickSin_ = 0.0f;
+    clickCosDelta_ = static_cast<float>(std::cos(phaseStep));
+    clickSinDelta_ = static_cast<float>(std::sin(phaseStep));
+    clickDecay_ = static_cast<float>(std::exp(-1.0 / (sampleRate * 0.009)));
+    clickActive_ = true;
+  }
+
+  std::atomic<double> sampleRate_{48000.0};
+  std::atomic<double> tempoBpm_{120.0};
+  std::atomic<std::uint32_t> timeSignature_{(4u << 8) | 4u};
+  std::atomic<int> countInBars_{0};
+  std::atomic<float> level_{1.0f};
+  std::atomic<int> pendingCommand_{kNoCommand};
+  std::atomic<bool> running_{false};
+
+  // Audio-thread-only clock and oscillator state.
+  bool audioRunning_ = false;
+  bool nextBeat_ = false;
+  bool clickActive_ = false;
+  int beatInBar_ = 0;
+  int countInBeatInBar_ = 0;
+  int countInBeatsRemaining_ = 0;
+  double samplesUntilNextBeat_ = 0.0;
+  float clickAmplitude_ = 0.0f;
+  float clickEnvelope_ = 0.0f;
+  float clickCos_ = 1.0f;
+  float clickSin_ = 0.0f;
+  float clickCosDelta_ = 1.0f;
+  float clickSinDelta_ = 0.0f;
+  float clickDecay_ = 1.0f;
+
+  // Message-thread-only tap-tempo state.
+  double lastTapMs_ = -1.0;
+  std::array<double, 5> tapIntervalsMs_{};
+  std::size_t tapIntervalCount_ = 0;
+  std::size_t tapIntervalWrite_ = 0;
+};
