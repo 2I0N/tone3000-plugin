@@ -106,10 +106,16 @@ bool ProcessorBackend::setChainBranch(const juce::String& side, const std::strin
   return processor_.setChainBranch(side, afterBlockId);
 }
 bool ProcessorBackend::clearChainBranch() { return processor_.clearChainBranch(); }
+bool ProcessorBackend::setChainBranchStereoSplit(bool stereo) {
+  return processor_.setChainBranchStereoSplit(stereo);
+}
 bool ProcessorBackend::setChainMerge(const juce::String& side, const std::string& afterBlockId) {
   return processor_.setChainMerge(side, afterBlockId);
 }
 bool ProcessorBackend::clearChainMerge() { return processor_.clearChainMerge(); }
+bool ProcessorBackend::setChainMergeLevelDb(float levelDb) {
+  return processor_.setChainMergeLevelDb(levelDb);
+}
 void ProcessorBackend::setStereoMode(bool enabled) { processor_.setStereoMode(enabled); }
 void ProcessorBackend::setSpreadPre(bool pre) { processor_.setSpreadPre(pre); }
 void ProcessorBackend::setInputMode(const juce::String& mode) {

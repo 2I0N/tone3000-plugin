@@ -214,11 +214,12 @@ ChainState ChainState::parse(const juce::var& v) {
   if (v["chainRight"].isArray())
     s.chainRight = list<ChainItem>(v, "chainRight", parseItem);
   if (v["branch"].isObject()) {
-    s.branch = ChainBranch{};
+    s.branch = ChainBranch{boolean(v["branch"], "stereoSplit", false)};
     s.chainHead = list<ChainItem>(v, "chainHead", parseItem);
   }
   if (v["merge"].isObject()) {
-    s.merge = ChainMerge{boolean(v["merge"], "mono")};
+    s.merge = ChainMerge{boolean(v["merge"], "mono"),
+                         static_cast<float>(num(v["merge"], "levelDb", 0.0))};
     s.chainTail = list<ChainItem>(v, "chainTail", parseItem);
   }
   return s;

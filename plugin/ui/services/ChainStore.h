@@ -71,8 +71,10 @@ public:
   bool swapChains();
   bool setBranch(ChainSide side, const std::string& afterBlockId);
   bool clearBranch();
+  bool setBranchStereoSplit(bool stereo);
   bool setMerge(ChainSide side, const std::string& afterBlockId);
   bool clearMerge();
+  void setMergeLevelDb(double levelDb);
   // Fire-and-forget (safe at drag rates); no resync.
   void setBlockParam(const std::string& blockId, const juce::String& param, double value);
   void setBlockParam(const std::string& blockId, const juce::String& param, bool value) {

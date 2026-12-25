@@ -209,6 +209,13 @@ bool ChainStore::clearBranch() {
                "Branch removed. The shared effects went back to their chain.", "Could not remove branch.");
 }
 
+bool ChainStore::setBranchStereoSplit(bool stereo) {
+  const bool changed = run([&] { return backend_.setChainBranchStereoSplit(stereo); });
+  if (changed)
+    help::announce(stereo ? "Branch split set to Stereo." : "Branch split set to Mono.");
+  return changed;
+}
+
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainMerge(toString(side), afterBlockId); },
                "Chains merged. The effects after this one are now shared by both chains.",
@@ -218,6 +225,10 @@ bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
 bool ChainStore::clearMerge() {
   return route([&] { return backend_.clearChainMerge(); },
                "Merge removed. The shared effects went back to their chain.", "Could not remove merge.");
+}
+
+void ChainStore::setMergeLevelDb(double levelDb) {
+  backend_.setChainMergeLevelDb(static_cast<float>(levelDb));
 }
 
 void ChainStore::setBlockParam(const std::string& blockId, const juce::String& param, double value) {

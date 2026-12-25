@@ -179,9 +179,12 @@ struct ActivePreset {
 // blocks of `chainTail` on the result. `mono`: the chains are summed to one
 // signal at the merge (an amp in the tail, or a mono rig) instead of being
 // placed on a stereo bus by the pans.
-struct ChainBranch {};
+struct ChainBranch {
+  bool stereoSplit = false;  // False: mono source duplicated; true: preserve L/R.
+};
 struct ChainMerge {
   bool mono = false;
+  float levelDb = 0.0f;  // Post-matrix gain into the shared tail.
 };
 
 struct ChainState {
