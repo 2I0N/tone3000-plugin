@@ -23,11 +23,15 @@ public:
       sampleRate_.store(sampleRate, std::memory_order_relaxed);
   }
 
-  void start() noexcept {
+  void startTransport() noexcept {
     const bool wasRunning = running_.exchange(true, std::memory_order_acq_rel);
-    clickEnabled_.store(true, std::memory_order_release);
     if (!wasRunning)
       pendingCommand_.store(kStartCommand, std::memory_order_release);
+  }
+
+  void start() noexcept {
+    startTransport();
+    clickEnabled_.store(true, std::memory_order_release);
   }
 
   // Start a one-shot count-in. If the transport is already running, the
@@ -202,11 +206,15 @@ public:
 
     const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
     if (pendingCancelCountIn_.exchange(false, std::memory_order_acq_rel)) {
+      if (countInBeatsRemaining_ > 0) {
+        const auto meter = timeSignature_.load(std::memory_order_acquire);
+        const int numerator = static_cast<int>((meter >> 8) & 0xffu);
+        beatInBar_ = countInBeatInBar_ % juce::jmax(1, numerator);
+      }
       countInBeatsRemaining_ = 0;
       countInBeatInBar_ = 0;
       countInBeatNumber_.store(0, std::memory_order_release);
       countInBeatsTotal_.store(0, std::memory_order_release);
-      beatInBar_ = 0;
     }
 
     if (command == kStopCommand) {
