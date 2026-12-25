@@ -121,6 +121,8 @@ public:
   void startMetronomeForLooperRecord() override;
   void stopMetronome() override;
   bool isMetronomeRunning() override;
+  int getMetronomeCountInBeatNumber() override;
+  int getMetronomeCountInBeatsTotal() override;
   void setMetronomeTempo(double bpm) override;
   double getMetronomeTempo() override;
   bool tapMetronomeTempo() override;
