@@ -57,6 +57,8 @@ private:
   std::array<float, kWaveformPoints> waveform_{};
   int expectedStateAfterCommand_ = -1;
   int lastState_ = -1;
+  int lastCountInBeat_ = -1;
+  int lastCountInTotal_ = -1;
   std::size_t lastDisplayLength_ = 0;
   float lastPlayhead_ = -1.0f;
   bool recordQueued_ = false;
