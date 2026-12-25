@@ -305,6 +305,8 @@ void ProcessorBackend::startMetronome() { processor_.startMetronome(); }
 void ProcessorBackend::startMetronomeForLooperRecord() { processor_.startMetronomeForLooperRecord(); }
 void ProcessorBackend::stopMetronome() { processor_.stopMetronome(); }
 bool ProcessorBackend::isMetronomeRunning() { return processor_.isMetronomeRunning(); }
+int ProcessorBackend::getMetronomeCountInBeatNumber() { return processor_.getMetronomeCountInBeatNumber(); }
+int ProcessorBackend::getMetronomeCountInBeatsTotal() { return processor_.getMetronomeCountInBeatsTotal(); }
 void ProcessorBackend::setMetronomeTempo(double bpm) { processor_.setMetronomeTempo(bpm); }
 double ProcessorBackend::getMetronomeTempo() { return processor_.getMetronomeTempo(); }
 bool ProcessorBackend::tapMetronomeTempo() { return processor_.tapMetronomeTempo(); }
