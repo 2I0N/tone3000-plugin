@@ -132,6 +132,17 @@ public:
   float getMetronomeLevel() override;
   void setMetronomeSound(int sound) override;
   int getMetronomeSound() override;
+  void requestLooperRecord() override;
+  void requestLooperPlay() override;
+  void requestLooperStop() override;
+  void requestLooperOverdub() override;
+  int getLooperState() override;
+  bool hasLooperLoop() override;
+  std::size_t getLooperLoopLengthSamples() override;
+  bool isLooperCapacityReached() override;
+  float getLooperFeedback() override;
+  void setLooperFeedback(float feedback) override;
+  double getLooperSampleRate() override;
 
   juce::var getVst3PluginList() override;
   void startVst3Scan() override;
