@@ -405,8 +405,7 @@ void LooperView::paint(juce::Graphics& g) {
   paint::text(g, "LOOPER", {32, 24, 180, 18}, Fonts::sans(11, true),
               theme::kGray);
   paint::text(g, recordQueued_ ? "COUNT-IN" : stateName(state),
-              {32, 48, 280, 34}, Fonts::sans(22, true),
-              recordQueued_ ? theme::kWhite : theme::kWhite);
+              {32, 48, 280, 34}, Fonts::sans(22, true), theme::kWhite);
 
   const auto wave = waveformBounds().toFloat();
   if (recordQueued_) {

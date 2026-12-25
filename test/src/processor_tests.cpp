@@ -429,15 +429,16 @@ TEST(ProcessorTest, LooperUsesSharedMetronomeDownbeatsAtExactSamples) {
 
   proc.requestLooperStop();
   for (int block = 0; block < 24 &&
-                       proc.getLooperState() != LooperEngine::State::Playing;
+                       proc.getLooperState() != LooperEngine::State::Stopped;
        ++block) {
     buffer.clear();
     proc.processBlock(buffer, midi);
   }
 
-  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
   EXPECT_TRUE(proc.hasLooperLoop());
   EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
 }
 
 TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
@@ -468,8 +469,20 @@ TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
   buffer.clear();
   proc.processBlock(buffer, midi);
 
-  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
   EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+
+  // Playback is explicitly restarted at the next shared bar downbeat. The
+  // new playhead and metronome phase should then advance together.
+  proc.requestLooperPlay();
+  for (int block = 0; block < 24 &&
+                       proc.getLooperState() != LooperEngine::State::Playing;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
   EXPECT_NEAR(proc.getLooperPlayheadNormalised(), proc.getMetronomeBarPhase(),
               1.0e-4f);
 }

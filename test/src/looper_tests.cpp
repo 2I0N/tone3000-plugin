@@ -36,7 +36,7 @@ TEST(LooperEngineTest, CommandsWaitForANonCountInBarDownbeat) {
   EXPECT_EQ(looper.getState(), State::Recording);
 }
 
-TEST(LooperEngineTest, RecordingStopsAndPlaybackStartsOnExactDownbeatSample) {
+TEST(LooperEngineTest, RecordingStopsAtDownbeatAndLeavesPlayheadAtStart) {
   LooperEngine looper;
   looper.prepare(48000.0, 1.0);
 
