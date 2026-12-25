@@ -45,7 +45,7 @@ LooperView::LooperView(Backend& backend)
 
   record_.setMetrics({24, 12, 15.0f, 8});
   record_.setTitle("Record or stop recording");
-  record_.setHelpText("Starts with a one-bar count-in when the metronome is stopped. Press again to finish at the next bar.");
+  record_.setHelpText("Starts with a one-bar count-in when the metronome is stopped. Press again to finish at the next bar. Keyboard: R.");
   record_.onClick = [this] {
     if (backend_.getLooperState() == kRecording) {
       stopRecording();
@@ -361,7 +361,10 @@ void LooperView::resized() {
 }
 
 bool LooperView::keyPressed(const juce::KeyPress& key) {
-  if (key == juce::KeyPress('r', juce::ModifierKeys::noModifiers, 0)) {
+  if (key.getModifiers().isAnyModifierKeyDown())
+    return false;
+  const int code = key.getKeyCode();
+  if (code == 'r' || code == 'R') {
     if (backend_.getLooperState() == kRecording)
       stopRecording();
     else if (recordQueued_)
@@ -370,11 +373,11 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
       beginRecording();
     return true;
   }
-  if (key == juce::KeyPress('p', juce::ModifierKeys::noModifiers, 0)) {
+  if (code == 'p' || code == 'P') {
     togglePlayback();
     return true;
   }
-  if (key == juce::KeyPress('o', juce::ModifierKeys::noModifiers, 0)) {
+  if (code == 'o' || code == 'O') {
     toggleOverdub();
     return true;
   }
