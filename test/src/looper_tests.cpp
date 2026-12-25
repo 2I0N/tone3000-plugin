@@ -1,0 +1,151 @@
+#include "LooperEngine.h"
+
+#include <gtest/gtest.h>
+
+#include <array>
+
+namespace {
+
+using State = LooperEngine::State;
+using Beat = LooperEngine::BeatEvent;
+
+}  // namespace
+
+TEST(LooperEngineTest, CommandsWaitForANonCountInBarDownbeat) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+  looper.requestRecord();
+
+  std::array<float, 4> audio{{0.1f, 0.2f, 0.3f, 0.4f}};
+  looper.process(audio.data(), nullptr, static_cast<int>(audio.size()), nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Empty);
+
+  const std::array<Beat, 1> ordinaryBeat{{Beat{0, false, false}}};
+  looper.process(audio.data(), nullptr, static_cast<int>(audio.size()),
+                 ordinaryBeat.data(), static_cast<int>(ordinaryBeat.size()));
+  EXPECT_EQ(looper.getState(), State::Empty);
+
+  const std::array<Beat, 1> countInDownbeat{{Beat{0, true, true}}};
+  looper.process(audio.data(), nullptr, static_cast<int>(audio.size()),
+                 countInDownbeat.data(), static_cast<int>(countInDownbeat.size()));
+  EXPECT_EQ(looper.getState(), State::Empty);
+
+  const std::array<Beat, 1> mainDownbeat{{Beat{0, true, false}}};
+  looper.process(audio.data(), nullptr, static_cast<int>(audio.size()),
+                 mainDownbeat.data(), static_cast<int>(mainDownbeat.size()));
+  EXPECT_EQ(looper.getState(), State::Recording);
+}
+
+TEST(LooperEngineTest, RecordingStopsAndPlaybackStartsOnExactDownbeatSample) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> start{{Beat{0, true, false}}};
+  std::array<float, 2> firstBlock{{0.1f, 0.2f}};
+  looper.process(firstBlock.data(), nullptr, 2, start.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Recording);
+
+  looper.requestStop();
+  const std::array<Beat, 1> nextBar{{Beat{1, true, false}}};
+  std::array<float, 3> secondBlock{{0.3f, 0.4f, 0.5f}};
+  looper.process(secondBlock.data(), nullptr, 3, nextBar.data(), 1);
+
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_EQ(looper.getLoopLengthSamples(), 3u);
+  EXPECT_FLOAT_EQ(secondBlock[0], 0.3f);
+  EXPECT_FLOAT_EQ(secondBlock[1], 0.5f);
+  EXPECT_FLOAT_EQ(secondBlock[2], 0.7f);
+}
+
+TEST(LooperEngineTest, PlaybackWrapsAndPreservesLiveInput) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> start{{Beat{0, true, false}}};
+  std::array<float, 2> recorded{{0.1f, 0.2f}};
+  looper.process(recorded.data(), nullptr, 2, start.data(), 1);
+
+  looper.requestStop();
+  const std::array<Beat, 1> nextBar{{Beat{0, true, false}}};
+  std::array<float, 3> playback{{0.0f, 0.0f, 0.0f}};
+  looper.process(playback.data(), nullptr, 3, nextBar.data(), 1);
+
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_FLOAT_EQ(playback[0], 0.1f);
+  EXPECT_FLOAT_EQ(playback[1], 0.2f);
+  EXPECT_FLOAT_EQ(playback[2], 0.1f);
+}
+
+TEST(LooperEngineTest, OverdubIsToggledAtTheBarAndAddsToTheExistingLoop) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> recorded{{0.1f, 0.2f}};
+  looper.process(recorded.data(), nullptr, 2, downbeat.data(), 1);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+
+  // The one-sample call consumed loop sample zero; the read head is at sample 1.
+  looper.requestOverdub();
+  std::array<float, 1> overdubInput{{0.05f}};
+  looper.process(overdubInput.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Overdubbing);
+  EXPECT_FLOAT_EQ(overdubInput[0], 0.25f);
+
+  // Toggle overdub off at the next bar. Playback exposes the overdub.
+  looper.requestOverdub();
+  std::array<float, 1> verify{{0.0f}};
+  looper.process(verify.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_FLOAT_EQ(verify[0], 0.25f);
+}
+
+TEST(LooperEngineTest, StopLeavesTheLoopAvailableForRestart) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> recorded{{0.25f, -0.25f}};
+  looper.process(recorded.data(), nullptr, 2, downbeat.data(), 1);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_TRUE(looper.hasLoop());
+
+  looper.requestStop();
+  std::array<float, 1> stopped{{0.0f}};
+  looper.process(stopped.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Stopped);
+  EXPECT_TRUE(looper.hasLoop());
+
+  looper.requestPlay();
+  std::array<float, 2> restarted{{0.0f, 0.0f}};
+  looper.process(restarted.data(), nullptr, 2, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_FLOAT_EQ(restarted[0], 0.25f);
+  EXPECT_FLOAT_EQ(restarted[1], -0.25f);
+}
+
+TEST(LooperEngineTest, LoopStorageIsBoundedAndRecordingStopsAtCapacity) {
+  LooperEngine looper;
+  looper.prepare(4.0, 1.0);
+  EXPECT_EQ(looper.getCapacitySamples(), 4u);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 6> input{{0.1f, 0.2f, 0.3f, 0.4f, 0.5f, 0.6f}};
+  looper.process(input.data(), nullptr, 6, downbeat.data(), 1);
+
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_EQ(looper.getLoopLengthSamples(), 4u);
+  EXPECT_TRUE(looper.wasCapacityReached());
+}
