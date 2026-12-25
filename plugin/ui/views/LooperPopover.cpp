@@ -137,7 +137,7 @@ void LooperPopover::sync() {
   playStop_.setEnabled(hasLoop && state != kRecording);
 
   overdub_.setEnabled(playing);
-  overdub_.setFillWhenActive(state == kOverdubbing);
+  overdub_.setLabel(state == kOverdubbing ? "OVERDUB ON" : "OVERDUB");
 
   feedback_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperFeedback()));
 
