@@ -464,8 +464,7 @@ TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
 
   // We are 128 samples into the second bar. Trimming to the first complete
   // bar must put the metronome and the new playback head at the same phase.
-  proc.resetLooperTransportBarPhase();
-  proc.requestLooperStopAtPreviousBar();
+  proc.requestLooperStopAtNearestBar();
   buffer.clear();
   proc.processBlock(buffer, midi);
 
@@ -485,6 +484,42 @@ TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
   ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
   EXPECT_NEAR(proc.getLooperPlayheadNormalised(), proc.getMetronomeBarPhase(),
               1.0e-4f);
+}
+
+TEST(ProcessorTest, LooperNearestBarStopChoosesTheFollowingBoundaryWhenCloser) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // 1/4 at 300 BPM gives a 9,600-sample bar. After 29 blocks (14,848
+  // samples), the transport is 5,248 samples into bar two, past halfway.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 29; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+  EXPECT_GT(proc.getMetronomeBarPhase(), 0.5f);
+
+  proc.requestLooperStopAtNearestBar();
+  for (int block = 0; block < 10 &&
+                       proc.getLooperState() != LooperEngine::State::Stopped;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 19200u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
 }
 
 TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {

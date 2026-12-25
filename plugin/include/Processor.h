@@ -663,6 +663,14 @@ public:
   void requestLooperStop() noexcept { looper.requestStop(); }
   void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
   void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
+  // Resolve the nearest boundary from the transport phase on the audio thread,
+  // not from a possibly stale UI-thread phase snapshot.
+  void requestLooperStopAtNearestBar() noexcept {
+    pendingLooperNearestBarCommand.store(1, std::memory_order_release);
+  }
+  void requestLooperEndOverdubAtNearestBar() noexcept {
+    pendingLooperNearestBarCommand.store(2, std::memory_order_release);
+  }
   void resetLooperTransportBarPhase() noexcept { metronome.resetBarPhase(); }
   void requestLooperOverdub() noexcept { looper.requestOverdub(); }
   void requestLooperBeginOverdub() noexcept { looper.requestBeginOverdub(); }
@@ -1836,6 +1844,8 @@ private:
   TunerDetector tuner;
   MetronomeClock metronome;
   LooperEngine looper;
+  // 0 = none, 1 = finish recording at the nearest bar, 2 = finish overdub.
+  std::atomic<int> pendingLooperNearestBarCommand{0};
 
   // Auto balance measurement state.
   // Lock-free audio↔message thread handshake. The audio thread only touches

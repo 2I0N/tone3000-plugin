@@ -335,11 +335,13 @@ void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
 void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
 void ProcessorBackend::requestLooperStopImmediately() { processor_.requestLooperStopImmediately(); }
 void ProcessorBackend::requestLooperStopAtPreviousBar() { processor_.requestLooperStopAtPreviousBar(); }
+void ProcessorBackend::requestLooperStopAtNearestBar() { processor_.requestLooperStopAtNearestBar(); }
 void ProcessorBackend::resetLooperTransportBarPhase() { processor_.resetLooperTransportBarPhase(); }
 void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(); }
 void ProcessorBackend::requestLooperBeginOverdub() { processor_.requestLooperBeginOverdub(); }
 void ProcessorBackend::requestLooperEndOverdub() { processor_.requestLooperEndOverdub(); }
 void ProcessorBackend::requestLooperEndOverdubAtPreviousBar() { processor_.requestLooperEndOverdubAtPreviousBar(); }
+void ProcessorBackend::requestLooperEndOverdubAtNearestBar() { processor_.requestLooperEndOverdubAtNearestBar(); }
 void ProcessorBackend::setLooperLockTone(bool enabled) { processor_.setLooperLockTone(enabled); }
 bool ProcessorBackend::getLooperLockTone() { return processor_.getLooperLockTone(); }
 bool ProcessorBackend::isLooperLoopToneLocked() { return processor_.isLooperLoopToneLocked(); }

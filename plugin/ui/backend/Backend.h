@@ -176,11 +176,15 @@ public:
   virtual void requestLooperStop() {}
   virtual void requestLooperStopImmediately() { requestLooperStop(); }
   virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
+  virtual void requestLooperStopAtNearestBar() { requestLooperStop(); }
   virtual void resetLooperTransportBarPhase() {}
   virtual void requestLooperOverdub() {}
   virtual void requestLooperBeginOverdub() { requestLooperOverdub(); }
   virtual void requestLooperEndOverdub() { requestLooperOverdub(); }
   virtual void requestLooperEndOverdubAtPreviousBar() {
+    requestLooperEndOverdub();
+  }
+  virtual void requestLooperEndOverdubAtNearestBar() {
     requestLooperEndOverdub();
   }
   virtual void setLooperLockTone(bool) {}

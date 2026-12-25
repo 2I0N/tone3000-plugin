@@ -2183,6 +2183,27 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     pitchShift.process(buffer);
   }
 
+  // Resolve user stop requests against the exact transport phase at this
+  // audio-callback boundary. Reading the phase in the UI can be one host block
+  // stale, which is enough to choose the wrong side just after a downbeat.
+  const int nearestBarCommand =
+      pendingLooperNearestBarCommand.exchange(0, std::memory_order_acq_rel);
+  if (nearestBarCommand == 1) {
+    if (metronome.getBarPhase() <= 0.5f && looper.canTrimToPreviousBar()) {
+      metronome.resetBarPhase();
+      looper.requestStopAtPreviousBar();
+    } else {
+      looper.requestStop();
+    }
+  } else if (nearestBarCommand == 2) {
+    if (metronome.getBarPhase() <= 0.5f) {
+      metronome.resetBarPhase();
+      looper.requestEndOverdubAtPreviousBar();
+    } else {
+      looper.requestEndOverdub();
+    }
+  }
+
   // Collect transport events once. Dry loops run before the chain; printed
   // loops run after it so a stored rhythm tone remains fixed when the live
   // guitar switches to a lead rig.

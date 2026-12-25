@@ -146,15 +146,9 @@ void LooperView::stopRecording() {
   recordStopQueued_ = true;
   expectedStateAfterCommand_ = kStopped;
 
-  // Use the nearest bar boundary. When trimming back to the previous one,
-  // realign the transport to the loop's new start at the same sample.
-  if (backend_.getMetronomeBarPhase() <= 0.5f &&
-      backend_.canTrimLooperToPreviousBar()) {
-    backend_.resetLooperTransportBarPhase();
-    backend_.requestLooperStopAtPreviousBar();
-  } else {
-    backend_.requestLooperStop();
-  }
+  // The audio thread chooses the nearest boundary using the current
+  // transport phase at its next callback, avoiding a stale UI phase read.
+  backend_.requestLooperStopAtNearestBar();
 
   updateTransportControls();
   repaint();
@@ -246,12 +240,7 @@ void LooperView::stopOverdub() {
   if (backend_.getLooperState() != kOverdubbing || overdubCommandQueued_)
     return;
 
-  if (backend_.getMetronomeBarPhase() <= 0.5f) {
-    backend_.resetLooperTransportBarPhase();
-    backend_.requestLooperEndOverdubAtPreviousBar();
-  } else {
-    backend_.requestLooperEndOverdub();
-  }
+  backend_.requestLooperEndOverdubAtNearestBar();
   expectedStateAfterCommand_ = kPlaying;
   overdubCommandQueued_ = true;
   updateTransportControls();
