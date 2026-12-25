@@ -46,6 +46,16 @@ public:
     return running_.load(std::memory_order_acquire);
   }
 
+  // Published count-in position for UI feedback. Beat number is one-based
+  // and advances from the exact same sample-clock events as the click.
+  int getCountInBeatNumber() const noexcept {
+    return countInBeatNumber_.load(std::memory_order_acquire);
+  }
+
+  int getCountInBeatsTotal() const noexcept {
+    return countInBeatsTotal_.load(std::memory_order_acquire);
+  }
+
   void setTempo(double bpm) noexcept {
     if (std::isfinite(bpm))
       tempoBpm_.store(std::clamp(bpm, kMinTempoBpm, kMaxTempoBpm),
@@ -165,6 +175,8 @@ public:
     const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
     if (command == kStopCommand) {
       audioRunning_ = false;
+      countInBeatNumber_.store(0, std::memory_order_release);
+      countInBeatsTotal_.store(0, std::memory_order_release);
       nextBeat_ = false;
       firstBeatAfterStart_ = false;
       clickActive_ = false;
@@ -182,6 +194,8 @@ public:
           ? pendingStartCountInBars_.load(std::memory_order_relaxed)
           : countInBars_.load(std::memory_order_relaxed);
       countInBeatsRemaining_ = countInBars * numerator;
+      countInBeatNumber_.store(0, std::memory_order_release);
+      countInBeatsTotal_.store(countInBeatsRemaining_, std::memory_order_release);
       nextBeat_ = true;
       firstBeatAfterStart_ = true;
       clickActive_ = false;
@@ -334,6 +348,9 @@ private:
     isCountIn = countInBeatsRemaining_ > 0;
     if (isCountIn) {
       isDownbeat = countInBeatInBar_ == 0;
+      countInBeatNumber_.store(
+          countInBeatsTotal_.load(std::memory_order_relaxed) - countInBeatsRemaining_ + 1,
+          std::memory_order_release);
       countInBeatInBar_ = (countInBeatInBar_ + 1) % numerator;
       --countInBeatsRemaining_;
       if (countInBeatsRemaining_ == 0)
@@ -385,6 +402,8 @@ private:
   std::atomic<std::uint32_t> timeSignature_{(4u << 8) | 4u};
   std::atomic<int> countInBars_{0};
   std::atomic<int> pendingStartCountInBars_{0};
+  std::atomic<int> countInBeatNumber_{0};
+  std::atomic<int> countInBeatsTotal_{0};
   std::atomic<float> level_{1.0f};
   std::atomic<int> sound_{0};
   std::atomic<int> pendingCommand_{kNoCommand};
