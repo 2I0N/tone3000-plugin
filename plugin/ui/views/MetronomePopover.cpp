@@ -408,41 +408,62 @@ void MetronomePopover::paint(juce::Graphics& g) {
     return;
   }
 
-  // Enlarge the toolbar SVG directly rather than inventing a new drawing:
-  // the same tapered outline and a single swinging pendulum line.
-  constexpr float centreX = kWidth * 0.5f;
-  constexpr float scale = 2.8f;
+  // The toolbar glyph is a 24x24 SVG with a 2px stroke, round caps,
+  // and round joins. Scale its geometry and stroke together for this larger
+  // version so the outline and pendulum keep the same proportions.
+  constexpr int centreX = kWidth / 2;
+  constexpr float scale = 2.5f;
   constexpr float topY = 8.0f;
-
-  const auto lineColour = theme::kMuted;
-  const auto pendulumColour = theme::kWhite;
+  const auto iconX = [centreX, scale](float x) {
+    return static_cast<float>(centreX) + (x - 12.0f) * scale;
+  };
+  const auto iconY = [topY, scale](float y) {
+    return topY + (y - 3.0f) * scale;
+  };
 
   juce::Path casing;
-  casing.startNewSubPath(centreX - 3.0f * scale, topY);
-  casing.lineTo(centreX + 3.0f * scale, topY);
-  casing.lineTo(centreX + 9.0f * scale, topY + 17.0f * scale);
-  casing.lineTo(centreX - 9.0f * scale, topY + 17.0f * scale);
+  casing.startNewSubPath(iconX(9.0f), iconY(3.0f));
+  casing.lineTo(iconX(15.0f), iconY(3.0f));
+  casing.lineTo(iconX(21.0f), iconY(20.0f));
+  casing.cubicTo(iconX(21.233f), iconY(20.826f),
+                 iconX(20.406f), iconY(21.810f),
+                 iconX(19.58f), iconY(22.0f));
+  casing.lineTo(iconX(4.42f), iconY(22.0f));
+  casing.cubicTo(iconX(3.594f), iconY(21.810f),
+                 iconX(2.767f), iconY(20.826f),
+                 iconX(3.0f), iconY(20.0f));
+  casing.lineTo(iconX(9.0f), iconY(3.0f));
   casing.closeSubPath();
 
-  g.setColour(lineColour);
-  g.strokePath(casing, juce::PathStrokeType(1.7f));
+  const float strokeWidth = 2.0f * scale;
+  const juce::PathStrokeType roundedStroke(
+      strokeWidth, juce::PathStrokeType::curved,
+      juce::PathStrokeType::rounded);
+
+  g.setColour(theme::kWhite);
+  g.strokePath(casing, roundedStroke);
 
   const double bpm = backend_.getMetronomeTempo();
-  // SVG path: M12 6 v10 l4 -2.5. Rotate these same segments around (12, 6).
-  const float pivotX = centreX;
-  const float pivotY = topY + 3.0f * scale;
+
+  // Anchor the rod at the lower end of the toolbar icon's inner line
+  // (12, 16); its upper end swings from side to side.
+  const float pivotX = iconX(12.0f);
+  const float pivotY = iconY(16.0f);
+  const float rodLength = 10.0f * scale;
   const float angle = static_cast<float>(pendulumAngle_);
   const float cosA = std::cos(angle);
   const float sinA = std::sin(angle);
 
   const juce::Point<float> rodEnd{
-      pivotX + sinA * (10.0f * scale),
-      pivotY + cosA * (10.0f * scale)};
-  g.setColour(pendulumColour);
-  g.drawLine(pivotX, pivotY, rodEnd.x, rodEnd.y, 2.2f);
+      pivotX + sinA * rodLength,
+      pivotY - cosA * rodLength};
+  juce::Path pendulum;
+  pendulum.startNewSubPath(rodEnd);
+  pendulum.lineTo(pivotX, pivotY);
+  g.setColour(theme::kWhite);
+  g.strokePath(pendulum, roundedStroke);
 
-  // Keep the tempo readable below the enlarged glyph, without a separate dial
-  // or decorative base competing with the icon itself.
+  // Keep the tempo readable below the enlarged glyph.
   const auto tempoText = juce::String(juce::roundToInt(bpm)) + " BPM";
   paint::text(g, tempoText, juce::Rectangle<int>(centreX - 42, 62, 84, 18),
               Fonts::mono(12, true), theme::kWhite, juce::Justification::centred);
