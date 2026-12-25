@@ -690,7 +690,7 @@ void PluginRoot::setLooperShown(bool shown) {
 
   if (!moveFocus) return;
   if (shown) looper_->grabKeyboardFocus();
-  else header_.grabKeyboardFocus();
+  else header_.focusLooperButton();
 }
 
 // The MIDI-mapped tuner control.
