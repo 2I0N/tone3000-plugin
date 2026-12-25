@@ -118,6 +118,8 @@ void MetronomePopover::refresh() {
 void MetronomePopover::syncRunning() {
   const bool running = backend_.isMetronomeRunning();
   startStop_.setLabel(running ? "STOP" : "START");
+  startStop_.setTitle(running ? "Stop metronome" : "Start metronome");
+  startStop_.setHelpText(running ? "Stop the metronome click." : "Start the metronome click.");
   resized();
   if (onRunningChanged) onRunningChanged(running);
 }
