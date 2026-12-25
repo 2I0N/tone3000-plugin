@@ -25,6 +25,8 @@
 #include "services/ChainStore.h"
 #include "services/Services.h"
 #include "widgets/DragScroller.h"
+#include "widgets/IconButton.h"
+#include "widgets/Popover.h"
 #include "widgets/AccessibleGroup.h"
 
 namespace t3k::ui {
@@ -83,6 +85,7 @@ private:
   // each chain's edge on its row.
   struct Junction {
     std::unique_ptr<juce::Component> dot;
+    std::unique_ptr<IconButton> settings;
     std::optional<int> x;
     int sharedEdge = 0, leftEdge = 0, rightEdge = 0;
   };
@@ -103,6 +106,8 @@ private:
   std::optional<ChainSide> laneAfter(ChainSide side, ChainSide home) const;
   // Routing dots follow the state; none while a drag is in flight.
   void applyRouting(bool interactive);
+  void openBranchSettings();
+  void openMergeSettings();
   // The keyboard focus is on a routing dot.
   bool routingFocused() const;
   void focusRouting(const Junction& point, const std::vector<std::string>& ahead);
@@ -136,6 +141,7 @@ private:
   bool restorePending_ = true;
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
   Junction branchPoint_, mergePoint_;
+  std::unique_ptr<Popover> branchSettingsPopover_, mergeSettingsPopover_;
   std::unique_ptr<Ghost> ghost_;
   juce::Point<int> grabOffset_;
 };
