@@ -409,6 +409,37 @@ TEST(ProcessorTest, IgnoresGarbageLegacyAndNewerSchemaState) {
   EXPECT_NEAR(inputLevel(), 0.7f, 1e-5f) << "state from a newer schema must be ignored";
 }
 
+TEST(ProcessorTest, LooperUsesSharedMetronomeDownbeatsAtExactSamples) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // A 1/4 bar makes each quarter-note event a bar downbeat.
+  // At 300 BPM and 48 kHz, the next downbeat is exactly 9600 samples away.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  buffer.clear();
+  proc.processBlock(buffer, midi);
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+
+  proc.requestLooperStop();
+  for (int block = 0; block < 24 &&
+                       proc.getLooperState() != LooperEngine::State::Playing;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
+  EXPECT_TRUE(proc.hasLooperLoop());
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+}
+
 TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
   // No IRs loaded → the report must still cover the 5 Hz DC blocker decay
   // (2 s), so hosts don't truncate render tails.
