@@ -6,7 +6,6 @@
 
 #include "AccountMenu.h"
 #include "MetronomePopover.h"
-#include "LooperPopover.h"
 #include "PresetBar.h"
 #include "StereoModeToggle.h"
 #include "core/CustomIcons.h"
@@ -30,6 +29,7 @@ public:
   void setTunerShown(bool shown);
   void focusTunerButton() { if (tuner_.isShowing()) tuner_.grabKeyboardFocus(); }
   void focusAccount() { if (account_.isShowing()) account_.grabKeyboardFocus(); }
+  void setLooperShown(bool shown);
   void refreshQuickSlots();
   bool quickSlotStored(int oneBasedSlot) const;
 
@@ -37,6 +37,7 @@ public:
   std::function<void(bool stereo)> onStereoToggle;
   std::function<void()> onUndo, onRedo, onCloseAllPluginWindows, onOpenSettings, onLogin, onLogout;
   std::function<void(int oneBasedSlot)> onRecallQuickSlot;
+  std::function<void()> onOpenLooper;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
@@ -59,7 +60,7 @@ private:
   IconButton metronome_{custom_icons::kMetronome, 28, 18};
   MetronomePopover metronomePanel_;
   IconButton looper_{Icon::AudioLines, 28};
-  LooperPopover looperPanel_;
+  bool looperShown_ = false;
   IconButton closePluginWindows_{Icon::X, 28};
   IconButton undo_{Icon::Undo2, 28};
   IconButton redo_{Icon::Redo2, 28};
