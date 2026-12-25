@@ -2468,6 +2468,11 @@ struct RoutingTests : juce::UnitTest {
     auto* chip = drive::byHelpPrefix(root, "Merged:");
     return chip != nullptr && chip->isShowing();
   }
+  static Clickable* settingsButton(PluginRoot& root, const juce::String& title) {
+    return dynamic_cast<Clickable*>(drive::find(root, [&](juce::Component& c) {
+      return c.getTitle() == title && c.isShowing();
+    }));
+  }
   static GalleryLane* laneOf(PluginRoot& root, ChainSide side) {
     return dynamic_cast<GalleryLane*>(drive::find(root, [&](juce::Component& c) {
       auto* lane = dynamic_cast<GalleryLane*>(&c);
@@ -2750,6 +2755,73 @@ struct RoutingTests : juce::UnitTest {
       expect(live.key(juce::KeyPress::rightKey));
       tile = locate();
       expect(tile != nullptr && tile->getDescription().contains("Left chain"));
+      expect(live.key(juce::KeyPress::escapeKey));
+    }
+
+    beginTest("branch settings choose Mono or Stereo split");
+    {
+      LiveScenario live(*this, "main-stereo");
+      expect(live.ok);
+      if (!live.ok) return;
+      const auto& chain = live.root().services().chain;
+
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
+        return;
+
+      auto* gear = settingsButton(live.root(), "Branch settings");
+      expect(gear != nullptr, "branch settings control is visible");
+      if (gear == nullptr) return;
+      LiveScenario::focus(*gear);
+      handlerOf(gear)->getActions().invoke(juce::AccessibilityActionType::press);
+
+      juce::Button* stereo = nullptr;
+      expect(LiveScenario::until([&] {
+        stereo = dynamic_cast<juce::Button*>(drive::find(live.root(), [&](juce::Component& c) {
+          auto* button = dynamic_cast<juce::Button*>(&c);
+          auto* parent = c.getParentComponent();
+          return button != nullptr && button->getButtonText() == "STEREO" &&
+                 parent != nullptr && parent->getTitle() == "Branch split mode" &&
+                 c.isShowing();
+        }));
+        return stereo != nullptr;
+      }), "the branch settings popover shows the Stereo choice");
+      if (stereo == nullptr) return;
+
+      LiveScenario::focus(*stereo);
+      handlerOf(stereo)->getActions().invoke(juce::AccessibilityActionType::press);
+      expect(LiveScenario::until([&] {
+        return chain.state().branch && chain.state().branch->stereoSplit;
+      }), "Stereo split updates native chain state");
+      expect(live.key(juce::KeyPress::escapeKey));
+    }
+
+    beginTest("merge settings adjust the smoothed post-mix output level");
+    {
+      LiveScenario live(*this, "main-stereo");
+      expect(live.ok);
+      if (!live.ok) return;
+      const auto& chain = live.root().services().chain;
+
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Merge here"))
+        return;
+
+      auto* gear = settingsButton(live.root(), "Merge settings");
+      expect(gear != nullptr, "merge settings control is visible");
+      if (gear == nullptr) return;
+      LiveScenario::focus(*gear);
+      handlerOf(gear)->getActions().invoke(juce::AccessibilityActionType::press);
+
+      auto* level = drive::find(live.root(), [&](juce::Component& c) {
+        return c.getTitle() == "Merge output level" && c.isShowing();
+      });
+      expect(level != nullptr, "merge popover shows its output-level knob");
+      if (level == nullptr) return;
+
+      LiveScenario::focus(*level);
+      expect(live.key(juce::KeyPress::rightKey), "the merge level accepts keyboard adjustment");
+      expect(LiveScenario::until([&] {
+        return chain.state().merge && std::abs(chain.state().merge->levelDb) > 0.001f;
+      }), "the merge level reaches native state");
       expect(live.key(juce::KeyPress::escapeKey));
     }
 

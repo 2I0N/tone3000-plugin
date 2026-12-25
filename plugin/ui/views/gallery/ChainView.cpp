@@ -59,7 +59,7 @@ class BranchRoutingPopover final : public Popover {
 public:
   explicit BranchRoutingPopover(bool stereoSplit)
       : mode_({{"MONO", "Mono split: the shared chain processes one channel, then feeds both chains.", nullptr, 16.0f},
-               {"STEREO", "Stereo split: the shared chain preserves left and right channels.", nullptr, 16.0f}},
+               {"STEREO", "Stereo split: preserves left and right only when Input Mode is Stereo. Mono NAM models still output mono.", nullptr, 16.0f}},
               SegmentedText::selection()) {
     setTitle("Branch settings");
     heading_.setText("SPLIT MODE", juce::dontSendNotification);
@@ -68,7 +68,8 @@ public:
     heading_.setWantsKeyboardFocus(false);
 
     mode_.setTitle("Branch split mode");
-    mode_.setDescription("Choose whether the shared branch keeps both input channels or duplicates a mono signal.");
+    mode_.setDescription(
+        "Choose Mono or Stereo split. Stereo split requires Stereo in Input Mode; mono NAM models still output mono.");
     mode_.select(stereoSplit ? 1 : 0);
     mode_.onCellClick = [this](int index) {
       mode_.select(index);
@@ -410,7 +411,10 @@ void ChainView::openBranchSettings() {
       services_.chain.setBranchStereoSplit(stereoSplit);
     };
     popup->onRemove = [this] {
-      const bool keyboard = routingFocused();
+      // A keyboard-opened popover returns focus to its settings anchor when
+      // dismissed. Preserve the routing focus path from that anchor too.
+      const bool keyboard = routingFocused() ||
+                            branchPoint_.settings->hasKeyboardFocus(false);
       const auto& current = services_.chain.state();
       std::vector<std::string> ahead;
       const auto& head = current.chainHead;
@@ -440,7 +444,10 @@ void ChainView::openMergeSettings() {
       services_.chain.setMergeLevelDb(levelDb);
     };
     popup->onRemove = [this] {
-      const bool keyboard = routingFocused();
+      // A keyboard-opened popover returns focus to its settings anchor when
+      // dismissed. Preserve the routing focus path from that anchor too.
+      const bool keyboard = routingFocused() ||
+                            mergePoint_.settings->hasKeyboardFocus(false);
       const auto& current = services_.chain.state();
       std::vector<std::string> ahead;
       for (const auto side : {ChainSide::left, ChainSide::right}) {
@@ -462,8 +469,12 @@ void ChainView::openMergeSettings() {
 }
 
 bool ChainView::routingFocused() const {
-  return branchPoint_.dot->hasKeyboardFocus(false) || mergePoint_.dot->hasKeyboardFocus(false) ||
-         std::any_of(laneViews_.begin(), laneViews_.end(), [](const auto& l) { return l->gapFocused(); });
+  return branchPoint_.dot->hasKeyboardFocus(false) ||
+         mergePoint_.dot->hasKeyboardFocus(false) ||
+         branchPoint_.settings->hasKeyboardFocus(false) ||
+         mergePoint_.settings->hasKeyboardFocus(false) ||
+         std::any_of(laneViews_.begin(), laneViews_.end(),
+                     [](const auto& l) { return l->gapFocused(); });
 }
 
 // A routing edit made from the keyboard keeps the focus on the routing

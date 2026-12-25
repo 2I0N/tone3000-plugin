@@ -52,7 +52,9 @@ SharedLane chainMerge;   // lane(Tail)
    Only the Right chain drops out.
 5. Mono split (the default) has one source channel: the input mode is forced
    to Left or Right while the branch is active. Stereo split preserves the
-   left and right source channels through the Head and allows a stereo feed.
+   left and right source channels through the Head; the user must select
+   Stereo in Input Mode to feed both channels. Mono NAM models still produce
+   a mono output.
 6. `swapChains` swaps Left and Right. The shared lanes stay; their `home`
    flips with the chains.
 
