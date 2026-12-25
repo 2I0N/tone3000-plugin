@@ -2853,18 +2853,23 @@ struct GroupNavigationTests : juce::UnitTest {
     expect(LiveScenario::focused() == nullptr, "and nothing takes focus");
     live.key(juce::KeyPress::tabKey);  // the keyboard user's way in
     expect(press(live, '.'));
-    expectEquals(groupOfFocus(root), juce::String("Presets"));
-    juce::StringArray visited{groupOfFocus(root)};
+    // Quick slots now form their own named group between the logo and
+    // presets in the header, so they are the first group after the logo.
+    const auto firstGroup = groupOfFocus(root);
+    expectEquals(firstGroup, juce::String("Quick tone slots"));
+    juce::StringArray visited{firstGroup};
     for (int i = 0; i < 20; ++i) {
       expect(press(live, '.'));
-      if (groupOfFocus(root) == "Presets") break;
+      if (groupOfFocus(root) == firstGroup) break;
       visited.add(groupOfFocus(root));
     }
-    for (auto name : {"Toolbar", "Input", "Gate", "Tone stack", "Output"})
+    for (auto name : {"Quick tone slots", "Presets", "Toolbar", "Input", "Gate", "Tone stack", "Output"})
       expect(visited.contains(name), juce::String("visits ") + name + ": " + visited.joinIntoString(", "));
+    expect(visited.indexOf("Quick tone slots") < visited.indexOf("Presets"));
+    expect(visited.indexOf("Presets") < visited.indexOf("Toolbar"));
     expect(visited.indexOf("Toolbar") < visited.indexOf("Input"));
     expect(visited.indexOf("Input") < visited.indexOf("Output"));
-    expectEquals(groupOfFocus(root), juce::String("Presets"), "wraps to the first group");
+    expectEquals(groupOfFocus(root), firstGroup, "wraps to the first group");
     expect(press(live, ','));
     expectEquals(groupOfFocus(root), juce::String("Output"), ", from the first group wraps to the last");
     expect(press(live, ','));
