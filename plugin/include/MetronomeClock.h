@@ -237,8 +237,6 @@ public:
       return;
 
     const int safeEventCount = events == nullptr ? 0 : std::max(0, numEvents);
-    const double bpm = tempoBpm_.load(std::memory_order_relaxed);
-    (void)bpm;  // Tempo is consumed by collectBeatEvents(), not click rendering.
     const int sound = sound_.load(std::memory_order_relaxed);
     const float level = level_.load(std::memory_order_relaxed);
     int eventIndex = 0;
