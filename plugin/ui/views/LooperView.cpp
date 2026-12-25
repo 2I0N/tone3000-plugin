@@ -308,6 +308,10 @@ void LooperView::updateTransportControls() {
   lockToneOff_.setEnabled(canChangeLock);
   lockToneOn_.setEnabled(canChangeLock);
   feedback_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperFeedback()));
+
+  // PillButton::setLabel() refits to its text; restore the shared row
+  // geometry after state labels change so controls never drift.
+  resized();
 }
 
 void LooperView::timerCallback() {
