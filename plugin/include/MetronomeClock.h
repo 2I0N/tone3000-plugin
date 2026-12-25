@@ -7,6 +7,8 @@
 #include <cstddef>
 #include <cstdint>
 
+#include "TransportBeatEvent.h"
+
 // Sample-clock metronome renderer. All audio-thread state is private to
 // process(); control changes cross threads through atomics. Tap history is
 // message-thread-only (the UI is its sole caller).
@@ -138,17 +140,18 @@ public:
     return true;
   }
 
-  // Adds the click to the final, host-rate output buffer. This function is
-  // allocation-free, lock-free and does not touch the guitar/effect chain.
-  // Pass nullptr for right on a mono output.
-  void process(float* left, float* right, int numSamples,
-               bool audible = true) noexcept {
-    if (left == nullptr || numSamples <= 0)
-      return;
+  using BeatEvent = TransportBeatEvent;
 
-    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
-    if (sampleRate <= 0.0)
-      return;
+  // Advance the sample clock and publish every beat's exact offset in this
+  // callback. This is called before the guitar chain so the looper can act at
+  // the same sample; click audio is rendered later, after the chain.
+  int collectBeatEvents(int numSamples, BeatEvent* events,
+                        int eventCapacity) noexcept {
+    if (numSamples <= 0)
+      return 0;
+
+    const int safeCapacity = events == nullptr ? 0 : std::max(0, eventCapacity);
+    int eventCount = 0;
 
     const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
     if (command == kStopCommand) {
@@ -157,7 +160,7 @@ public:
       firstBeatAfterStart_ = false;
       clickActive_ = false;
       samplesUntilNextBeat_ = 0.0;
-      return;
+      return 0;
     }
 
     if (command == kStartCommand) {
@@ -175,7 +178,11 @@ public:
     }
 
     if (!audioRunning_)
-      return;
+      return 0;
+
+    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
+    if (sampleRate <= 0.0)
+      return 0;
 
     const double bpm = tempoBpm_.load(std::memory_order_relaxed);
     const auto meter = timeSignature_.load(std::memory_order_acquire);
@@ -187,19 +194,63 @@ public:
     const double samplesPerBeat =
         sampleRate * 60.0 / (bpm * beatsPerQuarter);
     if (!std::isfinite(samplesPerBeat) || samplesPerBeat < 1.0)
-      return;
-
-    const float level = level_.load(std::memory_order_relaxed);
-    const int sound = sound_.load(std::memory_order_relaxed);
+      return 0;
 
     for (int i = 0; i < numSamples; ++i) {
       if (nextBeat_) {
-        beginBeat(sampleRate, numerator, sound);
+        bool isDownbeat = false;
+        bool isCountIn = false;
+        advanceBeat(numerator, isDownbeat, isCountIn);
+        if (eventCount < safeCapacity)
+          events[eventCount++] = BeatEvent{i, isDownbeat, isCountIn};
+
         nextBeat_ = false;
         if (firstBeatAfterStart_) {
           samplesUntilNextBeat_ = samplesPerBeat;
           firstBeatAfterStart_ = false;
         }
+      }
+
+      samplesUntilNextBeat_ -= 1.0;
+      if (samplesUntilNextBeat_ <= 0.0) {
+        // Preserve fractional overshoot. This alternates adjacent integer
+        // sample intervals when the ideal beat period is fractional.
+        samplesUntilNextBeat_ += samplesPerBeat;
+        nextBeat_ = true;
+      }
+    }
+
+    return eventCount;
+  }
+
+  // Render the clicks from a previously collected event list. This stays at
+  // the end of processBlock so the click is still independent of the guitar
+  // chain and guitar Output Level. The event list must be ordered.
+  void renderClicks(float* left, float* right, int numSamples,
+                    const BeatEvent* events, int numEvents,
+                    bool audible = true) noexcept {
+    if (left == nullptr || numSamples <= 0)
+      return;
+
+    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
+    if (sampleRate <= 0.0)
+      return;
+
+    const int safeEventCount = events == nullptr ? 0 : std::max(0, numEvents);
+    const double bpm = tempoBpm_.load(std::memory_order_relaxed);
+    (void)bpm;  // Tempo is consumed by collectBeatEvents(), not click rendering.
+    const int sound = sound_.load(std::memory_order_relaxed);
+    const float level = level_.load(std::memory_order_relaxed);
+    int eventIndex = 0;
+
+    for (int i = 0; i < numSamples; ++i) {
+      while (eventIndex < safeEventCount &&
+             events[eventIndex].sampleOffset < i)
+        ++eventIndex;
+      while (eventIndex < safeEventCount &&
+             events[eventIndex].sampleOffset == i) {
+        beginClick(sampleRate, events[eventIndex].isDownbeat, sound);
+        ++eventIndex;
       }
 
       float click = 0.0f;
@@ -228,15 +279,20 @@ public:
         if (right != nullptr)
           addClickWithinHeadroom(right[i], scaledClick);
       }
-
-      samplesUntilNextBeat_ -= 1.0;
-      if (samplesUntilNextBeat_ <= 0.0) {
-        // Preserve fractional overshoot. This alternates adjacent integer
-        // sample intervals when the ideal beat period is fractional.
-        samplesUntilNextBeat_ += samplesPerBeat;
-        nextBeat_ = true;
-      }
     }
+  }
+
+  // Standalone clock API used by the metronome tests and simple callers.
+  // Processor uses the split collect/render methods to share beat events with
+  // the looper without moving click injection into the guitar signal path.
+  void process(float* left, float* right, int numSamples,
+               bool audible = true) noexcept {
+    if (left == nullptr || numSamples <= 0)
+      return;
+    std::array<BeatEvent, 512> events{};
+    const int eventCount =
+        collectBeatEvents(numSamples, events.data(), static_cast<int>(events.size()));
+    renderClicks(left, right, numSamples, events.data(), eventCount, audible);
   }
 
 private:
@@ -263,20 +319,22 @@ private:
     output += direction * fitted;
   }
 
-  void beginBeat(double sampleRate, int numerator, int sound) noexcept {
-    bool accented = false;
-
-    if (countInBeatsRemaining_ > 0) {
-      accented = countInBeatInBar_ == 0;
+  void advanceBeat(int numerator, bool& isDownbeat,
+                   bool& isCountIn) noexcept {
+    isCountIn = countInBeatsRemaining_ > 0;
+    if (isCountIn) {
+      isDownbeat = countInBeatInBar_ == 0;
       countInBeatInBar_ = (countInBeatInBar_ + 1) % numerator;
       --countInBeatsRemaining_;
       if (countInBeatsRemaining_ == 0)
         beatInBar_ = 0;
     } else {
-      accented = beatInBar_ == 0;
+      isDownbeat = beatInBar_ == 0;
       beatInBar_ = (beatInBar_ + 1) % numerator;
     }
+  }
 
+  void beginClick(double sampleRate, bool accented, int sound) noexcept {
     double frequency = accented ? 1760.0 : 1320.0;
     double decaySeconds = 0.009;
     clickAmplitude_ = accented ? 0.34f : 0.24f;
