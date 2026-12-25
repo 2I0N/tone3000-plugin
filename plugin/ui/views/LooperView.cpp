@@ -94,6 +94,7 @@ void LooperView::beginRecording() {
   recordStopQueued_ = false;
   statusOverride_.clear();
   recordQueued_ = true;
+  expectedStateAfterCommand_ = kRecording;
 
   // If the transport is stopped, start it with a one-shot count-in. This
   // gives the player a full bar to prepare; the count-in does not enter the
@@ -118,6 +119,7 @@ void LooperView::stopRecording() {
     return;
   recordQueued_ = false;
   recordStopQueued_ = true;
+  expectedStateAfterCommand_ = kPlaying;
   statusOverride_ = "FINISHING ON NEXT BAR";
   backend_.requestLooperStop();
   updateTransportControls();
@@ -128,6 +130,7 @@ void LooperView::cancelQueuedRecording() {
   backend_.cancelLooperPendingCommand();
   recordQueued_ = false;
   recordStopQueued_ = false;
+  expectedStateAfterCommand_ = -1;
   if (startedTransportForRecord_)
     backend_.stopMetronome();
   startedTransportForRecord_ = false;
@@ -146,9 +149,11 @@ void LooperView::togglePlayback() {
   const int state = backend_.getLooperState();
   if (state == kPlaying || state == kOverdubbing) {
     statusOverride_ = "STOPPING ON NEXT BAR";
+    expectedStateAfterCommand_ = kStopped;
     backend_.requestLooperStop();
   } else {
     statusOverride_ = "PLAYBACK STARTS ON NEXT BAR";
+    expectedStateAfterCommand_ = kPlaying;
     backend_.requestLooperPlay();
   }
   updateTransportControls();
@@ -163,6 +168,7 @@ void LooperView::toggleOverdub() {
   if (!backend_.isMetronomeRunning())
     backend_.startMetronome();
 
+  expectedStateAfterCommand_ = state == kOverdubbing ? kPlaying : kOverdubbing;
   statusOverride_ = state == kOverdubbing
       ? "OVERDUB STOPS ON NEXT BAR"
       : "OVERDUB STARTS ON NEXT BAR";
@@ -202,14 +208,12 @@ void LooperView::refresh() {
   const auto length = backend_.getLooperDisplayLengthSamples();
 
   if (state == kRecording) {
-    if (recordQueued_) {
-      recordQueued_ = false;
-      statusOverride_.clear();
-    }
+    recordQueued_ = false;
     startedTransportForRecord_ = false;
   }
-  if ((state == kPlaying || state == kStopped || state == kOverdubbing) &&
-      !recordQueued_) {
+  if (expectedStateAfterCommand_ >= 0 &&
+      state == expectedStateAfterCommand_) {
+    expectedStateAfterCommand_ = -1;
     recordStopQueued_ = false;
     statusOverride_.clear();
   }
