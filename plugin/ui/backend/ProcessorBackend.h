@@ -134,6 +134,7 @@ public:
   void setMetronomeSound(int sound) override;
   int getMetronomeSound() override;
   void requestLooperRecord() override;
+  void cancelLooperPendingCommand() override;
   void requestLooperPlay() override;
   void requestLooperStop() override;
   void requestLooperOverdub() override;
