@@ -621,8 +621,16 @@ public:
   // chain, so it never passes through NAM, IR or hosted VST3 effects.
   void startMetronome() noexcept { metronome.start(); }
   void startMetronomeForLooperRecord() noexcept { metronome.startWithCountInBars(1); }
-  void stopMetronome() noexcept { metronome.stop(); }
+  void stopMetronome() noexcept {
+    if (looper.needsTransport())
+      metronome.muteClicks();
+    else
+      metronome.stop();
+  }
+  void cancelMetronomeCountIn() noexcept { metronome.cancelScheduledCountIn(); }
   bool isMetronomeRunning() const noexcept { return metronome.isRunning(); }
+  bool isMetronomeTransportRunning() const noexcept { return metronome.isTransportRunning(); }
+  float getMetronomeBarPhase() const noexcept { return metronome.getBarPhase(); }
   int getMetronomeCountInBeatNumber() const noexcept {
     return metronome.getCountInBeatNumber();
   }
@@ -652,7 +660,12 @@ public:
   void cancelLooperPendingCommand() noexcept { looper.cancelPendingCommand(); }
   void requestLooperPlay() noexcept { looper.requestPlay(); }
   void requestLooperStop() noexcept { looper.requestStop(); }
+  void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
+  void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
   void requestLooperOverdub() noexcept { looper.requestOverdub(); }
+  void setLooperLockTone(bool enabled) noexcept { looper.setLockTone(enabled); }
+  bool getLooperLockTone() const noexcept { return looper.getLockTone(); }
+  bool isLooperLoopToneLocked() const noexcept { return looper.isLoopToneLocked(); }
   void setLooperFeedback(float feedback) noexcept { looper.setFeedback(feedback); }
   LooperEngine::State getLooperState() const noexcept { return looper.getState(); }
   bool hasLooperLoop() const noexcept { return looper.hasLoop(); }
