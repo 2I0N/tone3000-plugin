@@ -6,6 +6,7 @@
 
 #include "AccountMenu.h"
 #include "MetronomePopover.h"
+#include "LooperPopover.h"
 #include "PresetBar.h"
 #include "StereoModeToggle.h"
 #include "core/CustomIcons.h"
@@ -57,6 +58,8 @@ private:
   IconButton tuner_;
   IconButton metronome_{custom_icons::kMetronome, 28, 18};
   MetronomePopover metronomePanel_;
+  IconButton looper_{Icon::AudioLines, 28};
+  LooperPopover looperPanel_;
   IconButton closePluginWindows_{Icon::X, 28};
   IconButton undo_{Icon::Undo2, 28};
   IconButton redo_{Icon::Redo2, 28};
