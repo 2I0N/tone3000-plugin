@@ -192,8 +192,8 @@ juce::String LooperView::formatTime(double seconds) const {
 
 juce::Rectangle<int> LooperView::waveformBounds() const {
   const auto area = getLocalBounds().reduced(64, 0);
-  const int top = juce::jmax(135, area.getHeight() / 3);
-  const int height = juce::jmin(190, juce::jmax(120, area.getHeight() / 2));
+  const int top = juce::jmax(120, area.getHeight() * 3 / 10);
+  const int height = juce::jmin(170, juce::jmax(140, area.getHeight() * 38 / 100));
   return {area.getX(), top, area.getWidth(), height};
 }
 
@@ -202,15 +202,14 @@ void LooperView::refresh() {
   const auto length = backend_.getLooperDisplayLengthSamples();
 
   if (state == kRecording) {
-    recordQueued_ = false;
-    if (startedTransportForRecord_) {
-      // The one-shot count-in has completed. It is local to this transport
-      // start, so there is no persistent preference to restore here.
-      startedTransportForRecord_ = false;
+    if (recordQueued_) {
+      recordQueued_ = false;
+      statusOverride_.clear();
     }
+    startedTransportForRecord_ = false;
   }
-  if (state == kPlaying || state == kStopped || state == kOverdubbing) {
-    recordQueued_ = false;
+  if ((state == kPlaying || state == kStopped || state == kOverdubbing) &&
+      !recordQueued_) {
     recordStopQueued_ = false;
     statusOverride_.clear();
   }
@@ -333,12 +332,13 @@ void LooperView::paint(juce::Graphics& g) {
     else
       status = "The loop stays editable in whole-bar steps";
   }
-  paint::text(g, status, {32, wave.getBottom() + 18.0f,
-                          area.getWidth() - 64, 22},
+  paint::text(g, status,
+              {32, juce::roundToInt(wave.getBottom() + 8.0f),
+               area.getWidth() - 64, 20},
               Fonts::sans(12), theme::kMuted);
 
   if (state == kRecording || state == kOverdubbing) {
-    paint::fill(g, {32.0f, wave.getBottom() + 49.0f, 5.0f, 5.0f},
+    paint::fill(g, {32.0f, wave.getBottom() + 34.0f, 5.0f, 5.0f},
                 2.5f, theme::kBrandRed);
   }
 }
@@ -347,11 +347,11 @@ void LooperView::resized() {
   const auto area = getLocalBounds();
   close_.setBounds(area.getRight() - 28 - 24, 20, 28, 28);
 
-  const int bottom = area.getBottom() - 28;
-  record_.setBounds((area.getWidth() - 260) / 2, bottom - 108, 260, 52);
-  playStop_.setBounds(area.getCentreX() - 156, bottom - 44, 132, 34);
-  overdub_.setBounds(area.getCentreX() + 24, bottom - 44, 132, 34);
-  feedback_.setBounds(area.getRight() - 160, bottom - 54, 92,
+  const int bottom = area.getBottom() - 24;
+  record_.setBounds((area.getWidth() - 280) / 2, bottom - 52, 280, 48);
+  playStop_.setBounds(area.getCentreX() - 156, bottom - 96, 132, 34);
+  overdub_.setBounds(area.getCentreX() + 24, bottom - 96, 132, 34);
+  feedback_.setBounds(area.getRight() - 154, bottom - 108, 92,
                       Knob::heightFor(48));
   close_.toFront(false);
 }
