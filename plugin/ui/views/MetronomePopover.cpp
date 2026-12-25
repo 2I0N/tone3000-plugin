@@ -100,7 +100,7 @@ private:
 
 // One understated selector shows its name and current value. It only gains a
 // surface on hover, so the main view reads as one instrument rather than a
-// row of four boxed settings.
+// row of boxed settings.
 class MetronomePopover::SelectorButton : public Clickable {
 public:
   SelectorButton(juce::String label, juce::String title, juce::String helpText)
@@ -451,8 +451,10 @@ void MetronomePopover::paint(juce::Graphics& g) {
   const double bpm = backend_.getMetronomeTempo();
   const int denominator = backend_.getMetronomeTimeSignatureDenominator();
   const double clickRateBpm = juce::jlimit(30.0, 1200.0, bpm * denominator / 4.0);
-  const float weightDistance = juce::jmap(static_cast<float>(clickRateBpm),
-                                          30.0f, 300.0f, 43.0f, 23.0f);
+  const float sliderTempo = juce::jlimit(30.0f, 300.0f,
+                                         static_cast<float>(clickRateBpm));
+  const float weightDistance = juce::jmap(sliderTempo, 30.0f, 300.0f,
+                                          43.0f, 23.0f);
   const float armLength = 56.0f;
   const float angle = static_cast<float>(pendulumAngle_);
   const juce::Point<float> pivot{centreX, pivotY};
