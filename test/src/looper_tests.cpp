@@ -177,3 +177,105 @@ TEST(LooperEngineTest, PublishesWaveformAndRecordingProgressForTheUi) {
   EXPECT_EQ(looper.getState(), State::Playing);
   EXPECT_FLOAT_EQ(looper.getPlayheadNormalised(), 0.25f);
 }
+
+
+TEST(LooperEngineTest, PlaybackCanStopImmediatelyWithoutAnotherBeat) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 4> take{{0.1f, 0.2f, 0.3f, 0.4f}};
+  looper.process(take.data(), nullptr, static_cast<int>(take.size()),
+                 downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Playing);
+
+  looper.requestStopImmediately();
+  std::array<float, 1> stopped{{0.37f}};
+  looper.process(stopped.data(), nullptr, 1, nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Stopped);
+  EXPECT_FLOAT_EQ(stopped[0], 0.37f);
+}
+
+TEST(LooperEngineTest, PreviousBarStopTrimsTheCurrentPartialBar) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> firstBar{{0.1f, 0.2f}};
+  looper.process(firstBar.data(), nullptr, 2, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  // The next downbeat marks the beginning of bar two.
+  std::array<float, 3> secondBar{{0.3f, 0.4f, 0.5f}};
+  looper.process(secondBar.data(), nullptr, 3, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  // Pressing just after the boundary chooses that previous boundary,
+  // discarding the partial bar rather than recording one more.
+  looper.requestStopAtPreviousBar();
+  std::array<float, 2> tail{{0.6f, 0.7f}};
+  looper.process(tail.data(), nullptr, 2, nullptr, 0);
+
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_EQ(looper.getLoopLengthSamples(), 2u);
+}
+
+TEST(LooperEngineTest, PreviousBarStopKeepsAtLeastOneCompleteFirstBar) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  looper.requestRecord();
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> firstBar{{0.1f, 0.2f}};
+  looper.process(firstBar.data(), nullptr, 2, downbeat.data(), 1);
+
+  looper.requestStopAtPreviousBar();
+  std::array<float, 2> restOfFirstBar{{0.3f, 0.4f}};
+  looper.process(restOfFirstBar.data(), nullptr, 2, nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Recording);
+
+  std::array<float, 1> nextBar{{0.5f}};
+  looper.process(nextBar.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_EQ(looper.getLoopLengthSamples(), 4u);
+}
+
+TEST(LooperEngineTest, PrintedToneModeCapturesAndPlaysAfterTheChain) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+  looper.setLockTone(true);
+  looper.requestRecord();
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> dryInput{{0.1f, 0.2f}};
+  looper.process(dryInput.data(), nullptr, 2, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Empty);
+  EXPECT_FLOAT_EQ(dryInput[0], 0.1f);
+
+  std::array<float, 2> processedInput{{0.6f, 0.4f}};
+  looper.processPostChain(processedInput.data(), nullptr, 2,
+                          downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+  EXPECT_TRUE(looper.isLoopToneLocked());
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.processPostChain(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Playing);
+  ASSERT_EQ(looper.getLoopLengthSamples(), 2u);
+
+  std::array<float, 1> liveBeforeChain{{0.25f}};
+  looper.process(liveBeforeChain.data(), nullptr, 1, nullptr, 0);
+  EXPECT_FLOAT_EQ(liveBeforeChain[0], 0.25f);
+
+  std::array<float, 1> liveAfterChain{{0.1f}};
+  looper.processPostChain(liveAfterChain.data(), nullptr, 1, nullptr, 0);
+  EXPECT_FLOAT_EQ(liveAfterChain[0], 0.5f);
+}
