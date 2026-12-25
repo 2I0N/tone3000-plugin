@@ -29,7 +29,7 @@ public:
   static constexpr int kHeight = 224;
 
 private:
-  enum class Menu { none, beats, beatUnit, countIn, sound };
+  enum class Menu { none, meter, countIn, sound };
   class ChoiceButton;
   class SelectorButton;
 
@@ -47,8 +47,7 @@ private:
   PillButton tap_{"TAP", PillButton::Style::outline};
   PillButton back_{"BACK", PillButton::Style::outline};
 
-  std::unique_ptr<SelectorButton> beatsButton_;
-  std::unique_ptr<SelectorButton> beatUnitButton_;
+  std::unique_ptr<SelectorButton> meterButton_;
   std::unique_ptr<SelectorButton> countInButton_;
   std::unique_ptr<SelectorButton> soundButton_;
 
