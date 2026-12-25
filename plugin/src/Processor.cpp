@@ -2183,16 +2183,19 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     pitchShift.process(buffer);
   }
 
-  // Collect transport events before the chain and give the looper the same
-  // host-sample offsets. The dry loop therefore enters the currently active
-  // rig and can be re-processed by a different tone while it plays.
+  // Collect transport events once. Dry loops run before the chain; printed
+  // loops run after it so a stored rhythm tone remains fixed when the live
+  // guitar switches to a lead rig.
   std::array<MetronomeClock::BeatEvent, 512> transportBeatEvents{};
   const int transportBeatEventCount = metronome.collectBeatEvents(
       numSamples, transportBeatEvents.data(),
       static_cast<int>(transportBeatEvents.size()));
-  looper.process(buffer.getWritePointer(0),
-                 numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
-                 numSamples, transportBeatEvents.data(), transportBeatEventCount);
+  const bool looperAfterChain = looper.shouldProcessAfterChain();
+  if (!looperAfterChain) {
+    looper.process(buffer.getWritePointer(0),
+                   numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                   numSamples, transportBeatEvents.data(), transportBeatEventCount);
+  }
 
   // #########################
   // Auto-align probe injection (see AutoOffset.h): while a measurement is
@@ -2411,6 +2414,21 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
         r[i] *= g;
     }
   }
+
+  // Printed-tone loops capture and play after the chain and Output Level,
+  // but before metronome clicks so the click is never baked into the loop.
+  if (looperAfterChain) {
+    looper.processPostChain(buffer.getWritePointer(0),
+                            numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                            numSamples, transportBeatEvents.data(),
+                            transportBeatEventCount);
+  }
+
+  // A muted metronome can keep driving a live loop. Once that loop is stopped
+  // and no command is queued, release the silent transport automatically.
+  if (!metronome.isRunning() && metronome.isTransportRunning() &&
+      !looper.needsTransport())
+    metronome.stop();
 
   // Inject after the guitar's Output Level so that the dedicated metronome
   // control is independent of the guitar volume. Keep the metronome running
