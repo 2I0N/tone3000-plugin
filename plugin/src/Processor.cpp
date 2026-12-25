@@ -931,6 +931,7 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   hostSampleRate = sampleRate;
   maxBlockSize = samplesPerBlock;
   metronome.prepare(sampleRate);
+  looper.prepare(sampleRate);
 
   tuner.prepare(sampleRate);
 
@@ -2182,6 +2183,17 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     pitchShift.process(buffer);
   }
 
+  // Collect transport events before the chain and give the looper the same
+  // host-sample offsets. The dry loop therefore enters the currently active
+  // rig and can be re-processed by a different tone while it plays.
+  std::array<MetronomeClock::BeatEvent, 512> transportBeatEvents{};
+  const int transportBeatEventCount = metronome.collectBeatEvents(
+      numSamples, transportBeatEvents.data(),
+      static_cast<int>(transportBeatEvents.size()));
+  looper.process(buffer.getWritePointer(0),
+                 numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                 numSamples, transportBeatEvents.data(), transportBeatEventCount);
+
   // #########################
   // Auto-align probe injection (see AutoOffset.h): while a measurement is
   // running, both chains eat the pre-generated sweep instead of the
@@ -2403,10 +2415,12 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // Inject after the guitar's Output Level so that the dedicated metronome
   // control is independent of the guitar volume. Keep the metronome running
   // through Auto Align's silent window, but do not leak clicks into that mute.
-  metronome.process(buffer.getWritePointer(0),
-                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
-                    numSamples, metronomeWasIdleBeforeOutputMute &&
-                                   autoOffset.state() == AutoOffset::State::Idle);
+  metronome.renderClicks(buffer.getWritePointer(0),
+                         numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                         numSamples, transportBeatEvents.data(),
+                         transportBeatEventCount,
+                         metronomeWasIdleBeforeOutputMute &&
+                             autoOffset.state() == AutoOffset::State::Idle);
 
   // The output meters include the final metronome mix.
   {
