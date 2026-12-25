@@ -4,6 +4,7 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <cstddef>
 #include <cstdint>
 
 // Sample-clock metronome renderer. All audio-thread state is private to
@@ -154,6 +155,7 @@ public:
       countInBeatsRemaining_ =
           countInBars_.load(std::memory_order_relaxed) * numerator;
       nextBeat_ = true;
+      firstBeatAfterStart_ = true;
       clickActive_ = false;
       samplesUntilNextBeat_ = 0.0;
     }
@@ -171,11 +173,16 @@ public:
     if (!std::isfinite(samplesPerBeat) || samplesPerBeat < 1.0)
       return;
 
+    const float level = level_.load(std::memory_order_relaxed);
+
     for (int i = 0; i < numSamples; ++i) {
       if (nextBeat_) {
         beginBeat(sampleRate, numerator);
         nextBeat_ = false;
-        samplesUntilNextBeat_ = samplesPerBeat;
+        if (firstBeatAfterStart_) {
+          samplesUntilNextBeat_ = samplesPerBeat;
+          firstBeatAfterStart_ = false;
+        }
       }
 
       float click = 0.0f;
@@ -189,7 +196,7 @@ public:
           clickActive_ = false;
       }
 
-      const float scaledClick = click * level_.load(std::memory_order_relaxed);
+      const float scaledClick = click * level;
       left[i] += scaledClick;
       if (right != nullptr)
         right[i] += scaledClick;
@@ -246,6 +253,7 @@ private:
   // Audio-thread-only clock and oscillator state.
   bool audioRunning_ = false;
   bool nextBeat_ = false;
+  bool firstBeatAfterStart_ = false;
   bool clickActive_ = false;
   int beatInBar_ = 0;
   int countInBeatInBar_ = 0;
