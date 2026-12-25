@@ -486,13 +486,14 @@ TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
               1.0e-4f);
 }
 
-TEST(ProcessorTest, LooperNearestBarStopChoosesTheFollowingBoundaryWhenCloser) {
+TEST(ProcessorTest, LooperStopPrefersPreviousBoundaryUntilFinal20Percent) {
   TONE3000Processor proc;
   proc.setPlayConfigDetails(2, 2, kFs, 512);
   proc.prepareToPlay(kFs, 512);
 
   // 1/4 at 300 BPM gives a 9,600-sample bar. After 29 blocks (14,848
-  // samples), the transport is 5,248 samples into bar two, past halfway.
+  // samples), the transport is 5,248 samples into bar two: past halfway,
+  // but still inside the 80% snap-back window.
   proc.setMetronomeTempo(300.0);
   proc.setMetronomeTimeSignature(1, 4);
   proc.requestLooperRecord();
@@ -508,6 +509,7 @@ TEST(ProcessorTest, LooperNearestBarStopChoosesTheFollowingBoundaryWhenCloser) {
   ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
   ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
   EXPECT_GT(proc.getMetronomeBarPhase(), 0.5f);
+  EXPECT_LT(proc.getMetronomeBarPhase(), LooperEngine::kSnapBackPhaseLimit);
 
   proc.requestLooperStopAtNearestBar();
   for (int block = 0; block < 10 &&
@@ -518,7 +520,43 @@ TEST(ProcessorTest, LooperNearestBarStopChoosesTheFollowingBoundaryWhenCloser) {
   }
 
   EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
-  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 19200u);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+}
+
+TEST(ProcessorTest, LooperStopKeepsFollowingBoundaryInFinal20Percent) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // At 300 BPM and 1/4, after 53 blocks the transport is about 82.7%
+  // through bar three. The forward window should preserve that bar.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 53; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+  EXPECT_GT(proc.getMetronomeBarPhase(), LooperEngine::kSnapBackPhaseLimit);
+
+  proc.requestLooperStopAtNearestBar();
+  for (int block = 0; block < 10 &&
+                       proc.getLooperState() != LooperEngine::State::Stopped;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 28800u);
   EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
 }
 
