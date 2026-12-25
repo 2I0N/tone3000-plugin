@@ -52,12 +52,6 @@ juce::String soundName(int sound) {
   return kSoundNames[static_cast<size_t>(juce::jlimit(0, 3, sound))];
 }
 
-juce::String countInName(int bars) {
-  const int value = juce::jlimit(0, 4, bars);
-  if (value == 0) return "Off";
-  return juce::String(value) + (value == 1 ? " bar" : " bars");
-}
-
 }  // namespace
 
 // An option is deliberately a quiet text row, not another outlined card.
@@ -186,9 +180,6 @@ MetronomePopover::MetronomePopover(Backend& backend)
   meterButton_ = std::make_unique<SelectorButton>(
       "TIME SIGNATURE", "Time signature", "Choose the time-signature numerator and denominator.");
   meterButton_->onClick = [this] { openMenu(Menu::meter); };
-  countInButton_ = std::make_unique<SelectorButton>(
-      "COUNT-IN", "Count-in", "Choose how many bars are counted before the metronome starts.");
-  countInButton_->onClick = [this] { openMenu(Menu::countIn); };
   soundButton_ = std::make_unique<SelectorButton>(
       "SOUND", "Metronome sound", "Choose the sound used for metronome clicks.");
   soundButton_->onClick = [this] { openMenu(Menu::sound); };
@@ -222,21 +213,6 @@ MetronomePopover::MetronomePopover(Backend& backend)
     beatUnitChoices_.push_back(std::move(choice));
   }
 
-  for (int bars = 0; bars <= 4; ++bars) {
-    const auto label = countInName(bars);
-    auto choice = std::make_unique<ChoiceButton>(
-        label, "Count-in: " + label,
-        bars == 0 ? "Start immediately without a count-in."
-                  : "Play " + label + " before the main pattern.");
-    choice->onClick = [this, bars] {
-      backend_.setMetronomeCountInBars(bars);
-      closeMenu();
-    };
-    addAndMakeVisible(*choice);
-    choice->setVisible(false);
-    countInChoices_.push_back(std::move(choice));
-  }
-
   for (int sound = 0; sound < static_cast<int>(kSoundNames.size()); ++sound) {
     const auto label = soundName(sound);
     auto choice = std::make_unique<ChoiceButton>(
@@ -257,7 +233,6 @@ MetronomePopover::MetronomePopover(Backend& backend)
   addAndMakeVisible(tap_);
   addAndMakeVisible(back_);
   addAndMakeVisible(*meterButton_);
-  addAndMakeVisible(*countInButton_);
   addAndMakeVisible(*soundButton_);
   back_.setVisible(false);
 
@@ -281,7 +256,6 @@ void MetronomePopover::syncMain() {
   const int numerator = backend_.getMetronomeTimeSignatureNumerator();
   const int denominator = backend_.getMetronomeTimeSignatureDenominator();
   meterButton_->setValue(juce::String(numerator) + "/" + juce::String(denominator));
-  countInButton_->setValue(countInName(backend_.getMetronomeCountInBars()));
   soundButton_->setValue(soundName(backend_.getMetronomeSound()));
   syncChoices();
 }
@@ -294,10 +268,6 @@ void MetronomePopover::syncChoices() {
   const int denominator = backend_.getMetronomeTimeSignatureDenominator();
   for (size_t i = 0; i < beatUnitChoices_.size(); ++i)
     beatUnitChoices_[i]->setSelected(kBeatUnits[i] == denominator);
-
-  const int countIn = juce::jlimit(0, 4, backend_.getMetronomeCountInBars());
-  for (size_t i = 0; i < countInChoices_.size(); ++i)
-    countInChoices_[i]->setSelected(static_cast<int>(i) == countIn);
 
   const int sound = juce::jlimit(0, static_cast<int>(soundChoices_.size()) - 1,
                                  backend_.getMetronomeSound());
@@ -324,7 +294,6 @@ void MetronomePopover::setMainControlsVisible(bool visible) {
   startStop_.setVisible(visible);
   tap_.setVisible(visible);
   meterButton_->setVisible(visible);
-  countInButton_->setVisible(visible);
   soundButton_->setVisible(visible);
 }
 
@@ -335,7 +304,6 @@ void MetronomePopover::openMenu(Menu menu) {
 
   for (auto& choice : beatChoices_) choice->setVisible(menu == Menu::meter);
   for (auto& choice : beatUnitChoices_) choice->setVisible(menu == Menu::meter);
-  for (auto& choice : countInChoices_) choice->setVisible(menu == Menu::countIn);
   for (auto& choice : soundChoices_) choice->setVisible(menu == Menu::sound);
 
   syncChoices();
@@ -347,7 +315,6 @@ void MetronomePopover::closeMenu() {
   activeMenu_ = Menu::none;
   for (auto& choice : beatChoices_) choice->setVisible(false);
   for (auto& choice : beatUnitChoices_) choice->setVisible(false);
-  for (auto& choice : countInChoices_) choice->setVisible(false);
   for (auto& choice : soundChoices_) choice->setVisible(false);
   back_.setVisible(false);
   setMainControlsVisible(true);
@@ -365,7 +332,6 @@ void MetronomePopover::paint(juce::Graphics& g) {
     juce::String heading;
     switch (activeMenu_) {
       case Menu::meter: heading = "Time signature"; break;
-      case Menu::countIn: heading = "Count-in"; break;
       case Menu::sound: heading = "Click sound"; break;
       case Menu::none: break;
     }
@@ -420,13 +386,12 @@ void MetronomePopover::resized() {
             220, 68 + static_cast<int>(i) * (denominatorHeight + denominatorGap),
             denominatorWidth, denominatorHeight);
     } else {
-      auto* choices = activeMenu_ == Menu::countIn ? &countInChoices_ : &soundChoices_;
       constexpr int optionHeight = 30;
       constexpr int gapY = 5;
       const int optionWidth = kWidth - 32;
-      for (size_t i = 0; i < choices->size(); ++i)
-        (*choices)[i]->setBounds(16, 52 + static_cast<int>(i) * (optionHeight + gapY),
-                                 optionWidth, optionHeight);
+      for (size_t i = 0; i < soundChoices_.size(); ++i)
+        soundChoices_[i]->setBounds(16, 52 + static_cast<int>(i) * (optionHeight + gapY),
+                                    optionWidth, optionHeight);
     }
     return;
   }
@@ -438,13 +403,11 @@ void MetronomePopover::resized() {
   startStop_.setBounds(104, 96, 72, 28);
   tap_.setBounds(184, 96, 72, 28);
 
-  constexpr int selectorGap = 8;
-  constexpr int selectorWidth = (kWidth - 24 - selectorGap * 2) / 3;
-  const int selectorY = 158;
+  constexpr int selectorGap = 12;
+  constexpr int selectorWidth = (kWidth - 24 - selectorGap) / 2;
+  const int selectorY = 146;
   meterButton_->setBounds(12, selectorY, selectorWidth, 52);
-  countInButton_->setBounds(12 + selectorWidth + selectorGap,
-                            selectorY, selectorWidth, 52);
-  soundButton_->setBounds(12 + 2 * (selectorWidth + selectorGap),
+  soundButton_->setBounds(12 + selectorWidth + selectorGap,
                           selectorY, selectorWidth, 52);
 }
 

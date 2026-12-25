@@ -26,10 +26,10 @@ public:
   std::function<void(bool)> onRunningChanged;
 
   static constexpr int kWidth = 356;
-  static constexpr int kHeight = 224;
+  static constexpr int kHeight = 212;
 
 private:
-  enum class Menu { none, meter, countIn, sound };
+  enum class Menu { none, meter, sound };
   class ChoiceButton;
   class SelectorButton;
 
@@ -48,12 +48,10 @@ private:
   PillButton back_{"BACK", PillButton::Style::outline};
 
   std::unique_ptr<SelectorButton> meterButton_;
-  std::unique_ptr<SelectorButton> countInButton_;
   std::unique_ptr<SelectorButton> soundButton_;
 
   std::vector<std::unique_ptr<ChoiceButton>> beatChoices_;
   std::vector<std::unique_ptr<ChoiceButton>> beatUnitChoices_;
-  std::vector<std::unique_ptr<ChoiceButton>> countInChoices_;
   std::vector<std::unique_ptr<ChoiceButton>> soundChoices_;
   Menu activeMenu_ = Menu::none;
 };
