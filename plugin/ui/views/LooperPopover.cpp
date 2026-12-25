@@ -52,8 +52,12 @@ LooperPopover::LooperPopover(Backend& backend)
 
   record_.onClick = [this] {
     if (backend_.getLooperState() == kRecording) {
+      pendingExpectedState_ = kPlaying;
+      pendingStatus_ = "Finishing recording on the next bar";
       backend_.requestLooperStop();
     } else {
+      pendingExpectedState_ = kRecording;
+      pendingStatus_ = "Recording starts on the next bar";
       // The looper follows the metronome transport. Start that clock on
       // demand so a Record press cannot remain queued against a stopped clock.
       if (!backend_.isMetronomeRunning())
@@ -69,10 +73,15 @@ LooperPopover::LooperPopover(Backend& backend)
     if (!backend_.isMetronomeRunning())
       backend_.startMetronome();
     const int state = backend_.getLooperState();
-    if (state == kPlaying || state == kOverdubbing)
+    if (state == kPlaying || state == kOverdubbing) {
+      pendingExpectedState_ = kStopped;
+      pendingStatus_ = "Stopping on the next bar";
       backend_.requestLooperStop();
-    else
+    } else {
+      pendingExpectedState_ = kPlaying;
+      pendingStatus_ = "Playback starts on the next bar";
       backend_.requestLooperPlay();
+    }
     sync();
   };
 
@@ -82,6 +91,10 @@ LooperPopover::LooperPopover(Backend& backend)
       return;
     if (!backend_.isMetronomeRunning())
       backend_.startMetronome();
+    pendingExpectedState_ = backend_.getLooperState() == kOverdubbing ? kPlaying : kOverdubbing;
+    pendingStatus_ = pendingExpectedState_ == kOverdubbing
+        ? "Overdub starts on the next bar"
+        : "Overdub stops on the next bar";
     backend_.requestLooperOverdub();
     sync();
   };
@@ -128,6 +141,10 @@ void LooperPopover::sync() {
   const int state = backend_.getLooperState();
   const bool hasLoop = backend_.hasLooperLoop();
   const bool capacityReached = backend_.isLooperCapacityReached();
+  if (state == pendingExpectedState_) {
+    pendingExpectedState_ = -1;
+    pendingStatus_.clear();
+  }
 
   record_.setLabel(state == kRecording ? "STOP" : "RECORD");
   record_.setEnabled(true);
@@ -175,13 +192,16 @@ void LooperPopover::paint(juce::Graphics& g) {
   const double seconds = sampleRate > 0.0
       ? static_cast<double>(backend_.getLooperLoopLengthSamples()) / sampleRate
       : 0.0;
-  juce::String detail = backend_.hasLooperLoop()
-      ? juce::String(seconds, 2) + " s loop"
-      : "No loop recorded";
-  if (backend_.isLooperCapacityReached())
-    detail += "  ·  Capacity reached";
-  else
-    detail += "  ·  Commands apply on the next bar";
+  juce::String detail;
+  if (pendingStatus_.isNotEmpty()) {
+    detail = pendingStatus_;
+  } else {
+    detail = backend_.hasLooperLoop()
+        ? juce::String(seconds, 2) + " s loop"
+        : "No loop recorded";
+    if (backend_.isLooperCapacityReached())
+      detail += "  ·  Capacity reached";
+  }
   paint::text(g, detail, juce::Rectangle<int>(16, 57, 294, 18),
               Fonts::sans(11), theme::kMuted);
 }
