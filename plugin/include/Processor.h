@@ -687,7 +687,7 @@ private:
                                    bool stereo, bool spreadPre, bool branched) const;
   bool activeQuickSlotCanBeParked() const;
   bool cachedQuickSlotCanBeActivated(int slot, const juce::ValueTree& snapshot) const;
-  bool hideVst3Editor(const std::string& blockId);
+  bool queueHideVst3Editor(const std::string& blockId);
   void refreshQuickSlotActiveRevision();
   void disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig);
   void resetCachedQuickSlotRigForActivation();

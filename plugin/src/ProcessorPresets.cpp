@@ -516,10 +516,10 @@ bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
     return false;
 
   // An editor window is owned by the VST3 host, while the processor instance
-  // belongs to its ChainBlock. Hide visible editors on the message thread
-  // before evaluating the outgoing rig for parking. Their components remain
-  // attached to the plugin instances in the cache, avoiding expensive editor
-  // destruction during the audible slot transition.
+  // belongs to its ChainBlock. Queue native window hiding before evaluating
+  // the outgoing rig for parking. The host performs the actual visibility
+  // change on the next message-loop turn, after this Quick Slot transition
+  // has completed its synchronous chain/cache splice.
   std::vector<std::string> openEditorBlockIds;
   {
     juce::ScopedLock lock(chainMutex);
@@ -539,13 +539,14 @@ bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
       return false;
     }
 
-    int hiddenEditorCount = 0;
+    int queuedEditorCount = 0;
     for (const auto& blockId : openEditorBlockIds)
-      if (hideVst3Editor(blockId))
-        ++hiddenEditorCount;
+      if (queueHideVst3Editor(blockId))
+        ++queuedEditorCount;
 
-    if (hiddenEditorCount > 0)
-      juce::Logger::writeToLog("[QuickSlots] Hid " + juce::String(hiddenEditorCount) +
+    if (queuedEditorCount > 0)
+      juce::Logger::writeToLog("[QuickSlots] Queued hide for " +
+                               juce::String(queuedEditorCount) +
                                " VST3 editor(s); retaining them with the parked rig");
   }
 

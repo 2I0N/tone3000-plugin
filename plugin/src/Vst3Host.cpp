@@ -108,6 +108,12 @@ PluginEntry HostManager::entryFromDescription(const juce::PluginDescription& des
 // editor when the plugin doesn't ship one).
 class HostManager::EditorWindow : public juce::DocumentWindow {
 public:
+  unsigned int beginHideRequest() noexcept { return ++hideRequestVersion_; }
+  void cancelPendingHide() noexcept { ++hideRequestVersion_; }
+  bool isHideRequestCurrent(unsigned int version) const noexcept {
+    return version == hideRequestVersion_;
+  }
+
   EditorWindow(const juce::String& title, juce::AudioProcessorEditor* editor,
                std::function<void()> onClose)
       : juce::DocumentWindow(title, juce::Colour(0xff141416),
@@ -133,6 +139,7 @@ public:
   }
 
 private:
+  unsigned int hideRequestVersion_{0};
   std::function<void()> onClose_;
   JUCE_DECLARE_NON_COPYABLE_WITH_LEAK_DETECTOR(EditorWindow)
 };
@@ -755,6 +762,8 @@ bool HostManager::openEditor(const std::string& blockId, const juce::String& tit
 
   auto existing = editorWindows_.find(blockId);
   if (existing != editorWindows_.end()) {
+    // Reopening an editor cancels any queued hide for this same window.
+    existing->second->cancelPendingHide();
     existing->second->setVisible(true);
     existing->second->toFront(true);
     scheduleCapture(existing->second->getContentComponent(), existing->second.get());
@@ -1463,14 +1472,42 @@ void HostManager::deleteThumbnail(const juce::String& identifier) {
                              file.getFullPathName());
 }
 
+bool HostManager::hideEditorAsync(const std::string& blockId) {
+  jassert(juce::MessageManager::existsAndIsCurrentThread());
+
+  auto it = editorWindows_.find(blockId);
+  if (it == editorWindows_.end() || !it->second->isVisible())
+    return false;
+
+  auto* const expectedWindow = it->second.get();
+  const auto requestVersion = expectedWindow->beginHideRequest();
+  const std::weak_ptr<int> weakLife(lifetimeToken_);
+
+  // The actual native visibility change can synchronously spend time inside
+  // a third-party editor's window procedure. Queue it so the Quick Slot's
+  // chain/cache splice is completed before that work runs.
+  return juce::MessageManager::callAsync(
+      [this, weakLife, blockId, expectedWindow, requestVersion] {
+        if (weakLife.expired())
+          return;
+
+        const auto current = editorWindows_.find(blockId);
+        if (current == editorWindows_.end() || current->second.get() != expectedWindow ||
+            !expectedWindow->isHideRequestCurrent(requestVersion) ||
+            !current->second->isVisible())
+          return;
+
+        hideEditor(blockId);
+      });
+}
+
 bool HostManager::hideEditor(const std::string& blockId) {
   auto it = editorWindows_.find(blockId);
   if (it == editorWindows_.end() || !it->second->isVisible())
     return false;
 
-  // Keep the AudioProcessorEditor attached to its AudioPluginInstance. A
-  // parked Quick Slot can then reactivate without destroying/recreating the
-  // plugin's UI (which may be expensive for native VST3 views).
+  // Invalidate older queued requests, then hide without destroying the editor.
+  it->second->cancelPendingHide();
   it->second->setVisible(false);
   return true;
 }

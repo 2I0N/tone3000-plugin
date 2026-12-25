@@ -119,6 +119,9 @@ public:
   // Hide an editor while retaining its component and native window for a
   // parked Quick Slot. Reopening the same block shows the existing window.
   bool hideEditor(const std::string& blockId);
+  // Queue native window hiding for the next message-loop turn so Quick Slot
+  // activation does not synchronously wait for a third-party editor window.
+  bool hideEditorAsync(const std::string& blockId);
   bool closeEditor(const std::string& blockId);
   void closeAllEditors();
   // True while a window is still owned by the host, including when hidden.

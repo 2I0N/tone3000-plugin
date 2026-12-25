@@ -215,6 +215,9 @@ TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
 
   ASSERT_TRUE(processor.loadQuickSlot(2));
+  // The chain/cache switch returns while the retained native editor is still
+  // visible; its hide runs on the following message-loop turn.
+  EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
   EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
   EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
@@ -234,6 +237,9 @@ TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
   ASSERT_TRUE(processor.openVst3Editor(blockId));
   EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
   ASSERT_TRUE(processor.loadQuickSlot(2));
+  // The chain/cache switch returns while the retained native editor is still
+  // visible; its hide runs on the following message-loop turn.
+  EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
   EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
   EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));

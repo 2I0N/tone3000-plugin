@@ -2504,11 +2504,14 @@ bool TONE3000Processor::openVst3Editor(const std::string& blockId) {
   return opened;
 }
 
-bool TONE3000Processor::hideVst3Editor(const std::string& blockId) {
+bool TONE3000Processor::queueHideVst3Editor(const std::string& blockId) {
   if (vst3Host_ == nullptr)
     return false;
-  const bool hidden = vst3Host_->hideEditor(blockId);
-  if (hidden) {
+
+  // Queue the native window operation, but mark the block as no longer
+  // editor-open now so the outgoing rig can qualify for Quick Slot parking.
+  const bool queued = vst3Host_->hideEditorAsync(blockId);
+  if (queued) {
     juce::ScopedLock lock(chainMutex);
     if (ChainBlock* block = findBlockById(blockId)) {
       block->vst3EditorOpen.store(false);
@@ -2517,7 +2520,7 @@ bool TONE3000Processor::hideVst3Editor(const std::string& blockId) {
         refreshQuickSlotActiveRevision();
     }
   }
-  return hidden;
+  return queued;
 }
 
 bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
