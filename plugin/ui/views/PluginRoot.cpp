@@ -683,6 +683,7 @@ void PluginRoot::setLooperShown(bool shown) {
     }
     looper_ = std::make_unique<LooperView>(services_.backend);
     looper_->onClose = [this] { setLooperShown(false); };
+    looper_->onMetronomeStateChanged = [this] { header_.refreshMetronomeButton(); };
     addAndMakeVisible(*looper_);
     overlay_.toFront(false);
   } else {
