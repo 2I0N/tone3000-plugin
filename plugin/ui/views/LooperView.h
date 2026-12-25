@@ -20,6 +20,7 @@ public:
   ~LooperView() override;
 
   std::function<void()> onClose;
+  std::function<void()> onMetronomeStateChanged;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
