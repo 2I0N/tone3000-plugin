@@ -2376,13 +2376,15 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // applied (see AutoOffset.h). Sits before the output stage so the meters
   // show the mute honestly. Idle cost: one atomic load.
   // ##########
+  const bool metronomeWasIdleBeforeOutputMute =
+      autoOffset.state() == AutoOffset::State::Idle;
   autoOffset.applyOutputGain(buffer);
 
   // ###########
   // Output gain (level ±24 dB, same on both channels; the balance trim
   // lives in the post-chain image matrix above, pre-pan). Smoothed so knob
   // moves glide instead of stepping once per block. Per-channel output
-  // meters ride the same pass.
+  // meters are refreshed after the independent metronome mix.
   // ###########
   {
     // The tuner mute rides the same glide: only honoured while the tuner is open.
@@ -2403,7 +2405,8 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // through Auto Align's silent window, but do not leak clicks into that mute.
   metronome.process(buffer.getWritePointer(0),
                     numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
-                    numSamples, autoOffset.state() == AutoOffset::State::Idle);
+                    numSamples, metronomeWasIdleBeforeOutputMute &&
+                                   autoOffset.state() == AutoOffset::State::Idle);
 
   // The output meters include the final metronome mix.
   {
