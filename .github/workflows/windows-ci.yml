@@ -92,7 +92,7 @@ jobs:
 
       - name: Build all targets
         shell: pwsh
-        run: cmake --build build --config $env:BUILD_TYPE --target TONE3000_Standalone TONE3000_VST3 DspTests UiTestbed --parallel 4
+        run: cmake --build build --config $env:BUILD_TYPE --target TONE3000_Standalone TONE3000_VST3 DspTests EqPinchTests UiTestbed --parallel 4
 
       - name: Run DSP and processor tests
         shell: pwsh
