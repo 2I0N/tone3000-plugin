@@ -242,7 +242,7 @@ juce::String LooperView::formatTime(double seconds) const {
 
 juce::Rectangle<int> LooperView::waveformBounds() const {
   const auto area = getLocalBounds();
-  const int height = juce::jlimit(150, 300, area.getHeight() * 38 / 100);
+  const int height = juce::jlimit(170, 300, area.getHeight() * 48 / 100);
   const int top = area.getHeight() * 28 / 100;
   return {area.getX() + 32, top, juce::jmax(1, area.getWidth() - 64), height};
 }
