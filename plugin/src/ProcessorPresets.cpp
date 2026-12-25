@@ -124,8 +124,8 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
       cached.oversampleFactor != chainOversampleFactor.load() ||
       cached.stereo != stereo || cached.spreadPre != spreadBefore ||
       cached.branched != branched || cached.merged != merged ||
-      cached.branchHome != homeOf("branchSide") ||
-      cached.mergeHome != homeOf("mergeSide") ||
+      (branched && cached.branchHome != homeOf("branchSide")) ||
+      (merged && cached.mergeHome != homeOf("mergeSide")) ||
       !quickSlotRigIsReadyForCache(cached.lanes, stereo, spreadBefore, branched))
     return false;
 
