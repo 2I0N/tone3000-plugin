@@ -279,3 +279,38 @@ TEST(LooperEngineTest, PrintedToneModeCapturesAndPlaysAfterTheChain) {
   looper.processPostChain(liveAfterChain.data(), nullptr, 1, nullptr, 0);
   EXPECT_FLOAT_EQ(liveAfterChain[0], 0.5f);
 }
+
+
+TEST(LooperEngineTest, ExistingLoopKeepsItsTonePathUntilStopped) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> take{{0.2f, 0.3f}};
+
+  // First create an ordinary dry loop.
+  looper.setLockTone(false);
+  looper.requestRecord();
+  EXPECT_FALSE(looper.shouldProcessAfterChain());
+  looper.process(take.data(), nullptr, 2, downbeat.data(), 1);
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Playing);
+  EXPECT_FALSE(looper.shouldProcessAfterChain());
+
+  // A new tone-lock preference must not move this currently playing loop
+  // to the post-chain stage before the loop has been stopped.
+  looper.setLockTone(true);
+  EXPECT_FALSE(looper.shouldProcessAfterChain());
+
+  looper.requestStopImmediately();
+  std::array<float, 1> stopNow{{0.0f}};
+  looper.process(stopNow.data(), nullptr, 1, nullptr, 0);
+  ASSERT_EQ(looper.getState(), State::Stopped);
+  EXPECT_FALSE(looper.shouldProcessAfterChain());
+
+  // The pending next take can now choose its own stage.
+  looper.requestRecord();
+  EXPECT_TRUE(looper.shouldProcessAfterChain());
+}
