@@ -322,6 +322,17 @@ void ProcessorBackend::setMetronomeLevel(float level) { processor_.setMetronomeL
 float ProcessorBackend::getMetronomeLevel() { return processor_.getMetronomeLevel(); }
 void ProcessorBackend::setMetronomeSound(int sound) { processor_.setMetronomeSound(sound); }
 int ProcessorBackend::getMetronomeSound() { return processor_.getMetronomeSound(); }
+void ProcessorBackend::requestLooperRecord() { processor_.requestLooperRecord(); }
+void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
+void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
+void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(); }
+int ProcessorBackend::getLooperState() { return static_cast<int>(processor_.getLooperState()); }
+bool ProcessorBackend::hasLooperLoop() { return processor_.hasLooperLoop(); }
+std::size_t ProcessorBackend::getLooperLoopLengthSamples() { return processor_.getLooperLoopLengthSamples(); }
+bool ProcessorBackend::isLooperCapacityReached() { return processor_.isLooperCapacityReached(); }
+float ProcessorBackend::getLooperFeedback() { return processor_.getLooperFeedback(); }
+void ProcessorBackend::setLooperFeedback(float feedback) { processor_.setLooperFeedback(feedback); }
+double ProcessorBackend::getLooperSampleRate() { return processor_.getLooperSampleRate(); }
 
 // Native VST3 effect hosting
 juce::var ProcessorBackend::getVst3PluginList() { return processor_.getVst3PluginList(); }
