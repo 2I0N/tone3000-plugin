@@ -1702,6 +1702,7 @@ void TONE3000Processor::processLane(ChainSide side, juce::AudioBuffer<float>& bu
 // are deliberately not passed (see MergeMixer.h).
 MergeMixerParams TONE3000Processor::mergeMixerParams(bool stereoBus) const {
   return {.balance = cacheOutputBalance,
+          .outputGainDb = chainMerge.levelDb,
           .panLeft = cacheChainPanLeft,
           .panRight = cacheChainPanRight,
           .soloLeft = cacheChainSoloLeft,
@@ -1820,13 +1821,19 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
   juce::AudioBuffer<float> leftBuf(leftPtr, 1, numFrames);
   juce::AudioBuffer<float> rightBuf(rightPtr, 1, numFrames);
 
-  // Head: the shared blocks run once, on one channel, and their output
-  // feeds both chains. A branched stereo rig has a mono source
-  // (branchNeedsMonoInput), so both input channels carry it and channel 0
-  // is it.
+  // Head: mono split preserves the original one-channel path and duplicates
+  // its result. Stereo split runs the shared lane on both channels, allowing
+  // stereo-capable blocks before the branch to preserve channel information.
   if (chainBranch.active) {
-    processLane(ChainSide::Head, leftBuf);
-    std::memcpy(outputs[1], outputs[0], sizeof(float) * static_cast<size_t>(numFrames));
+    if (chainBranch.stereoSplit) {
+      float* headChannels[] = {outputs[0], outputs[1]};
+      juce::AudioBuffer<float> headBuffer(headChannels, 2, numFrames);
+      processLane(ChainSide::Head, headBuffer);
+    } else {
+      processLane(ChainSide::Head, leftBuf);
+      std::memcpy(outputs[1], outputs[0],
+                  sizeof(float) * static_cast<size_t>(numFrames));
+    }
   }
 
   // The two chains are independent and can fork.

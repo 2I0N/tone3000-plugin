@@ -1208,7 +1208,8 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   juce::uint32 revision = 0;
   std::vector<BlockRow> left, right, head, tail;
   bool stereo = false, canUndo = false, canRedo = false, branched = false, merged = false,
-       mergeMono = false;
+       mergeMono = false, branchStereoSplit = false;
+  float mergeLevelDb = 0.0f;
   bool canPaste = false, atDefault = false, stereoIr = false;
   std::string auditionBlockId;
   juce::String presetId, presetName, activeSide;
@@ -1318,6 +1319,8 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
 
     branched = chainBranch.active;
     merged = chainMerge.active;
+    branchStereoSplit = chainBranch.stereoSplit;
+    mergeLevelDb = chainMerge.levelDb;
     if (branched)
       copyLane(ChainSide::Head, head);
     copyLane(ChainSide::Left, left);
@@ -1454,11 +1457,15 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   // after the merge point; `mono` says the chains are summed to one signal
   // there (a NAM in the tail, or a mono rig) instead of placed on a stereo
   // bus by the pans. Both are objects so they can grow fields.
-  if (branched)
-    state->setProperty("branch", juce::var(new juce::DynamicObject()));
+  if (branched) {
+    juce::DynamicObject::Ptr branch = new juce::DynamicObject();
+    branch->setProperty("stereoSplit", branchStereoSplit);
+    state->setProperty("branch", juce::var(branch.get()));
+  }
   if (merged) {
     juce::DynamicObject::Ptr merge = new juce::DynamicObject();
     merge->setProperty("mono", mergeMono);
+    merge->setProperty("levelDb", mergeLevelDb);
     state->setProperty("merge", juce::var(merge.get()));
   }
   state->setProperty("activeSide", activeSide);
@@ -1686,7 +1693,12 @@ bool TONE3000Processor::setSharedLane(SharedLane& shared, ChainSide laneSide,
         l.pop_back();
     }
   }
-  shared = {true, *home};
+  shared.active = true;
+  shared.home = *home;
+  if (laneSide == ChainSide::Head)
+    shared.stereoSplit = false;
+  else
+    shared.levelDb = 0.0f;
   alignLaneLengths();
   enforceBranchInputMode();
 
@@ -1701,9 +1713,42 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   return setSharedLane(chainBranch, ChainSide::Head, side, afterBlockId);
 }
 
+bool TONE3000Processor::setChainBranchStereoSplit(bool stereo) {
+  if (!chainBranch.active || chainBranch.stereoSplit == stereo)
+    return false;
+
+  ChainEditFade editFade(*this);
+  juce::ScopedLock lock(chainMutex);
+  if (!chainBranch.active || chainBranch.stereoSplit == stereo)
+    return false;
+
+  pushChainHistory();
+  chainBranch.stereoSplit = stereo;
+  enforceBranchInputMode();
+  bumpChainRevision();
+  return true;
+}
+
 bool TONE3000Processor::setChainMerge(const juce::String& side,
                                       const std::string& afterBlockId) {
   return setSharedLane(chainMerge, ChainSide::Tail, side, afterBlockId);
+}
+
+bool TONE3000Processor::setChainMergeLevelDb(float levelDb) {
+  if (!std::isfinite(levelDb))
+    return false;
+  levelDb = juce::jlimit(kMinMergeLevelDb, kMaxMergeLevelDb, levelDb);
+
+  juce::ScopedLock lock(chainMutex);
+  if (!chainMerge.active || std::abs(chainMerge.levelDb - levelDb) < 0.001f)
+    return false;
+
+  // Coalesce a knob drag into one undo step; the mixer applies the new gain
+  // with its own 20 ms smoother, so the audio path never needs a splice.
+  pushChainHistory("merge-level");
+  chainMerge.levelDb = levelDb;
+  bumpChainRevision();
+  return true;
 }
 
 // Shared by the two clear calls: the shared lane's blocks return to their
@@ -1722,6 +1767,10 @@ bool TONE3000Processor::clearSharedLane(SharedLane& shared, ChainSide laneSide) 
 
   pushChainHistory();
   shared.active = false;
+  if (laneSide == ChainSide::Head)
+    shared.stereoSplit = false;
+  else
+    shared.levelDb = 0.0f;
   if (pendingAddSide == laneSide)
     pendingAddSide = shared.home;
   alignLaneLengths();

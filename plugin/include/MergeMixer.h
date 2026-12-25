@@ -48,6 +48,7 @@
  */
 struct MergeMixerParams {
   float balance = 0.5f;  // outputBalance, normalized; 0.5 = centered
+  float outputGainDb = 0.0f;  // Shared tail level after the two-chain matrix.
   float panLeft = 0.0f;  // chainPanLeft / chainPanRight; 0 = hard left
   float panRight = 1.0f;
   bool soloLeft = false;
@@ -65,6 +66,7 @@ public:
     aligner.prepare(chainSampleRate, maxBlockSize);
     for (auto* gain : {&gainLtoL, &gainLtoR, &gainRtoL, &gainRtoR})
       gain->reset(chainSampleRate, kGainRampSeconds);
+    outputGain.reset(chainSampleRate, kGainRampSeconds);
     snapTo({});
   }
 
@@ -77,6 +79,8 @@ public:
     gainLtoR.setCurrentAndTargetValue(g.lToR);
     gainRtoL.setCurrentAndTargetValue(g.rToL);
     gainRtoR.setCurrentAndTargetValue(g.rToR);
+    outputGain.setCurrentAndTargetValue(
+        juce::Decibels::decibelsToGain(params.outputGainDb));
     aligner.forceIdle();
   }
 
@@ -97,18 +101,21 @@ public:
     gainLtoR.setTargetValue(g.lToR);
     gainRtoL.setTargetValue(g.rToL);
     gainRtoR.setTargetValue(g.rToR);
+    outputGain.setTargetValue(juce::Decibels::decibelsToGain(params.outputGainDb));
     for (int i = 0; i < numSamples; ++i) {
       const float chainL = left[i];
       const float chainR = right[i];
       const float lToL = gainLtoL.getNextValue(), rToL = gainRtoL.getNextValue();
       const float lToR = gainLtoR.getNextValue(), rToR = gainRtoR.getNextValue();
-      const float busL = chainL * lToL + chainR * rToL;
+      const float mergeGain = outputGain.getNextValue();
+      const float busL = (chainL * lToL + chainR * rToL) * mergeGain;
       // Equal rows are one signal: the right side takes the left's value
       // rather than a second sum, which a compiler may round differently
       // (it is free to fuse either product into the add).
       const bool oneSignal = lToR == lToL && rToR == rToL;
       left[i] = busL;
-      right[i] = oneSignal ? busL : chainL * lToR + chainR * rToR;
+      right[i] = oneSignal ? busL
+                           : (chainL * lToR + chainR * rToR) * mergeGain;
     }
   }
 
@@ -130,4 +137,5 @@ private:
   juce::LinearSmoothedValue<float> gainLtoR{0.5f};
   juce::LinearSmoothedValue<float> gainRtoL{0.5f};
   juce::LinearSmoothedValue<float> gainRtoR{0.5f};
+  juce::LinearSmoothedValue<float> outputGain{1.0f};
 };

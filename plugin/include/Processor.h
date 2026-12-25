@@ -441,8 +441,12 @@ public:
   // so only the Right chain drops out.
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
   bool clearChainBranch();
+  bool setChainBranchStereoSplit(bool stereo);
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
   bool clearChainMerge();
+  bool setChainMergeLevelDb(float levelDb);
+  static constexpr float kMinMergeLevelDb = -24.0f;
+  static constexpr float kMaxMergeLevelDb = 12.0f;
 
   // How a stereo source feeds the chain(s). Interfaces usually expose stereo
   // pairs (line 1+2) even when only one jack is plugged in, and a DAW's
@@ -1299,6 +1303,8 @@ private:
   struct SharedLane {
     bool active{false};
     ChainSide home{ChainSide::Left};
+    bool stereoSplit{false};  // Branch only: preserve both source channels.
+    float levelDb{0.0f};      // Merge only: output gain after the mix matrix.
   };
   SharedLane chainBranch;  // lane(Head)
   SharedLane chainMerge;   // lane(Tail)
@@ -1309,9 +1315,11 @@ private:
   bool setSharedLane(SharedLane& shared, ChainSide laneSide, const juce::String& side,
                      const std::string& afterBlockId);
   bool clearSharedLane(SharedLane& shared, ChainSide laneSide);
-  // A branched stereo rig has a single (mono) source: the head runs on one
-  // signal, and a stereo feed would silently drop a channel.
-  bool branchNeedsMonoInput() const { return chainBranch.active && stereoEnabled.load(); }
+  // Mono split is the compatibility default. Stereo split processes both
+  // source channels through the shared Head before they enter Left / Right.
+  bool branchNeedsMonoInput() const {
+    return chainBranch.active && stereoEnabled.load() && !chainBranch.stereoSplit;
+  }
   // Put the input mode on a definite channel when the rig needs one.
   // (Presets don't carry the input mode, and mono mode takes any feed, so
   // every way into a branched stereo rig calls this.)
