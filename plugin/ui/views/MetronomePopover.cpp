@@ -298,8 +298,10 @@ void MetronomePopover::updateAnimationTimer() {
   const bool shouldAnimate = isOpen() && backend_.isMetronomeRunning();
   if (shouldAnimate) {
     if (!isTimerRunning()) {
-      pendulumPhase_ = 0.0;
-      pendulumAngle_ = 0.43;
+      // Start at the centre, then move smoothly into the first half-swing.
+      // Starting at phase 0 made the rod appear to snap to its right extreme.
+      pendulumPhase_ = juce::MathConstants<double>::halfPi;
+      pendulumAngle_ = 0.0;
       lastAnimationTimeMs_ = juce::Time::getMillisecondCounterHiRes();
       startTimerHz(60);
     }
@@ -406,63 +408,64 @@ void MetronomePopover::paint(juce::Graphics& g) {
     return;
   }
 
-  // Keep the illustration in the same visual language as the toolbar glyph:
-  // a simple outlined case, one swinging line, and a small sliding weight.
-  // The pendulum is anchored at the lower end of the case and swings upward.
+  // Enlarge the toolbar SVG directly rather than inventing a new drawing:
+  // the same tapered outline and the same two-segment pendulum mark.
   constexpr float centreX = kWidth * 0.5f;
-  constexpr float pivotY = 62.0f;
-  constexpr float armLength = 42.0f;
+  constexpr float scale = 2.8f;
+  constexpr float topY = 8.0f;
 
   const auto lineColour = theme::kMuted;
   const auto pendulumColour = theme::kWhite;
 
   juce::Path casing;
-  casing.startNewSubPath(centreX - 13.0f, 10.0f);
-  casing.lineTo(centreX + 13.0f, 10.0f);
-  casing.lineTo(centreX + 34.0f, 66.0f);
-  casing.lineTo(centreX - 34.0f, 66.0f);
+  casing.startNewSubPath(centreX - 3.0f * scale, topY);
+  casing.lineTo(centreX + 3.0f * scale, topY);
+  casing.lineTo(centreX + 9.0f * scale, topY + 17.0f * scale);
+  casing.lineTo(centreX - 9.0f * scale, topY + 17.0f * scale);
   casing.closeSubPath();
 
   g.setColour(lineColour);
-  g.strokePath(casing, juce::PathStrokeType(1.6f));
+  g.strokePath(casing, juce::PathStrokeType(1.7f));
 
   const double bpm = backend_.getMetronomeTempo();
   const int denominator = backend_.getMetronomeTimeSignatureDenominator();
   const double clickRateBpm = juce::jlimit(30.0, 1200.0, bpm * denominator / 4.0);
+
+  // The weight is the small angled end of the toolbar glyph's pendulum path.
+  // Its position slides along the rod with tempo, like the real icon's marker.
   const float sliderTempo = juce::jlimit(30.0f, 300.0f,
                                          static_cast<float>(clickRateBpm));
-  // Faster tempos move the weight closer to the pivot.
   const float weightDistance = juce::jmap(sliderTempo, 30.0f, 300.0f,
-                                          34.0f, 20.0f);
+                                          11.5f * scale, 6.5f * scale);
 
+  // SVG path: M12 6 v10 l4 -2.5. Rotate these same segments around (12, 6).
+  const float pivotX = centreX;
+  const float pivotY = topY + 3.0f * scale;
   const float angle = static_cast<float>(pendulumAngle_);
-  const juce::Point<float> pivot{centreX, pivotY};
-  const juce::Point<float> tip{pivot.x + std::sin(angle) * armLength,
-                               pivot.y - std::cos(angle) * armLength};
+  const float cosA = std::cos(angle);
+  const float sinA = std::sin(angle);
+
+  const juce::Point<float> rodEnd{
+      pivotX + sinA * (10.0f * scale),
+      pivotY + cosA * (10.0f * scale)};
+  g.setColour(pendulumColour);
+  g.drawLine(pivotX, pivotY, rodEnd.x, rodEnd.y, 2.2f);
+
+  // The short diagonal stroke is offset along the rod and rotates with it.
+  const float weightBaseX = pivotX + sinA * weightDistance;
+  const float weightBaseY = pivotY + cosA * weightDistance;
+  const float weightDx = (4.0f * cosA + 2.5f * sinA) * scale;
+  const float weightDy = (4.0f * sinA - 2.5f * cosA) * scale;
+  g.drawLine(weightBaseX, weightBaseY,
+             weightBaseX + weightDx, weightBaseY + weightDy, 2.6f);
 
   g.setColour(pendulumColour);
-  g.drawLine(pivot.x, pivot.y, tip.x, tip.y, 2.0f);
+  g.fillEllipse(pivotX - 2.0f, pivotY - 2.0f, 4.0f, 4.0f);
 
-  // The small crosspiece is the movable tempo weight.
-  const float dx = tip.x - pivot.x;
-  const float dy = tip.y - pivot.y;
-  const float armLengthActual = std::sqrt(dx * dx + dy * dy);
-  const float perpendicularX = -dy / armLengthActual;
-  const float perpendicularY = dx / armLengthActual;
-  const juce::Point<float> weight{
-      pivot.x + dx * (weightDistance / armLengthActual),
-      pivot.y + dy * (weightDistance / armLengthActual)};
-  g.drawLine(weight.x - perpendicularX * 5.0f,
-             weight.y - perpendicularY * 5.0f,
-             weight.x + perpendicularX * 5.0f,
-             weight.y + perpendicularY * 5.0f, 3.0f);
-
-  g.setColour(pendulumColour);
-  g.fillEllipse(pivot.x - 2.5f, pivot.y - 2.5f, 5.0f, 5.0f);
-
-  // Keep BPM readable without giving it a large display of its own.
+  // Keep the tempo readable below the enlarged glyph, without a separate dial
+  // or decorative base competing with the icon itself.
   const auto tempoText = juce::String(juce::roundToInt(bpm)) + " BPM";
-  paint::text(g, tempoText, juce::Rectangle<int>(centreX - 42, 72, 84, 18),
+  paint::text(g, tempoText, juce::Rectangle<int>(centreX - 42, 62, 84, 18),
               Fonts::mono(12, true), theme::kWhite, juce::Justification::centred);
 }
 
