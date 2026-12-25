@@ -10,6 +10,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -164,6 +165,7 @@ public:
   virtual bool isMetronomeRunning() { return false; }
   // Shared-clock looper controls. Preview backends remain inert.
   virtual void requestLooperRecord() {}
+  virtual void cancelLooperPendingCommand() {}
   virtual void requestLooperPlay() {}
   virtual void requestLooperStop() {}
   virtual void requestLooperOverdub() {}
