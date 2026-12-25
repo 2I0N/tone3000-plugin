@@ -620,6 +620,7 @@ public:
   // Independent host-rate metronome. The click is mixed after the guitar
   // chain, so it never passes through NAM, IR or hosted VST3 effects.
   void startMetronome() noexcept { metronome.start(); }
+  void startLooperTransport() noexcept { metronome.startTransport(); }
   void startMetronomeForLooperRecord() noexcept { metronome.startWithCountInBars(1); }
   void stopMetronome() noexcept {
     if (looper.needsTransport())
