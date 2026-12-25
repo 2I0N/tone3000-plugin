@@ -85,8 +85,8 @@ public:
 
   // Called on the message thread with a monotonic millisecond timestamp.
   // A five-interval median rejects an occasional early/late tap without
-  // allowing one outlier to drag the tempo. A pause over 2.5 s starts a new
-  // tap sequence. The returned value is true when the tempo was updated.
+  // allowing one outlier to drag the tempo. Intervals outside 30–300 BPM
+  // reset the current tap sequence. True means the tempo was updated.
   bool tapTempo(double timestampMs) noexcept {
     if (!std::isfinite(timestampMs))
       return false;
@@ -133,18 +133,19 @@ public:
     if (left == nullptr || numSamples <= 0)
       return;
 
+    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
+    if (sampleRate <= 0.0)
+      return;
+
     const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
     if (command == kStopCommand) {
       audioRunning_ = false;
       nextBeat_ = false;
+      firstBeatAfterStart_ = false;
       clickActive_ = false;
       samplesUntilNextBeat_ = 0.0;
       return;
     }
-
-    const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
-    if (sampleRate <= 0.0)
-      return;
 
     if (command == kStartCommand) {
       audioRunning_ = true;
