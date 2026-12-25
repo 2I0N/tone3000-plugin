@@ -64,6 +64,8 @@ public:
     loopLeft_.assign(newCapacity, 0.0f);
     loopRight_.assign(newCapacity, 0.0f);
     capacity_ = newCapacity;
+    waveformSamplesPerBin_ =
+        std::max<std::size_t>(1, (capacity_ + kWaveformBins - 1) / kWaveformBins);
     resetAudioState();
   }
 
@@ -134,7 +136,7 @@ public:
       return;
 
     const auto usedBins = std::clamp<std::size_t>(
-        (length * kWaveformBins + capacity_ - 1) / capacity_,
+        (length + waveformSamplesPerBin_ - 1) / waveformSamplesPerBin_,
         1, kWaveformBins);
     for (int point = 0; point < numPoints; ++point) {
       const auto first = static_cast<std::size_t>(point) * usedBins /
@@ -301,7 +303,7 @@ private:
           loopLeft_[writePosition_] = inputL;
           loopRight_[writePosition_] = inputR;
           const auto waveformBin = std::min(
-              kWaveformBins - 1, writePosition_ * kWaveformBins / capacity_);
+              kWaveformBins - 1, writePosition_ / waveformSamplesPerBin_);
           const float inputPeak = std::max(std::abs(inputL), std::abs(inputR));
           const float previousPeak =
               waveformPeaks_[waveformBin].load(std::memory_order_relaxed);
@@ -352,6 +354,7 @@ private:
   std::vector<float> loopLeft_;
   std::vector<float> loopRight_;
   std::size_t capacity_ = 0;
+  std::size_t waveformSamplesPerBin_ = 1;
 
   // Audio-thread-only state.
   State audioState_ = State::Empty;
