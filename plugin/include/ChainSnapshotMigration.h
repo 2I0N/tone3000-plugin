@@ -12,8 +12,8 @@
  * Current shape (see TONE3000Processor::captureChainSnapshot):
  *
  *   ChainSnapshot  stereoEnabled
- *                  branched, branchSide   only when branched
- *                  merged,   mergeSide    only when merged
+ *                  branched, branchSide, branchStereoSplit   only when branched
+ *                  merged,   mergeSide, mergeLevelDb          only when merged
  *     HeadChainBlocks                     only when branched
  *     ChainBlocks                         the Left chain
  *     RightChainBlocks

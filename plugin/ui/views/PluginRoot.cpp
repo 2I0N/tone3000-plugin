@@ -480,6 +480,7 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
   const bool spaceShortcutAllowed =
       key.isKeyCode(juce::KeyPress::spaceKey) &&
       !key.getModifiers().isAnyModifierKeyDown() &&
+      root_.frontModal() == nullptr &&
       !root_.hasOpenPopover() &&
       (focused == nullptr ||
        (!root_.keysBelongElsewhere(*focused) &&
