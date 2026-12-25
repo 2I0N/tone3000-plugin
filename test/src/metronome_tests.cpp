@@ -35,7 +35,7 @@ TEST(MetronomeClockTest, EmitsQuarterNoteBeatsAtExactSamplePositions) {
   clock.setLevel(1.0f);
   clock.start();
 
-  const auto output = render(clock, 48000 * 2, {512});
+  const auto output = render(clock, 48000 * 3, {512});
 
   EXPECT_NEAR(output[0], 0.34f, 1.0e-5f);          // Bar downbeat.
   EXPECT_NEAR(output[24000], 0.24f, 1.0e-5f);      // Beat two.
@@ -52,7 +52,7 @@ TEST(MetronomeClockTest, UsesNumeratorForBarAccent) {
   clock.setLevel(1.0f);
   clock.start();
 
-  const auto output = render(clock, 48000 * 2, {256});
+  const auto output = render(clock, 48000 * 3, {256});
 
   EXPECT_NEAR(output[0], 0.34f, 1.0e-5f);
   EXPECT_NEAR(output[24000], 0.24f, 1.0e-5f);
