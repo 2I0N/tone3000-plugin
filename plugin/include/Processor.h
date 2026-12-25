@@ -660,7 +660,15 @@ public:
   // metronome transport on the next non-count-in bar downbeat.
   void requestLooperRecord() noexcept { looper.requestRecord(); }
   void requestLooperClear() noexcept { looper.requestClear(); }
-  void cancelLooperPendingCommand() noexcept { looper.cancelPendingCommand(); }
+  void requestLooperRecordWithCountIn() noexcept {
+    // Defer both operations to the same processBlock boundary. This prevents
+    // a short count-in from elapsing between two message-thread calls.
+    pendingLooperRecordWithCountIn.store(true, std::memory_order_release);
+  }
+  void cancelLooperPendingCommand() noexcept {
+    pendingLooperRecordWithCountIn.store(false, std::memory_order_release);
+    looper.cancelPendingCommand();
+  }
   void requestLooperPlay() noexcept { looper.requestPlay(); }
   void requestLooperStop() noexcept { looper.requestStop(); }
   void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
@@ -1848,6 +1856,7 @@ private:
   LooperEngine looper;
   // 0 = none, 1 = finish recording at the nearest bar, 2 = finish overdub.
   std::atomic<int> pendingLooperNearestBarCommand{0};
+  std::atomic<bool> pendingLooperRecordWithCountIn{false};
 
   // Auto balance measurement state.
   // Lock-free audio↔message thread handshake. The audio thread only touches

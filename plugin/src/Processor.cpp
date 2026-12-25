@@ -2183,6 +2183,15 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     pitchShift.process(buffer);
   }
 
+  // Commit a new recording and its one-bar count-in together on the audio
+  // thread before collecting beat events. This closes the race where the
+  // count-in could finish between two separate UI-thread requests.
+  if (pendingLooperRecordWithCountIn.exchange(false,
+                                               std::memory_order_acq_rel)) {
+    metronome.startWithCountInBars(1);
+    looper.requestRecord();
+  }
+
   // Resolve user stop requests against the exact transport phase at this
   // audio-callback boundary. Prefer snapping back for the first 80% of a bar;
   // the final 20% remains a forward window for stops that happen slightly early.

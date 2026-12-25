@@ -171,6 +171,12 @@ public:
   virtual int getMetronomeCountInBeatsTotal() { return 0; }
   // Shared-clock looper controls. Preview backends remain inert.
   virtual void requestLooperRecord() {}
+  // Atomically hand off the looper-record + one-bar count-in request to the
+  // processor's audio thread. Preview backends use the legacy direct calls.
+  virtual void requestLooperRecordWithCountIn() {
+    startMetronomeForLooperRecord();
+    requestLooperRecord();
+  }
   virtual void requestLooperClear() {}
   virtual void cancelLooperPendingCommand() {}
   virtual void requestLooperPlay() {}

@@ -155,8 +155,7 @@ void LooperView::beginRecording() {
   // A running transport gets a one-bar count-in at its next bar boundary.
   // A stopped transport starts with that count-in immediately.
   startedTransportForRecord_ = !backend_.isMetronomeTransportRunning();
-  backend_.startMetronomeForLooperRecord();
-  backend_.requestLooperRecord();
+  backend_.requestLooperRecordWithCountIn();
 
   updateTransportControls();
   repaint();

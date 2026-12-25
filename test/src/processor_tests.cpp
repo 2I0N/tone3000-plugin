@@ -554,3 +554,28 @@ TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
 }
 
 }  // namespace
+
+
+TEST(ProcessorTest, LooperRecordAndCountInAreCommittedTogetherOnAudioThread) {
+  TONE3000Processor proc;
+  constexpr int blockSize = 8192;
+  proc.setPlayConfigDetails(2, 2, kFs, blockSize);
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 16);
+  proc.prepareToPlay(kFs, blockSize);
+
+  proc.requestLooperRecordWithCountIn();
+
+  juce::AudioBuffer<float> buffer(2, blockSize);
+  juce::MidiBuffer midi;
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+    juce::FloatVectorOperations::fill(buffer.getWritePointer(channel), 0.2f,
+                                      blockSize);
+
+  proc.processBlock(buffer, midi);
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  EXPECT_GT(proc.getLooperDisplayLengthSamples(), 0u);
+  EXPECT_LT(proc.getLooperDisplayLengthSamples(),
+            static_cast<std::size_t>(blockSize));
+}

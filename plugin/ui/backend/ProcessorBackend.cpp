@@ -330,6 +330,7 @@ float ProcessorBackend::getMetronomeLevel() { return processor_.getMetronomeLeve
 void ProcessorBackend::setMetronomeSound(int sound) { processor_.setMetronomeSound(sound); }
 int ProcessorBackend::getMetronomeSound() { return processor_.getMetronomeSound(); }
 void ProcessorBackend::requestLooperRecord() { processor_.requestLooperRecord(); }
+void ProcessorBackend::requestLooperRecordWithCountIn() { processor_.requestLooperRecordWithCountIn(); }
 void ProcessorBackend::requestLooperClear() { processor_.requestLooperClear(); }
 void ProcessorBackend::cancelLooperPendingCommand() { processor_.cancelLooperPendingCommand(); }
 void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
