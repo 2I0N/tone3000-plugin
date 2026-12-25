@@ -34,6 +34,7 @@ private:
   static constexpr int kRecording = 2;
   static constexpr int kPlaying = 3;
   static constexpr int kOverdubbing = 4;
+  static constexpr int kPaused = 5;
   static constexpr int kWaveformPoints = 256;
 
   void timerCallback() override;
