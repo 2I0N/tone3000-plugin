@@ -304,7 +304,10 @@ juce::var ProcessorBackend::pollAutoOffset() { return processor_.pollAutoOffset(
 void ProcessorBackend::startMetronome() { processor_.startMetronome(); }
 void ProcessorBackend::startMetronomeForLooperRecord() { processor_.startMetronomeForLooperRecord(); }
 void ProcessorBackend::stopMetronome() { processor_.stopMetronome(); }
+void ProcessorBackend::cancelMetronomeCountIn() { processor_.cancelMetronomeCountIn(); }
 bool ProcessorBackend::isMetronomeRunning() { return processor_.isMetronomeRunning(); }
+bool ProcessorBackend::isMetronomeTransportRunning() { return processor_.isMetronomeTransportRunning(); }
+float ProcessorBackend::getMetronomeBarPhase() { return processor_.getMetronomeBarPhase(); }
 int ProcessorBackend::getMetronomeCountInBeatNumber() { return processor_.getMetronomeCountInBeatNumber(); }
 int ProcessorBackend::getMetronomeCountInBeatsTotal() { return processor_.getMetronomeCountInBeatsTotal(); }
 void ProcessorBackend::setMetronomeTempo(double bpm) { processor_.setMetronomeTempo(bpm); }
@@ -329,7 +332,12 @@ void ProcessorBackend::requestLooperRecord() { processor_.requestLooperRecord();
 void ProcessorBackend::cancelLooperPendingCommand() { processor_.cancelLooperPendingCommand(); }
 void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
 void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
+void ProcessorBackend::requestLooperStopImmediately() { processor_.requestLooperStopImmediately(); }
+void ProcessorBackend::requestLooperStopAtPreviousBar() { processor_.requestLooperStopAtPreviousBar(); }
 void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(); }
+void ProcessorBackend::setLooperLockTone(bool enabled) { processor_.setLooperLockTone(enabled); }
+bool ProcessorBackend::getLooperLockTone() { return processor_.getLooperLockTone(); }
+bool ProcessorBackend::isLooperLoopToneLocked() { return processor_.isLooperLoopToneLocked(); }
 int ProcessorBackend::getLooperState() { return static_cast<int>(processor_.getLooperState()); }
 bool ProcessorBackend::hasLooperLoop() { return processor_.hasLooperLoop(); }
 std::size_t ProcessorBackend::getLooperLoopLengthSamples() { return processor_.getLooperLoopLengthSamples(); }
