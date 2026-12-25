@@ -959,6 +959,42 @@ TEST(ChainMergeTest, AutoBalanceListensAtTheMergePoint) {
   }
 }
 
+TEST(ChainMergeTest, MergeLevelIsUndoableAndSurvivesStateRoundTrip) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {}, {});
+
+  const juce::var initial = proc.getChainState(-1);
+  ASSERT_TRUE(initial["chain"].isArray());
+  ASSERT_GT(initial["chain"].size(), 0);
+  const std::string firstSlot =
+      (*initial["chain"].getArray())[0]["blockId"].toString().toStdString();
+
+  ASSERT_TRUE(proc.setChainMerge("left", firstSlot));
+  ASSERT_TRUE(proc.getChainState(-1)["merge"].isObject());
+  EXPECT_NEAR(static_cast<double>(proc.getChainState(-1)["merge"]["levelDb"]),
+              0.0, 1e-6);
+
+  ASSERT_TRUE(proc.setChainMergeLevelDb(6.0f));
+  EXPECT_NEAR(static_cast<double>(proc.getChainState(-1)["merge"]["levelDb"]),
+              6.0, 1e-6);
+  EXPECT_FALSE(proc.setChainMergeLevelDb(6.0f));
+
+  ASSERT_TRUE(proc.undoChain());
+  EXPECT_NEAR(static_cast<double>(proc.getChainState(-1)["merge"]["levelDb"]),
+              0.0, 1e-6);
+  ASSERT_TRUE(proc.redoChain());
+  EXPECT_NEAR(static_cast<double>(proc.getChainState(-1)["merge"]["levelDb"]),
+              6.0, 1e-6);
+
+  juce::MemoryBlock saved;
+  proc.getStateInformation(saved);
+  ChainTestProcessor restored;
+  restored.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+  const juce::var restoredState = restored.getChainState(-1);
+  ASSERT_TRUE(restoredState["merge"].isObject());
+  EXPECT_NEAR(static_cast<double>(restoredState["merge"]["levelDb"]), 6.0, 1e-6);
+}
+
 // The shipped merged preset, read from its real file: a pedal feeding two
 // amps (the branch), merged into a shared cab and reverb. (factory_preset_tests.cpp
 // pins the file-level invariants and the offline load for every shipped

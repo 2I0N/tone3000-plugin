@@ -463,12 +463,52 @@ TEST(ChainBranchTest, ChainsKeepTheBaselineBehindTheHead) {
   }
 }
 
+TEST(ChainBranchTest, SplitModeSelectsMonoOrStereoSignalHandling) {
+  ChainTestProcessor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, kBlock);
+  proc.prepareToPlay(kFs, kBlock);
+  seedStereoChains(proc, {}, {});
+
+  const juce::var initial = proc.getChainState(-1);
+  ASSERT_TRUE(initial["chain"].isArray());
+  ASSERT_GT(initial["chain"].size(), 0);
+  const std::string firstSlot =
+      (*initial["chain"].getArray())[0]["blockId"].toString().toStdString();
+
+  ASSERT_TRUE(proc.setChainBranch("left", firstSlot));
+  EXPECT_EQ(proc.getInputMode(), TONE3000Processor::InputMode::Left);
+  ASSERT_TRUE(proc.setChainBranchStereoSplit(true));
+  EXPECT_TRUE(static_cast<bool>(proc.getChainState(-1)["branch"]["stereoSplit"]));
+
+  // Stereo split accepts a real stereo source and preserves its two channels
+  // through the shared Head (the empty lanes are intentionally pass-through).
+  proc.setInputMode(TONE3000Processor::InputMode::Stereo);
+  EXPECT_EQ(proc.getInputMode(), TONE3000Processor::InputMode::Stereo);
+  const auto inputL = makeNoise(180 * kBlock, 123, 0.2f);
+  const auto inputR = makeNoise(180 * kBlock, 124, 0.2f);
+  const auto [stereoL, stereoR] = processStereoLR(proc, inputL, inputR);
+  EXPECT_GT(settledMaxChannelDiff(stereoL, stereoR), 0.05f);
+
+  // Undo returns to the compatibility Mono split and restores its single
+  // selected input channel. The two chains then carry identical audio.
+  ASSERT_TRUE(proc.undoChain());
+  EXPECT_FALSE(static_cast<bool>(proc.getChainState(-1)["branch"]["stereoSplit"]));
+  EXPECT_EQ(proc.getInputMode(), TONE3000Processor::InputMode::Left);
+  const auto [monoL, monoR] = processStereoLR(proc, inputL, inputR);
+  EXPECT_LT(settledMaxChannelDiff(monoL, monoR), 1e-4f);
+
+  ASSERT_TRUE(proc.redoChain());
+  EXPECT_TRUE(static_cast<bool>(proc.getChainState(-1)["branch"]["stereoSplit"]));
+}
+
 TEST(ChainBranchTest, SurvivesStateSaveRestore) {
   juce::MemoryBlock state;
   {
     ChainTestProcessor a;
     seedStereoChains(a, {"blk-a", "blk-b"}, {"blk-r"});
     ASSERT_TRUE(a.setChainBranch("left", "blk-a"));
+    ASSERT_TRUE(a.setChainBranchStereoSplit(true));
+    a.setInputMode(TONE3000Processor::InputMode::Stereo);
     a.getStateInformation(state);
   }
 
@@ -477,8 +517,9 @@ TEST(ChainBranchTest, SurvivesStateSaveRestore) {
   const juce::var restored = b.getChainState(-1);
   EXPECT_TRUE(static_cast<bool>(restored["stereoEnabled"]));
   ASSERT_TRUE(restored["branch"].isObject());
-  // The forced mono-source input mode rides the session state too.
-  EXPECT_EQ(restored["inputMode"].toString(), "left");
+  EXPECT_EQ(static_cast<bool>(restored["branch"]["stereoSplit"]), true);
+  // Stereo split retains the stereo feed when the project state is restored.
+  EXPECT_EQ(restored["inputMode"].toString(), "stereo");
   EXPECT_EQ(laneOf(restored, "chainHead"), (Ids{"blk-a"}));
   EXPECT_EQ(laneOf(restored, "chain"), (Ids{"blk-b", "+", "+", "+"}));
   EXPECT_EQ(laneOf(restored, "chainRight"), (Ids{"blk-r", "+", "+", "+"}));

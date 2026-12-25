@@ -33,6 +33,8 @@ State (`chainMutex`):
 struct SharedLane {
   bool active{false};
   ChainSide home{ChainSide::Left};  // the chain its blocks came from and return to
+  bool stereoSplit{false};          // Head only: process both input channels independently
+  float levelDb{0.0f};              // Tail only: post-matrix output gain
 };
 SharedLane chainBranch;  // lane(Head)
 SharedLane chainMerge;   // lane(Tail)
@@ -48,9 +50,9 @@ SharedLane chainMerge;   // lane(Tail)
 3. Not active ⇒ that shared lane is empty.
 4. Mono mode plays the Left path through the same rig: Head → Left → Tail.
    Only the Right chain drops out.
-5. A branched stereo rig has a mono source. The input mode is forced to a
-   single channel while branched; the stereo and dual-mono feeds are not
-   offered.
+5. Mono split (the default) has one source channel: the input mode is forced
+   to Left or Right while the branch is active. Stereo split preserves the
+   left and right source channels through the Head and allows a stereo feed.
 6. `swapChains` swaps Left and Right. The shared lanes stay; their `home`
    flips with the chains.
 
@@ -73,8 +75,10 @@ SharedLane chainMerge;   // lane(Tail)
 ```cpp
 bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
 bool clearChainBranch();
+bool setChainBranchStereoSplit(bool stereo);
 bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
 bool clearChainMerge();
+bool setChainMergeLevelDb(float levelDb);  // -24 to +12 dB
 bool moveBlockToChain(const std::string& blockId, const juce::String& side, int index);
 ```
 
@@ -93,7 +97,7 @@ Each is a `ChainEditFade` mute-splice and one undo step.
 
 | Step | Stereo mode | Mono mode |
 |---|---|---|
-| Head | on channel 0, then copied to channel 1 | on the whole buffer |
+| Head | Mono split: on channel 0, then copied to channel 1; Stereo split: both channels independently | on the whole buffer |
 | Chains | Left on channel 0 ∥ Right on channel 1 (`processChainPair`, forked across cores when both have work) | Left on the whole buffer |
 | Merge | `MergeMixer` mixes both chains onto the bus | none |
 | Tail | on the bus (`rtChainChannels` wide) | on the whole buffer |
@@ -120,6 +124,8 @@ mapping from the same path (`ChainState::pathBlocks`).
    held off: they are width effects for a finished stereo pair, and the Tail
    may still sum the chains.
 2. **Mix**: the 2×2 matrix of `imageMatrixGains` on four 20 ms smoothers.
+3. **Output level**: a separate 20 ms smoothed gain after the matrix and
+   before the Tail; 0 dB is the default, with a -24 to +12 dB range.
 
 | Bus | When | Law |
 |---|---|---|
@@ -153,8 +159,8 @@ A routing adds no latency.
 
 ```
 ChainSnapshot  stereoEnabled
-               branched, branchSide   only when branched
-               merged,   mergeSide    only when merged
+               branched, branchSide, branchStereoSplit   only when branched
+               merged,   mergeSide, mergeLevelDb          only when merged
   HeadChainBlocks                     only when branched
   ChainBlocks                         the Left chain
   RightChainBlocks
@@ -165,8 +171,8 @@ ChainSnapshot  stereoEnabled
 
 ```
 chain, chainRight          the chains (chainRight in stereo mode)
-chainHead, branch: {}      only when branched
-chainTail, merge: {mono}   only when merged; mono = the bus is summed
+chainHead, branch: {stereoSplit}   only when branched
+chainTail, merge: {mono, levelDb}   only when merged; mono = the bus is summed
 activeSide                 "left" | "right" | "head" | "tail"
 ```
 
@@ -226,6 +232,9 @@ lane a drag has emptied shows one bare slot, so it keeps its place.
   keyboard focus survive them.
 - **Junction dots.** The dot on the branch point removes the branch, the
   dot on the merge point removes the merge. One click.
+- **Routing settings.** The small settings control beside the branch opens
+  Mono / Stereo split mode. The settings control beside the merge opens its
+  post-mix output-level knob. Each popover also offers Remove.
 - **Drag.** The target lane is picked by the dragged tile's centre: ahead of
   the branch point the Head, past the merge point the Tail, between them
   the chain whose row it is in.
@@ -288,6 +297,10 @@ included.
 
 - `test/src/chain_snapshot_migration_tests.cpp`: the legacy conversion on
   bare trees, and the restore, save and reload path through the processor.
+- `test/src/branch_tests.cpp`: Mono / Stereo split signal behaviour, undo,
+  and state persistence.
+- `test/src/merge_tests.cpp` and `merge_mixer_tests.cpp`: merge-level undo,
+  state persistence, matrix placement and smooth gain changes.
 - `test/src/merge_tests.cpp`, `merge_mixer_tests.cpp`, `branch_tests.cpp`,
   `multicore_tests.cpp`: audio identity and equivalence (branch + merge
   equals the mono chain bit for bit, fork equals serial), mixer laws,
