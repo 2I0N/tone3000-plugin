@@ -28,6 +28,15 @@ public:
     running_.store(true, std::memory_order_release);
   }
 
+  // Start with a one-shot count-in without changing the user's normal
+  // metronome count-in preference. Used when recording starts the transport.
+  void startWithCountInBars(int bars) noexcept {
+    pendingStartCountInBars_.store(std::clamp(bars, 0, 4),
+                                   std::memory_order_relaxed);
+    pendingCommand_.store(kStartWithCountInCommand, std::memory_order_release);
+    running_.store(true, std::memory_order_release);
+  }
+
   void stop() noexcept {
     running_.store(false, std::memory_order_release);
     pendingCommand_.store(kStopCommand, std::memory_order_release);
@@ -163,14 +172,16 @@ public:
       return 0;
     }
 
-    if (command == kStartCommand) {
+    if (command == kStartCommand || command == kStartWithCountInCommand) {
       audioRunning_ = true;
       beatInBar_ = 0;
       countInBeatInBar_ = 0;
       const auto meter = timeSignature_.load(std::memory_order_acquire);
       const int numerator = static_cast<int>((meter >> 8) & 0xffu);
-      countInBeatsRemaining_ =
-          countInBars_.load(std::memory_order_relaxed) * numerator;
+      const int countInBars = command == kStartWithCountInCommand
+          ? pendingStartCountInBars_.load(std::memory_order_relaxed)
+          : countInBars_.load(std::memory_order_relaxed);
+      countInBeatsRemaining_ = countInBars * numerator;
       nextBeat_ = true;
       firstBeatAfterStart_ = true;
       clickActive_ = false;
@@ -297,6 +308,7 @@ private:
   static constexpr int kNoCommand = 0;
   static constexpr int kStartCommand = 1;
   static constexpr int kStopCommand = 2;
+  static constexpr int kStartWithCountInCommand = 3;
 
   // Keep the guitar sample untouched and fit only the click into the
   // available peak headroom. A soft knee avoids a hard edge when the click
@@ -372,6 +384,7 @@ private:
   std::atomic<double> tempoBpm_{120.0};
   std::atomic<std::uint32_t> timeSignature_{(4u << 8) | 4u};
   std::atomic<int> countInBars_{0};
+  std::atomic<int> pendingStartCountInBars_{0};
   std::atomic<float> level_{1.0f};
   std::atomic<int> sound_{0};
   std::atomic<int> pendingCommand_{kNoCommand};
