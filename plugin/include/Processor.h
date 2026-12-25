@@ -33,6 +33,7 @@
 #include "PresetManager.h"
 #include "TunerDetector.h"
 #include "MetronomeClock.h"
+#include "LooperEngine.h"
 #include "Vst3Host.h"
 
 class TONE3000Processor;
@@ -636,6 +637,22 @@ public:
   int getMetronomeTimeSignatureDenominator() const noexcept { return metronome.getTimeSignatureDenominator(); }
   bool tapMetronomeTempo() noexcept {
     return metronome.tapTempo(juce::Time::getMillisecondCounterHiRes());
+  }
+
+  // Quantized looper controls. Commands are committed by the shared
+  // metronome transport on the next non-count-in bar downbeat.
+  void requestLooperRecord() noexcept { looper.requestRecord(); }
+  void requestLooperPlay() noexcept { looper.requestPlay(); }
+  void requestLooperStop() noexcept { looper.requestStop(); }
+  void requestLooperOverdub() noexcept { looper.requestOverdub(); }
+  void setLooperFeedback(float feedback) noexcept { looper.setFeedback(feedback); }
+  LooperEngine::State getLooperState() const noexcept { return looper.getState(); }
+  bool hasLooperLoop() const noexcept { return looper.hasLoop(); }
+  std::size_t getLooperLoopLengthSamples() const noexcept {
+    return looper.getLoopLengthSamples();
+  }
+  bool isLooperCapacityReached() const noexcept {
+    return looper.wasCapacityReached();
   }
 
   // Auto balance: one-shot chain energy match.
@@ -1776,6 +1793,7 @@ private:
   // Tuner pitch detection (fed from processBlock when enabled)
   TunerDetector tuner;
   MetronomeClock metronome;
+  LooperEngine looper;
 
   // Auto balance measurement state.
   // Lock-free audio↔message thread handshake. The audio thread only touches
