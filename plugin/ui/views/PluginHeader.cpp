@@ -301,6 +301,7 @@ PluginHeader::PluginHeader(Services& services)
   sessionChanged();
   chainChanged(services_.chain.state());
   setTunerShown(false);
+  updateMetronomeButton();
   setSize(design::kWidth, kHeight);
 }
 

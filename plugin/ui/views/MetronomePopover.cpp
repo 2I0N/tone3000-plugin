@@ -2,6 +2,7 @@
 
 #include <algorithm>
 #include <array>
+#include <iterator>
 
 #include "core/Fonts.h"
 #include "core/KnobScale.h"
@@ -54,15 +55,18 @@ MetronomePopover::MetronomePopover(Backend& backend)
 
   startStop_.setMetrics(kCompactPill);
   tap_.setMetrics(kCompactPill);
-  meter_.setMetrics(kCompactPill);
+  numerator_.setMetrics(kCompactPill);
+  denominator_.setMetrics(kCompactPill);
   countIn_.setMetrics(kCompactPill);
 
   startStop_.setTitle("Start metronome");
   startStop_.setHelpText("Start or stop the metronome click.");
   tap_.setTitle("Tap tempo");
   tap_.setHelpText("Tap repeatedly to set the metronome tempo.");
-  meter_.setTitle("Time signature");
-  meter_.setHelpText("Cycle through common time signatures.");
+  numerator_.setTitle("Beats per bar");
+  numerator_.setHelpText("Cycle through one to sixteen beats per bar.");
+  denominator_.setTitle("Beat note value");
+  denominator_.setHelpText("Cycle through whole, half, quarter, eighth and sixteenth notes.");
   countIn_.setTitle("Count-in");
   countIn_.setHelpText("Cycle through zero to four count-in bars.");
 
@@ -82,7 +86,8 @@ MetronomePopover::MetronomePopover(Backend& backend)
     backend_.tapMetronomeTempo();
     tempo_.setValue(normalisedTempo(backend_.getMetronomeTempo()));
   };
-  meter_.onClick = [this] { cycleMeter(); };
+  numerator_.onClick = [this] { cycleNumerator(); };
+  denominator_.onClick = [this] { cycleDenominator(); };
   countIn_.onClick = [this] {
     backend_.setMetronomeCountInBars((backend_.getMetronomeCountInBars() + 1) % 5);
     syncCountIn();
@@ -92,7 +97,8 @@ MetronomePopover::MetronomePopover(Backend& backend)
   addAndMakeVisible(level_);
   addAndMakeVisible(startStop_);
   addAndMakeVisible(tap_);
-  addAndMakeVisible(meter_);
+  addAndMakeVisible(numerator_);
+  addAndMakeVisible(denominator_);
   addAndMakeVisible(countIn_);
 
   setSize(kWidth, kHeight);
@@ -117,8 +123,8 @@ void MetronomePopover::syncRunning() {
 }
 
 void MetronomePopover::syncMeter() {
-  meter_.setLabel(juce::String(backend_.getMetronomeTimeSignatureNumerator()) + "/" +
-                  juce::String(backend_.getMetronomeTimeSignatureDenominator()));
+  numerator_.setLabel("BEATS " + juce::String(backend_.getMetronomeTimeSignatureNumerator()));
+  denominator_.setLabel("NOTE 1/" + juce::String(backend_.getMetronomeTimeSignatureDenominator()));
   resized();
 }
 
@@ -130,25 +136,20 @@ void MetronomePopover::syncCountIn() {
   resized();
 }
 
-void MetronomePopover::cycleMeter() {
-  struct Meter {
-    int numerator;
-    int denominator;
-  };
-  static constexpr std::array<Meter, 8> commonMeters{{
-      {2, 4}, {3, 4}, {4, 4}, {5, 4}, {6, 8}, {7, 8}, {9, 8}, {12, 8},
-  }};
+void MetronomePopover::cycleNumerator() {
+  const int nextNumerator = backend_.getMetronomeTimeSignatureNumerator() % 16 + 1;
+  backend_.setMetronomeTimeSignature(nextNumerator, backend_.getMetronomeTimeSignatureDenominator());
+  syncMeter();
+}
 
-  const int currentNumerator = backend_.getMetronomeTimeSignatureNumerator();
-  const int currentDenominator = backend_.getMetronomeTimeSignatureDenominator();
-  const auto current = std::find_if(commonMeters.begin(), commonMeters.end(), [&](const Meter& meter) {
-    return meter.numerator == currentNumerator && meter.denominator == currentDenominator;
-  });
-  const auto next = current == commonMeters.end()
-                        ? commonMeters.begin()
-                        : std::next(current) == commonMeters.end() ? commonMeters.begin()
-                                                                    : std::next(current);
-  backend_.setMetronomeTimeSignature(next->numerator, next->denominator);
+void MetronomePopover::cycleDenominator() {
+  static constexpr std::array<int, 5> denominators{{1, 2, 4, 8, 16}};
+  const int current = backend_.getMetronomeTimeSignatureDenominator();
+  const auto at = std::find(denominators.begin(), denominators.end(), current);
+  const auto next = at == denominators.end() || std::next(at) == denominators.end()
+                        ? denominators.begin()
+                        : std::next(at);
+  backend_.setMetronomeTimeSignature(backend_.getMetronomeTimeSignatureNumerator(), *next);
   syncMeter();
 }
 
@@ -166,8 +167,9 @@ void MetronomePopover::resized() {
 
   startStop_.setBounds(168, 38, 78, 28);
   tap_.setBounds(254, 38, 88, 28);
-  meter_.setBounds(168, 76, 78, 28);
-  countIn_.setBounds(254, 76, 88, 28);
+  numerator_.setBounds(168, 76, 78, 28);
+  denominator_.setBounds(254, 76, 88, 28);
+  countIn_.setBounds(168, 114, 174, 28);
 }
 
 }  // namespace t3k::ui

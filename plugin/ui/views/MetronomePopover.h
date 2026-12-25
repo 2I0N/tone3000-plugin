@@ -25,20 +25,22 @@ public:
   std::function<void(bool)> onRunningChanged;
 
   static constexpr int kWidth = 356;
-  static constexpr int kHeight = 136;
+  static constexpr int kHeight = 156;
 
 private:
   void syncRunning();
   void syncMeter();
   void syncCountIn();
-  void cycleMeter();
+  void cycleNumerator();
+  void cycleDenominator();
 
   Backend& backend_;
   Knob tempo_;
   Knob level_;
   PillButton startStop_{"START", PillButton::Style::filled};
   PillButton tap_{"TAP TEMPO", PillButton::Style::outline};
-  PillButton meter_{"4/4", PillButton::Style::outline};
+  PillButton numerator_{"BEATS 4", PillButton::Style::outline};
+  PillButton denominator_{"NOTE 1/4", PillButton::Style::outline};
   PillButton countIn_{"COUNT OFF", PillButton::Style::outline};
 };
 
