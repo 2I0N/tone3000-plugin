@@ -74,6 +74,23 @@ juce::Component* moveToGroup(juce::Component& scope, bool forward) {
     if (runs.empty() || runs.back().group != group) runs.push_back({group, c});
     if (focused != nullptr && (c == focused || c->isParentOf(focused))) current = static_cast<int>(runs.size()) - 1;
   }
+
+  // Some JUCE focus containers can hold keyboard focus themselves, while
+  // their descendants are exposed separately in the accessibility tree.
+  // If the focused component was not a member of the traverser's returned
+  // Tab stops, still advance from its enclosing named group instead of
+  // treating the key as a request to enter the first group again.
+  if (current < 0 && focused != nullptr) {
+    if (auto* focusedGroup = enclosingGroup(focused, &scope)) {
+      for (size_t i = 0; i < runs.size(); ++i) {
+        if (runs[i].group == focusedGroup) {
+          current = static_cast<int>(i);
+          break;
+        }
+      }
+    }
+  }
+
   const int n = static_cast<int>(runs.size());
   if (n == 0) return nullptr;
 
