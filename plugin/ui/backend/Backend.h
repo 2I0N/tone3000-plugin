@@ -163,6 +163,8 @@ public:
   virtual void startMetronomeForLooperRecord() { startMetronome(); }
   virtual void stopMetronome() {}
   virtual bool isMetronomeRunning() { return false; }
+  virtual int getMetronomeCountInBeatNumber() { return 0; }
+  virtual int getMetronomeCountInBeatsTotal() { return 0; }
   // Shared-clock looper controls. Preview backends remain inert.
   virtual void requestLooperRecord() {}
   virtual void cancelLooperPendingCommand() {}
