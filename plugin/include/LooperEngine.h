@@ -74,6 +74,34 @@ public:
     pendingCommand_.store(kRecordCommand, std::memory_order_release);
   }
 
+  void setLockTone(bool enabled) noexcept {
+    lockToneEnabled_.store(enabled, std::memory_order_release);
+  }
+
+  bool getLockTone() const noexcept {
+    return lockToneEnabled_.load(std::memory_order_acquire);
+  }
+
+  bool isLoopToneLocked() const noexcept {
+    return reportedLoopToneLocked_.load(std::memory_order_acquire);
+  }
+
+  // The host calls process() before the guitar chain for ordinary dry loops,
+  // and processPostChain() after the chain for printed-tone loops.
+  bool shouldProcessAfterChain() const noexcept {
+    const int pending = pendingCommand_.load(std::memory_order_acquire);
+    if (pending == kRecordCommand)
+      return lockToneEnabled_.load(std::memory_order_acquire);
+    return loopToneLocked_;
+  }
+
+  bool needsTransport() const noexcept {
+    const auto state = getState();
+    return state == State::Recording || state == State::Playing ||
+           state == State::Overdubbing ||
+           pendingCommand_.load(std::memory_order_acquire) != kNoCommand;
+  }
+
   void cancelPendingCommand() noexcept {
     pendingCommand_.store(kNoCommand, std::memory_order_release);
   }
@@ -84,6 +112,14 @@ public:
 
   void requestStop() noexcept {
     pendingCommand_.store(kStopCommand, std::memory_order_release);
+  }
+
+  void requestStopImmediately() noexcept {
+    pendingCommand_.store(kImmediateStopCommand, std::memory_order_release);
+  }
+
+  void requestStopAtPreviousBar() noexcept {
+    pendingCommand_.store(kPreviousBarStopCommand, std::memory_order_release);
   }
 
   // Toggles between Playing and Overdubbing at the next bar downbeat.
@@ -168,35 +204,23 @@ public:
         : reportedRecordingLength_.load(std::memory_order_acquire);
   }
 
-  // events must be ordered by sampleOffset and refer to this callback.
-  // A command is committed exactly at a non-count-in bar downbeat. Pass
-  // nullptr/zero when the transport has no events in this callback.
-  //
-  // The audio buffer is modified in place only while Playing/Overdubbing:
-  // the existing live input is retained and loop playback is added to it.
-  // During Recording, live input passes through unchanged while being copied
-  // into the loop buffer.
+  // Dry loops are captured before the chain and reprocessed through the
+  // currently selected rig. Printed-tone loops are handled by the matching
+  // post-chain method below.
   void process(float* left, float* right, int numSamples,
                const BeatEvent* events, int numEvents) noexcept {
-    if (left == nullptr || numSamples <= 0 || capacity_ == 0)
+    if (shouldProcessAfterChain())
       return;
+    processStage(left, right, numSamples, events, numEvents);
+  }
 
-    int cursor = 0;
-    const int safeEventCount = events == nullptr ? 0 : std::max(0, numEvents);
-    for (int eventIndex = 0; eventIndex < safeEventCount; ++eventIndex) {
-      const auto& event = events[eventIndex];
-      const int offset = event.sampleOffset;
-      if (offset < cursor || offset >= numSamples)
-        continue;
-
-      processRange(left, right, cursor, offset - cursor);
-      cursor = offset;
-
-      if (event.isDownbeat && !event.isCountIn)
-        applyPendingCommand();
-    }
-
-    processRange(left, right, cursor, numSamples - cursor);
+  // Printed-tone loops capture and play the already processed signal. The
+  // same sample-offset transport events keep their commands sample-accurate.
+  void processPostChain(float* left, float* right, int numSamples,
+                        const BeatEvent* events, int numEvents) noexcept {
+    if (!shouldProcessAfterChain())
+      return;
+    processStage(left, right, numSamples, events, numEvents);
   }
 
 private:
@@ -205,6 +229,8 @@ private:
   static constexpr int kPlayCommand = 2;
   static constexpr int kStopCommand = 3;
   static constexpr int kToggleOverdubCommand = 4;
+  static constexpr int kImmediateStopCommand = 5;
+  static constexpr int kPreviousBarStopCommand = 6;
 
   void resetAudioState() noexcept {
     audioState_ = State::Empty;
@@ -213,6 +239,9 @@ private:
     loopLength_ = 0;
     writePosition_ = 0;
     playPosition_ = 0;
+    recordingBarStartPosition_ = 0;
+    loopToneLocked_ = false;
+    reportedLoopToneLocked_.store(false, std::memory_order_release);
     reportedLoopLength_.store(0, std::memory_order_release);
     reportedRecordingLength_.store(0, std::memory_order_release);
     reportedPlayPosition_.store(0, std::memory_order_release);
@@ -239,11 +268,17 @@ private:
   void applyPendingCommand() noexcept {
     const int command =
         pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
+    applyCommand(command);
+  }
 
+  void applyCommand(int command) noexcept {
     switch (command) {
       case kRecordCommand:
         if (capacity_ == 0)
           break;
+        loopToneLocked_ = lockToneEnabled_.load(std::memory_order_acquire);
+        reportedLoopToneLocked_.store(loopToneLocked_, std::memory_order_release);
+        recordingBarStartPosition_ = 0;
         for (auto& peak : waveformPeaks_)
           peak.store(0.0f, std::memory_order_relaxed);
         reportedRecordingLength_.store(0, std::memory_order_release);
@@ -274,6 +309,32 @@ private:
         }
         break;
 
+      case kImmediateStopCommand:
+        if (audioState_ == State::Recording) {
+          finishRecording();
+        } else if (audioState_ == State::Playing ||
+                   audioState_ == State::Overdubbing) {
+          publishState(State::Stopped);
+        }
+        break;
+
+      case kPreviousBarStopCommand:
+        if (audioState_ == State::Recording) {
+          if (recordingBarStartPosition_ > 0) {
+            writePosition_ = recordingBarStartPosition_;
+            reportedRecordingLength_.store(writePosition_, std::memory_order_release);
+            finishRecording();
+          } else {
+            // Do not turn a stop pressed during the first partial bar into
+            // an empty loop. The first complete bar is the earliest valid loop.
+            pendingCommand_.store(kStopCommand, std::memory_order_release);
+          }
+        } else if (audioState_ == State::Playing ||
+                   audioState_ == State::Overdubbing) {
+          publishState(State::Stopped);
+        }
+        break;
+
       case kToggleOverdubCommand:
         if (audioState_ == State::Playing) {
           publishState(State::Overdubbing);
@@ -285,6 +346,40 @@ private:
       default:
         break;
     }
+  }
+
+  void processStage(float* left, float* right, int numSamples,
+                    const BeatEvent* events, int numEvents) noexcept {
+    if (left == nullptr || numSamples <= 0 || capacity_ == 0)
+      return;
+
+    const int pending = pendingCommand_.load(std::memory_order_acquire);
+    if (pending == kImmediateStopCommand || pending == kPreviousBarStopCommand) {
+      const int command =
+          pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
+      if (command == kImmediateStopCommand || command == kPreviousBarStopCommand)
+        applyCommand(command);
+    }
+
+    int cursor = 0;
+    const int safeEventCount = events == nullptr ? 0 : std::max(0, numEvents);
+    for (int eventIndex = 0; eventIndex < safeEventCount; ++eventIndex) {
+      const auto& event = events[eventIndex];
+      const int offset = event.sampleOffset;
+      if (offset < cursor || offset >= numSamples)
+        continue;
+
+      processRange(left, right, cursor, offset - cursor);
+      cursor = offset;
+
+      if (event.isDownbeat && !event.isCountIn) {
+        if (audioState_ == State::Recording)
+          recordingBarStartPosition_ = writePosition_;
+        applyPendingCommand();
+      }
+    }
+
+    processRange(left, right, cursor, numSamples - cursor);
   }
 
   void processRange(float* left, float* right, int start, int count) noexcept {
@@ -361,9 +456,13 @@ private:
   std::size_t loopLength_ = 0;
   std::size_t writePosition_ = 0;
   std::size_t playPosition_ = 0;
+  std::size_t recordingBarStartPosition_ = 0;
+  bool loopToneLocked_ = false;
 
   // UI/control-thread requests and read-only state snapshots.
   std::atomic<int> pendingCommand_{kNoCommand};
+  std::atomic<bool> lockToneEnabled_{false};
+  std::atomic<bool> reportedLoopToneLocked_{false};
   std::atomic<int> reportedState_{static_cast<int>(State::Empty)};
   std::atomic<std::size_t> reportedLoopLength_{0};
   std::atomic<std::size_t> reportedRecordingLength_{0};
