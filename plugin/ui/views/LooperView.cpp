@@ -582,11 +582,12 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
   return false;
 }
 
-void LooperView::keyStateChanged(bool) {
+bool LooperView::keyStateChanged(bool) {
   // JUCE can repeat keyPressed while Space is held. Only toggle once per
   // physical press; the release notification rearms the shortcut.
   if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
     spaceKeyDown_ = false;
+  return false;
 }
 
 }  // namespace t3k::ui

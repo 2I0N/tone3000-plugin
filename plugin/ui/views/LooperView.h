@@ -26,7 +26,7 @@ public:
   void resized() override;
   void parentHierarchyChanged() override;
   bool keyPressed(const juce::KeyPress& key) override;
-  void keyStateChanged(bool isKeyDown) override;
+  bool keyStateChanged(bool isKeyDown) override;
 
 private:
   static constexpr int kEmpty = 0;

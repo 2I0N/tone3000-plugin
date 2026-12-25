@@ -95,7 +95,7 @@ public:
   // The looper replaces the meters/chain column, like the tuner, with a
   // waveform timeline and full-size transport controls.
   void setLooperShown(bool shown);
-  bool looperShown() const { return looper_ != nullptr; }
+  bool looperShown() const { return static_cast<bool>(looper_); }
   // The tone browser takeover covers everything under the header (meters,
   // chain and faceplate); mounted only while open. A tuner opened over it
   // hides it until the tuner closes.
