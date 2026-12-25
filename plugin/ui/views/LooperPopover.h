@@ -40,6 +40,8 @@ private:
   int lastState_ = -1;
   bool lastHasLoop_ = false;
   bool lastCapacityReached_ = false;
+  int pendingExpectedState_ = -1;
+  juce::String pendingStatus_;
 };
 
 }  // namespace t3k::ui
