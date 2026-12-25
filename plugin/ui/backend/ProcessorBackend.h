@@ -120,7 +120,10 @@ public:
   void startMetronome() override;
   void startMetronomeForLooperRecord() override;
   void stopMetronome() override;
+  void cancelMetronomeCountIn() override;
   bool isMetronomeRunning() override;
+  bool isMetronomeTransportRunning() override;
+  float getMetronomeBarPhase() override;
   int getMetronomeCountInBeatNumber() override;
   int getMetronomeCountInBeatsTotal() override;
   void setMetronomeTempo(double bpm) override;
@@ -139,7 +142,12 @@ public:
   void cancelLooperPendingCommand() override;
   void requestLooperPlay() override;
   void requestLooperStop() override;
+  void requestLooperStopImmediately() override;
+  void requestLooperStopAtPreviousBar() override;
   void requestLooperOverdub() override;
+  void setLooperLockTone(bool enabled) override;
+  bool getLooperLockTone() override;
+  bool isLooperLoopToneLocked() override;
   int getLooperState() override;
   bool hasLooperLoop() override;
   std::size_t getLooperLoopLengthSamples() override;
