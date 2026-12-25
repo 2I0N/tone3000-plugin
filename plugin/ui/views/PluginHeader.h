@@ -59,13 +59,13 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
-  IconButton metronome_{custom_icons::kMetronome, 28, 18};
+  IconButton metronome_{custom_icons::kMetronome, 24, 16};
   MetronomePopover metronomePanel_;
-  IconButton looper_{Icon::AudioLines, 28};
+  IconButton looper_{Icon::AudioLines, 24};
   bool looperShown_ = false;
-  IconButton closePluginWindows_{Icon::X, 28};
-  IconButton undo_{Icon::Undo2, 28};
-  IconButton redo_{Icon::Redo2, 28};
+  IconButton closePluginWindows_{Icon::X, 24};
+  IconButton undo_{Icon::Undo2, 24};
+  IconButton redo_{Icon::Redo2, 24};
   AccountMenu account_;
   a11y::AccessibleGroup tools_{"Toolbar", true};
   bool tunerShown_ = false;
