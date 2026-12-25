@@ -349,9 +349,8 @@ void LooperView::paint(juce::Graphics& g) {
               juce::String(countInTotal)
         : juce::String("WAITING");
     paint::text(g, counter,
-                {area.getCentreX() - 110, juce::roundToInt(wave.getCentreY()) - 24,
-                 220, 48},
-                Fonts::mono(32, true), theme::kBrandBlue,
+                {area.getCentreX() - 100, 48, 200, 34},
+                Fonts::mono(24, true), theme::kBrandBlue,
                 juce::Justification::centred);
   } else {
     juce::String timeText;
