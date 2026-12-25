@@ -8,6 +8,7 @@
 #include "MetronomePopover.h"
 #include "PresetBar.h"
 #include "StereoModeToggle.h"
+#include "core/CustomIcons.h"
 #include "core/Design.h"
 #include "services/Services.h"
 #include "widgets/IconButton.h"
@@ -44,8 +45,6 @@ private:
   class QuickSlotBar;
 
   void chainChanged(const ChainState& state) override;
-  // Signed in / out, or the identity refreshed: the account pill's menu
-  // and avatar follow the session.
   void sessionChanged() override;
   void updateMetronomeButton();
 
@@ -56,14 +55,12 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
-  IconButton metronome_{Icon::AudioLines, 28};
+  IconButton metronome_{custom_icons::kMetronome, 28, 18};
   MetronomePopover metronomePanel_;
   IconButton closePluginWindows_{Icon::X, 28};
   IconButton undo_{Icon::Undo2, 28};
   IconButton redo_{Icon::Redo2, 28};
   AccountMenu account_;
-  // Mono/stereo, tuner, undo/redo and account: one group for screen
-  // readers and the group keys, the preset bar being another.
   a11y::AccessibleGroup tools_{"Toolbar", true};
   bool tunerShown_ = false;
 };

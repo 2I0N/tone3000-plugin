@@ -1,5 +1,7 @@
 #include "PluginHeader.h"
 
+#include <algorithm>
+
 #include "core/Brand.h"
 #include "core/CustomIcons.h"
 #include "core/Design.h"
@@ -15,7 +17,7 @@ namespace t3k::ui {
 
 namespace {
 constexpr int kPadX = 24;
-constexpr int kGroupGap = 24;  // between header items; compact enough for quick slots
+constexpr int kGroupGap = 16;  // compact toolbar spacing leaves room for quick slots
 constexpr int kPairGap = 16;   // tight pairs (undo/redo)
 constexpr int kLogoWidth = 160;
 constexpr int kLogoHeight = 24;  // 160 * 32 / 210, rounded like the browser
@@ -324,7 +326,6 @@ void PluginHeader::sessionChanged() {
 
 void PluginHeader::setTunerShown(bool shown) {
   tunerShown_ = shown;
-  // Lit + HIGHLIGHT fill while the tuner is up; the icon itself stays white.
   tuner_.setActive(true);
   tuner_.setFillWhenActive(shown);
 }
@@ -361,8 +362,6 @@ void PluginHeader::resized() {
   // The 1px bottom border is inside the 64px box; items centre in the 63px
   // content row like the flex container did.
   auto area = getLocalBounds().withTrimmedBottom(1).reduced(kPadX, 0);
-  // 31.5 in the browser; rounding up puts even-height boxes where the
-  // browser's anti-aliased edges land.
   const int cy = (area.getHeight() + 1) / 2;
   auto place = [&](juce::Component& c, int right) {
     c.setBounds(right - c.getWidth(), cy - c.getHeight() / 2, c.getWidth(), c.getHeight());
@@ -370,10 +369,10 @@ void PluginHeader::resized() {
   };
 
   logo_->setBounds(area.getX(), cy - kLogoHeight / 2, kLogoWidth, kLogoHeight);
-  tools_.setBounds(getLocalBounds());  // placed in header coordinates, then fitted
+  tools_.setBounds(getLocalBounds());
 
-  // Right group, laid out from the right edge: account · undo/redo · tuner ·
-  // stereo · presets, 24px apart (16px inside the undo/redo pair).
+  // Right group, laid out from the right edge, with compact gaps to preserve
+  // a clear logo and quick-slot area on the left.
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
@@ -385,7 +384,12 @@ void PluginHeader::resized() {
   x -= (kGroupGap - kPairGap);
   tools_.fitToChildren();
   place(presetBar_, x);
-  place(*quickSlots_, presetBar_.getX() - 8);
+
+  const int minQuickSlotX = logo_->getRight() + 16;
+  const int desiredQuickSlotX = presetBar_.getX() - 8 - QuickSlotBar::kWidth;
+  quickSlots_->setBounds(std::max(minQuickSlotX, desiredQuickSlotX),
+                         cy - QuickSlotBar::kButtonHeight / 2,
+                         QuickSlotBar::kWidth, QuickSlotBar::kButtonHeight);
 }
 
 }  // namespace t3k::ui

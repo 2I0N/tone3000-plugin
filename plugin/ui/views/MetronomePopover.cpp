@@ -26,7 +26,7 @@ Knob::Options tempoOptions() {
   options.max = 1.0f;
   options.scale = &tempoScale();
   options.defaultValue = static_cast<float>((120.0 - 30.0) / (300.0 - 30.0));
-  options.steps = 271;  // one BPM per detent
+  options.steps = 271;
   return options;
 }
 
@@ -49,26 +49,48 @@ constexpr PillButton::Metrics kCompactPill{8, 5, 11.0f, 6};
 
 }  // namespace
 
+class MetronomePopover::ChoiceButton : public Clickable {
+public:
+  ChoiceButton(juce::String label, juce::String title, juce::String helpText)
+      : Clickable(label), label_(std::move(label)) {
+    setTitle(title);
+    setHelpText(helpText);
+    setMouseCursor(juce::MouseCursor::PointingHandCursor);
+  }
+
+  void setSelected(bool selected) {
+    if (selected_ == selected) return;
+    selected_ = selected;
+    setDescription(selected_ ? "Selected" : "Not selected");
+    repaint();
+  }
+
+  void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
+    const auto bounds = getLocalBounds().toFloat();
+    auto fill = selected_ ? theme::kHighlight : theme::kSurface;
+    if (highlighted || down) fill = fill.brighter(0.08f);
+    paint::fill(g, bounds, 5.0f, fill);
+    paint::border(g, bounds, 5.0f, selected_ ? theme::kMuted : theme::kBorder);
+    paint::text(g, label_, getLocalBounds(), Fonts::sans(12, selected_),
+                selected_ ? theme::kWhite : theme::kGray,
+                juce::Justification::centred);
+  }
+
+private:
+  juce::String label_;
+  bool selected_ = false;
+};
+
 MetronomePopover::MetronomePopover(Backend& backend)
     : backend_(backend), tempo_(tempoOptions()), level_(levelOptions()) {
   setTitle("Metronome controls");
 
   startStop_.setMetrics(kCompactPill);
   tap_.setMetrics(kCompactPill);
-  numerator_.setMetrics(kCompactPill);
-  denominator_.setMetrics(kCompactPill);
-  countIn_.setMetrics(kCompactPill);
-
   startStop_.setTitle("Start metronome");
   startStop_.setHelpText("Start or stop the metronome click.");
   tap_.setTitle("Tap tempo");
   tap_.setHelpText("Tap repeatedly to set the metronome tempo.");
-  numerator_.setTitle("Beats per bar");
-  numerator_.setHelpText("Cycle through one to sixteen beats per bar.");
-  denominator_.setTitle("Beat note value");
-  denominator_.setHelpText("Cycle through whole, half, quarter, eighth and sixteenth notes.");
-  countIn_.setTitle("Count-in");
-  countIn_.setHelpText("Cycle through zero to four count-in bars.");
 
   tempo_.onChange = [this](float value) {
     backend_.setMetronomeTempo(tempoScale().toDisplay(value));
@@ -86,20 +108,53 @@ MetronomePopover::MetronomePopover(Backend& backend)
     backend_.tapMetronomeTempo();
     tempo_.setValue(normalisedTempo(backend_.getMetronomeTempo()));
   };
-  numerator_.onClick = [this] { cycleNumerator(); };
-  denominator_.onClick = [this] { cycleDenominator(); };
-  countIn_.onClick = [this] {
-    backend_.setMetronomeCountInBars((backend_.getMetronomeCountInBars() + 1) % 5);
-    syncCountIn();
-  };
+
+  for (int beats = 1; beats <= 16; ++beats) {
+    auto choice = std::make_unique<ChoiceButton>(
+        juce::String(beats), "Beats per bar: " + juce::String(beats),
+        "Set the time-signature numerator to " + juce::String(beats) + ".");
+    choice->onClick = [this, beats] {
+      backend_.setMetronomeTimeSignature(
+          beats, backend_.getMetronomeTimeSignatureDenominator());
+      syncMeter();
+    };
+    addAndMakeVisible(*choice);
+    beatChoices_.push_back(std::move(choice));
+  }
+
+  static constexpr std::array<int, 5> denominators{{1, 2, 4, 8, 16}};
+  for (const int denominator : denominators) {
+    auto choice = std::make_unique<ChoiceButton>(
+        "1/" + juce::String(denominator),
+        "Note value: 1/" + juce::String(denominator),
+        "Set the time-signature denominator to " + juce::String(denominator) + ".");
+    choice->onClick = [this, denominator] {
+      backend_.setMetronomeTimeSignature(
+          backend_.getMetronomeTimeSignatureNumerator(), denominator);
+      syncMeter();
+    };
+    addAndMakeVisible(*choice);
+    denominatorChoices_.push_back(std::move(choice));
+  }
+
+  for (int bars = 0; bars <= 4; ++bars) {
+    const auto label = bars == 0 ? juce::String("OFF") : juce::String(bars) + " BAR";
+    auto choice = std::make_unique<ChoiceButton>(
+        label, bars == 0 ? "Count-in off" : "Count-in: " + juce::String(bars) + " bars",
+        bars == 0 ? "Start the metronome without a count-in."
+                  : "Play a " + juce::String(bars) + "-bar count-in before the main pattern.");
+    choice->onClick = [this, bars] {
+      backend_.setMetronomeCountInBars(bars);
+      syncCountIn();
+    };
+    addAndMakeVisible(*choice);
+    countInChoices_.push_back(std::move(choice));
+  }
 
   addAndMakeVisible(tempo_);
   addAndMakeVisible(level_);
   addAndMakeVisible(startStop_);
   addAndMakeVisible(tap_);
-  addAndMakeVisible(numerator_);
-  addAndMakeVisible(denominator_);
-  addAndMakeVisible(countIn_);
 
   setSize(kWidth, kHeight);
   refresh();
@@ -120,58 +175,80 @@ void MetronomePopover::syncRunning() {
   startStop_.setLabel(running ? "STOP" : "START");
   startStop_.setTitle(running ? "Stop metronome" : "Start metronome");
   startStop_.setHelpText(running ? "Stop the metronome click." : "Start the metronome click.");
-  resized();
   if (onRunningChanged) onRunningChanged(running);
 }
 
 void MetronomePopover::syncMeter() {
-  numerator_.setLabel("BEATS " + juce::String(backend_.getMetronomeTimeSignatureNumerator()));
-  denominator_.setLabel("NOTE 1/" + juce::String(backend_.getMetronomeTimeSignatureDenominator()));
-  resized();
+  const int numerator = backend_.getMetronomeTimeSignatureNumerator();
+  for (size_t i = 0; i < beatChoices_.size(); ++i)
+    beatChoices_[i]->setSelected(static_cast<int>(i + 1) == numerator);
+
+  const int denominator = backend_.getMetronomeTimeSignatureDenominator();
+  static constexpr std::array<int, 5> denominators{{1, 2, 4, 8, 16}};
+  for (size_t i = 0; i < denominatorChoices_.size(); ++i)
+    denominatorChoices_[i]->setSelected(denominators[i] == denominator);
 }
 
 void MetronomePopover::syncCountIn() {
   const int bars = juce::jlimit(0, 4, backend_.getMetronomeCountInBars());
-  const auto label = bars == 0 ? juce::String("COUNT OFF")
-                               : "COUNT " + juce::String(bars) + (bars == 1 ? " BAR" : " BARS");
-  countIn_.setLabel(label);
-  resized();
-}
-
-void MetronomePopover::cycleNumerator() {
-  const int nextNumerator = backend_.getMetronomeTimeSignatureNumerator() % 16 + 1;
-  backend_.setMetronomeTimeSignature(nextNumerator, backend_.getMetronomeTimeSignatureDenominator());
-  syncMeter();
-}
-
-void MetronomePopover::cycleDenominator() {
-  static constexpr std::array<int, 5> denominators{{1, 2, 4, 8, 16}};
-  const int current = backend_.getMetronomeTimeSignatureDenominator();
-  const auto at = std::find(denominators.begin(), denominators.end(), current);
-  const auto next = at == denominators.end() || std::next(at) == denominators.end()
-                        ? denominators.begin()
-                        : std::next(at);
-  backend_.setMetronomeTimeSignature(backend_.getMetronomeTimeSignatureNumerator(), *next);
-  syncMeter();
+  for (size_t i = 0; i < countInChoices_.size(); ++i)
+    countInChoices_[i]->setSelected(static_cast<int>(i) == bars);
 }
 
 void MetronomePopover::paint(juce::Graphics& g) {
   const auto bounds = getLocalBounds().toFloat();
   paint::fill(g, bounds, theme::kPanelCorner, theme::kPanelBg);
   paint::border(g, bounds, theme::kPanelCorner, theme::kBorder);
-  auto heading = getLocalBounds().reduced(16, 8).removeFromTop(17).toFloat();
+
+  const auto heading = juce::Rectangle<float>(16, 8, static_cast<float>(getWidth() - 32), 17);
   paint::capText(g, "METRONOME", heading, Fonts::mono(11, true), 11.0f, theme::kMuted);
+  paint::hairlineH(g, 14.0f, static_cast<float>(getWidth() - 14), 115.0f, theme::kBorder);
+
+  paint::capText(g, "BEATS PER BAR",
+                 juce::Rectangle<float>(16, 120, static_cast<float>(getWidth() - 32), 14),
+                 Fonts::mono(10, true), 10.0f, theme::kMuted);
+  paint::capText(g, "NOTE VALUE",
+                 juce::Rectangle<float>(16, 190, static_cast<float>(getWidth() - 32), 14),
+                 Fonts::mono(10, true), 10.0f, theme::kMuted);
+  paint::capText(g, "COUNT-IN",
+                 juce::Rectangle<float>(16, 239, static_cast<float>(getWidth() - 32), 14),
+                 Fonts::mono(10, true), 10.0f, theme::kMuted);
 }
 
 void MetronomePopover::resized() {
-  tempo_.setBounds(14, 33, 72, Knob::heightFor(56));
-  level_.setBounds(96, 42, 56, Knob::heightFor(40));
+  tempo_.setBounds(14, 25, 72, Knob::heightFor(56));
+  level_.setBounds(94, 40, 58, Knob::heightFor(40));
+  startStop_.setBounds(182, 45, 82, 28);
+  tap_.setBounds(276, 45, 100, 28);
 
-  startStop_.setBounds(168, 38, 78, 28);
-  tap_.setBounds(254, 38, 88, 28);
-  numerator_.setBounds(168, 76, 78, 28);
-  denominator_.setBounds(254, 76, 88, 28);
-  countIn_.setBounds(168, 114, 174, 28);
+  constexpr int beatWidth = 34;
+  constexpr int beatHeight = 22;
+  constexpr int beatGapX = 6;
+  constexpr int beatGapY = 4;
+  const int beatRowWidth = 8 * beatWidth + 7 * beatGapX;
+  const int beatStartX = (kWidth - beatRowWidth) / 2;
+  for (size_t i = 0; i < beatChoices_.size(); ++i) {
+    const int row = static_cast<int>(i / 8);
+    const int column = static_cast<int>(i % 8);
+    beatChoices_[i]->setBounds(beatStartX + column * (beatWidth + beatGapX),
+                              138 + row * (beatHeight + beatGapY),
+                              beatWidth, beatHeight);
+  }
+
+  constexpr int choiceWidth = 54;
+  constexpr int choiceHeight = 24;
+  constexpr int choiceGap = 8;
+  const int choiceRowWidth = 5 * choiceWidth + 4 * choiceGap;
+  const int choiceStartX = (kWidth - choiceRowWidth) / 2;
+  for (size_t i = 0; i < denominatorChoices_.size(); ++i)
+    denominatorChoices_[i]->setBounds(
+        choiceStartX + static_cast<int>(i) * (choiceWidth + choiceGap),
+        207, choiceWidth, choiceHeight);
+
+  for (size_t i = 0; i < countInChoices_.size(); ++i)
+    countInChoices_[i]->setBounds(
+        choiceStartX + static_cast<int>(i) * (choiceWidth + choiceGap),
+        256, choiceWidth, choiceHeight);
 }
 
 }  // namespace t3k::ui
