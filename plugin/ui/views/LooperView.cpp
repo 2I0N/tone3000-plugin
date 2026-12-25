@@ -235,7 +235,7 @@ void LooperView::updateTransportControls() {
   if (state == kRecording || recordStopQueued_)
     record_.setLabel("STOP RECORDING");
   else if (recordQueued_)
-    record_.setLabel("CANCEL COUNT-IN");
+    record_.setLabel(startedTransportForRecord_ ? "CANCEL COUNT-IN" : "CANCEL START");
   else
     record_.setLabel("RECORD");
 
@@ -269,9 +269,14 @@ void LooperView::paint(juce::Graphics& g) {
   paint::text(g, stateName(state), {32, 49, 420, 38},
               Fonts::sans(25, true), theme::kWhite);
 
-  juce::String timeText = formatTime(seconds);
-  if (backend_.hasLooperLoop() && state != kRecording)
-    timeText += "  /  " + formatTime(finalSeconds);
+  juce::String timeText;
+  if (backend_.hasLooperLoop() && state != kRecording) {
+    const double playheadSeconds =
+        backend_.getLooperPlayheadNormalised() * finalSeconds;
+    timeText = formatTime(playheadSeconds) + "  /  " + formatTime(finalSeconds);
+  } else {
+    timeText = formatTime(seconds);
+  }
   paint::text(g, timeText, {32, 91, 220, 22},
               Fonts::mono(15, true), theme::kMuted);
 
@@ -300,7 +305,7 @@ void LooperView::paint(juce::Graphics& g) {
     g.drawLine(x, centreY - height, x, centreY + height, barWidth);
   }
 
-  if (state == kPlaying || state == kOverdubbing) {
+  if (backend_.hasLooperLoop() && state != kRecording) {
     const float playheadX = wave.getX() + 20.0f +
         backend_.getLooperPlayheadNormalised() * innerWidth;
     g.setColour(theme::kBrandBlue);
@@ -328,8 +333,8 @@ void LooperView::paint(juce::Graphics& g) {
       status = "The loop stays editable in whole-bar steps";
   }
   paint::text(g, status,
-              {32, juce::roundToInt(wave.getBottom() + 8.0f),
-               area.getWidth() - 64, 20},
+              {32, juce::roundToInt(wave.getBottom() + 4.0f),
+               area.getWidth() - 280, 20},
               Fonts::sans(12), theme::kMuted);
 
   if (state == kRecording || state == kOverdubbing) {
