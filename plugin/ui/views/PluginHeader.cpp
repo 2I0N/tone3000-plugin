@@ -17,8 +17,8 @@ namespace t3k::ui {
 
 namespace {
 constexpr int kPadX = 24;
-constexpr int kGroupGap = 16;  // compact toolbar spacing leaves room for quick slots
-constexpr int kPairGap = 16;   // tight pairs (undo/redo)
+constexpr int kGroupGap = 8;   // tighter spacing keeps all tools inside the header
+constexpr int kPairGap = 8;   // undo/redo stay visually grouped
 constexpr int kLogoWidth = 160;
 constexpr int kLogoHeight = 24;  // 160 * 32 / 210, rounded like the browser
 }  // namespace
@@ -224,7 +224,7 @@ PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
-      tuner_(custom_icons::kTuningFork, 28, 18),
+      tuner_(custom_icons::kTuningFork, 24, 16),
       metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
