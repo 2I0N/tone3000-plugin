@@ -278,3 +278,44 @@ TEST(MetronomeClockTest, TempoAndTimeSignatureInputsAreClamped) {
   EXPECT_EQ(clock.getTimeSignatureNumerator(), 1);
   EXPECT_EQ(clock.getTimeSignatureDenominator(), 8);
 }
+
+TEST(MetronomeClockTest, ExportsBeatEventsAtExactHostSampleOffsets) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      24001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 2);
+  EXPECT_EQ(events[0].sampleOffset, 0);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_EQ(events[1].sampleOffset, 24000);
+  EXPECT_FALSE(events[1].isDownbeat);
+  EXPECT_FALSE(events[1].isCountIn);
+}
+
+TEST(MetronomeClockTest, ExportedEventsDistinguishCountInFromMainDownbeat) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(2, 4);
+  clock.setCountInBars(1);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 3);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_TRUE(events[0].isCountIn);
+  EXPECT_FALSE(events[1].isDownbeat);
+  EXPECT_TRUE(events[1].isCountIn);
+  EXPECT_TRUE(events[2].isDownbeat);
+  EXPECT_FALSE(events[2].isCountIn);
+  EXPECT_EQ(events[2].sampleOffset, 48000);
+}
