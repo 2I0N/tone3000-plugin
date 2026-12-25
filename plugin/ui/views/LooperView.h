@@ -52,6 +52,9 @@ private:
   PillButton record_{"RECORD", PillButton::Style::filled};
   PillButton playStop_{"PLAY", PillButton::Style::outline};
   PillButton overdub_{"OVERDUB", PillButton::Style::outline};
+  PillButton click_{"CLICK OFF", PillButton::Style::outline};
+  PillButton lockToneOff_{"LOCK TONE", PillButton::Style::outline};
+  PillButton lockToneOn_{"LOCK TONE", PillButton::Style::filled};
   Knob feedback_;
 
   std::array<float, kWaveformPoints> waveform_{};
@@ -64,7 +67,6 @@ private:
   bool recordQueued_ = false;
   bool recordStopQueued_ = false;
   bool startedTransportForRecord_ = false;
-  juce::String statusOverride_;
 };
 
 }  // namespace t3k::ui
