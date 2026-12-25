@@ -361,3 +361,62 @@ TEST(MetronomeClockTest, PublishesSampleAccurateCountInBeatProgress) {
   EXPECT_EQ(clock.getCountInBeatsTotal(), 0);
   EXPECT_EQ(clock.getCountInBeatNumber(), 0);
 }
+
+
+TEST(MetronomeClockTest, LooperCountInOnRunningTransportWaitsForNextFullBar) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 8> events{};
+  const int initialCount = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(initialCount, 3);
+
+  // Requested halfway through the current bar: the next bar starts the
+  // count-in, and recording can only start after that complete bar.
+  clock.startWithCountInBars(1);
+  const int boundaryCount = clock.collectBeatEvents(
+      48000, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(boundaryCount, 2);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_TRUE(events[1].isDownbeat);
+  EXPECT_TRUE(events[1].isCountIn);
+  EXPECT_EQ(events[1].sampleOffset, 47999);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 1);
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 4);
+}
+
+TEST(MetronomeClockTest, MutingClickLeavesTransportAndBeatEventsRunning) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.start();
+  clock.muteClicks();
+
+  EXPECT_FALSE(clock.isRunning());
+  EXPECT_TRUE(clock.isTransportRunning());
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      1, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(count, 1);
+  EXPECT_TRUE(events[0].isDownbeat);
+
+  std::array<float, 1> output{{0.0f}};
+  clock.renderClicks(output.data(), nullptr, 1, events.data(), count, true);
+  EXPECT_FLOAT_EQ(output[0], 0.0f);
+}
+
+TEST(MetronomeClockTest, PublishesNormalisedPositionWithinTheCurrentBar) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  clock.collectBeatEvents(24000, events.data(), static_cast<int>(events.size()));
+  EXPECT_NEAR(clock.getBarPhase(), 0.25f, 0.0001f);
+}
