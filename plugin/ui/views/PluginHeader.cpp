@@ -225,7 +225,8 @@ PluginHeader::PluginHeader(Services& services)
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
       tuner_(custom_icons::kTuningFork, 28, 18),
-      metronomePanel_(services.backend) {
+      metronomePanel_(services.backend),
+      looperPanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
   addAndMakeVisible(*quickSlots_);
@@ -249,6 +250,7 @@ PluginHeader::PluginHeader(Services& services)
   metronome_.onClick = [this] {
     if (metronomePanel_.isOpen()) {
       metronomePanel_.close();
+  looperPanel_.close();
     } else {
       metronomePanel_.refresh();
       metronomePanel_.open(metronome_, Popover::Align::right, 8);
@@ -258,6 +260,22 @@ PluginHeader::PluginHeader(Services& services)
   metronomePanel_.onDismiss = [this] { updateMetronomeButton(); };
   metronomePanel_.onRunningChanged = [this](bool) { updateMetronomeButton(); };
   tools_.addAndMakeVisible(metronome_);
+
+  looper_.setTitle("Looper");
+  looper_.setHelpText("Open loop recording, playback and overdub controls.");
+  looper_.setFillWhenActive(true);
+  looper_.onClick = [this] {
+    if (looperPanel_.isOpen()) {
+      looperPanel_.close();
+    } else {
+      looperPanel_.refresh();
+      looperPanel_.open(looper_, Popover::Align::right, 8);
+    }
+    looper_.setActive(looperPanel_.isOpen());
+  };
+  looperPanel_.onDismiss = [this] { looper_.setActive(false); };
+  looperPanel_.onStateChanged = [this] { looper_.setActive(looperPanel_.isOpen()); };
+  tools_.addAndMakeVisible(looper_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
@@ -295,7 +313,7 @@ PluginHeader::PluginHeader(Services& services)
   presetBar_.setExplicitFocusOrder(3);
   tools_.setExplicitFocusOrder(4);
   int order = 1;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &undo_, &redo_, &account_})
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &looper_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
@@ -376,6 +394,7 @@ void PluginHeader::resized() {
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
+  x = place(looper_, x) - kGroupGap;
   x = place(metronome_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
   if (closePluginWindows_.isVisible())
