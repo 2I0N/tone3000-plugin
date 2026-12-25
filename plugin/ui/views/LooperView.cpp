@@ -242,8 +242,8 @@ juce::String LooperView::formatTime(double seconds) const {
 
 juce::Rectangle<int> LooperView::waveformBounds() const {
   const auto area = getLocalBounds();
-  const int height = juce::jlimit(220, 320, area.getHeight() * 42 / 100);
-  const int top = area.getHeight() * 25 / 100;
+  const int height = juce::jlimit(150, 300, area.getHeight() * 38 / 100);
+  const int top = area.getHeight() * 28 / 100;
   return {area.getX() + 32, top, juce::jmax(1, area.getWidth() - 64), height};
 }
 
@@ -349,9 +349,9 @@ void LooperView::paint(juce::Graphics& g) {
               juce::String(countInTotal)
         : juce::String("WAITING");
     paint::text(g, counter,
-                {area.getCentreX() - 100, juce::roundToInt(wave.getY()) - 56,
-                 200, 36},
-                Fonts::mono(24, true), theme::kWhite,
+                {area.getCentreX() - 110, juce::roundToInt(wave.getCentreY()) - 24,
+                 220, 48},
+                Fonts::mono(32, true), theme::kBrandBlue,
                 juce::Justification::centred);
   } else {
     juce::String timeText;
@@ -363,9 +363,9 @@ void LooperView::paint(juce::Graphics& g) {
       timeText = formatTime(seconds);
     }
     paint::text(g, timeText,
-                {area.getCentreX() - 130, juce::roundToInt(wave.getY()) - 48,
-                 260, 28},
-                Fonts::mono(17, true), theme::kMuted,
+                {area.getCentreX() - 130, juce::roundToInt(wave.getY()) - 25,
+                 260, 20},
+                Fonts::mono(14, true), theme::kMuted,
                 juce::Justification::centred);
   }
 
