@@ -118,6 +118,7 @@ public:
   juce::var pollAutoOffset() override;
 
   void startMetronome() override;
+  void startMetronomeForLooperRecord() override;
   void stopMetronome() override;
   bool isMetronomeRunning() override;
   void setMetronomeTempo(double bpm) override;
