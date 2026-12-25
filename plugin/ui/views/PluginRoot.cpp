@@ -443,8 +443,8 @@ bool PluginRoot::quickSlotKeyPressed(const juce::KeyPress& key) {
   if (key.getModifiers().isAnyModifierKeyDown()) return false;
   const int code = key.getKeyCode();
   if (code < '1' || code > '4') return false;
-  if (settings_ != nullptr || frontModal() != nullptr || tunerShown() || browserShown() ||
-      signInShown() || hasOpenPopover())
+  if (settings_ != nullptr || frontModal() != nullptr || tunerShown() || looperShown() ||
+      browserShown() || signInShown() || hasOpenPopover())
     return false;
 
   const int slot = code - '0';
@@ -489,6 +489,11 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
   // never take digits from text editors, popovers, dialogs or other screens.
   if ((focused == nullptr || !root_.keysBelongElsewhere(*focused)) &&
       root_.quickSlotKeyPressed(key))
+    return true;
+  // The recorder's transport keys remain available after a mouse-open:
+  // R = record/stop, P = play/stop, O = overdub.
+  if (focused == nullptr && root_.looperShown() &&
+      root_.looper_ != nullptr && root_.looper_->keyPressed(key))
     return true;
   if (focused != nullptr) return false;
   // A screen opened with the mouse leaves nothing focused, so its Escape
