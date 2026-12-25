@@ -666,6 +666,8 @@ void PluginRoot::setTunerShown(bool shown) {
 }
 
 void PluginRoot::setLooperShown(bool shown) {
+  if (shown)
+    closeSettings();
   if (shown && tunerShown())
     setTunerShown(false);
   if (shown == looperShown()) return;
@@ -761,6 +763,7 @@ void PluginRoot::syncTakeovers() {
 }
 
 void PluginRoot::closeTunerThen(const std::function<void()>& fn) {
+  setLooperShown(false);
   setTunerShown(false);
   if (fn) fn();
 }
