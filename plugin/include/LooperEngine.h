@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <cmath>
 #include <cstddef>
@@ -32,6 +33,7 @@ public:
   using BeatEvent = TransportBeatEvent;
 
   static constexpr double kDefaultMaxLoopSeconds = 32.0;
+  static constexpr std::size_t kWaveformBins = 2048;
 
   // Allocate a fixed-capacity stereo loop buffer. Re-preparing clears the
   // current loop, which is appropriate when the host changes sample rate.
@@ -67,6 +69,12 @@ public:
 
   // Commands are applied at the next non-count-in bar downbeat.
   void requestRecord() noexcept {
+    // The waveform is a separate atomic envelope; clearing it here is safe
+    // while the audio thread is playing the old loop and avoids any audio-
+    // thread bulk clear at the quantized record boundary.
+    for (auto& peak : waveformPeaks_)
+      peak.store(0.0f, std::memory_order_relaxed);
+    reportedRecordingLength_.store(0, std::memory_order_release);
     pendingCommand_.store(kRecordCommand, std::memory_order_release);
   }
 
@@ -111,6 +119,53 @@ public:
 
   bool wasCapacityReached() const noexcept {
     return capacityReached_.load(std::memory_order_acquire);
+  }
+
+  // Message-thread-safe waveform snapshot. The audio thread writes only the
+  // atomic peak envelope, never the loop sample vectors read by playback.
+  // Output is resampled to numPoints so the view can choose its own width.
+  void copyWaveform(float* output, int numPoints) const noexcept {
+    if (output == nullptr || numPoints <= 0)
+      return;
+    std::fill(output, output + numPoints, 0.0f);
+    if (capacity_ == 0)
+      return;
+
+    const std::size_t length = getDisplayLengthSamples();
+    if (length == 0)
+      return;
+
+    const auto usedBins = std::clamp<std::size_t>(
+        (length * kWaveformBins + capacity_ - 1) / capacity_,
+        1, kWaveformBins);
+    for (int point = 0; point < numPoints; ++point) {
+      const auto first = static_cast<std::size_t>(point) * usedBins /
+                         static_cast<std::size_t>(numPoints);
+      const auto after = std::max(first + 1,
+          static_cast<std::size_t>(point + 1) * usedBins /
+              static_cast<std::size_t>(numPoints));
+      float peak = 0.0f;
+      for (auto bin = first; bin < std::min(after, usedBins); ++bin)
+        peak = std::max(peak, waveformPeaks_[bin].load(std::memory_order_relaxed));
+      output[point] = peak;
+    }
+  }
+
+  float getPlayheadNormalised() const noexcept {
+    const auto length = reportedLoopLength_.load(std::memory_order_acquire);
+    if (length == 0)
+      return 0.0f;
+    const auto position = reportedPlayPosition_.load(std::memory_order_acquire);
+    return std::clamp(static_cast<float>(position) /
+                          static_cast<float>(length),
+                      0.0f, 1.0f);
+  }
+
+  std::size_t getDisplayLengthSamples() const noexcept {
+    const auto loopLength = reportedLoopLength_.load(std::memory_order_acquire);
+    return loopLength > 0
+        ? loopLength
+        : reportedRecordingLength_.load(std::memory_order_acquire);
   }
 
   // events must be ordered by sampleOffset and refer to this callback.
@@ -159,6 +214,10 @@ private:
     writePosition_ = 0;
     playPosition_ = 0;
     reportedLoopLength_.store(0, std::memory_order_release);
+    reportedRecordingLength_.store(0, std::memory_order_release);
+    reportedPlayPosition_.store(0, std::memory_order_release);
+    for (auto& peak : waveformPeaks_)
+      peak.store(0.0f, std::memory_order_relaxed);
     pendingCommand_.store(kNoCommand, std::memory_order_release);
     capacityReached_.store(false, std::memory_order_release);
   }
@@ -171,7 +230,9 @@ private:
   void finishRecording() noexcept {
     loopLength_ = writePosition_;
     reportedLoopLength_.store(loopLength_, std::memory_order_release);
+    reportedRecordingLength_.store(0, std::memory_order_release);
     playPosition_ = 0;
+    reportedPlayPosition_.store(0, std::memory_order_release);
     publishState(loopLength_ > 0 ? State::Playing : State::Empty);
   }
 
@@ -187,6 +248,8 @@ private:
         writePosition_ = 0;
         playPosition_ = 0;
         reportedLoopLength_.store(0, std::memory_order_release);
+        reportedRecordingLength_.store(0, std::memory_order_release);
+        reportedPlayPosition_.store(0, std::memory_order_release);
         capacityReached_.store(false, std::memory_order_release);
         publishState(State::Recording);
         break;
@@ -236,7 +299,15 @@ private:
           const float inputR = right != nullptr ? right[sample] : inputL;
           loopLeft_[writePosition_] = inputL;
           loopRight_[writePosition_] = inputR;
+          const auto waveformBin = std::min(
+              kWaveformBins - 1, writePosition_ * kWaveformBins / capacity_);
+          const float inputPeak = std::max(std::abs(inputL), std::abs(inputR));
+          const float previousPeak =
+              waveformPeaks_[waveformBin].load(std::memory_order_relaxed);
+          if (inputPeak > previousPeak)
+            waveformPeaks_[waveformBin].store(inputPeak, std::memory_order_relaxed);
           ++writePosition_;
+          reportedRecordingLength_.store(writePosition_, std::memory_order_release);
 
           if (writePosition_ >= capacity_) {
             capacityReached_.store(true, std::memory_order_release);
@@ -274,6 +345,7 @@ private:
       if (playPosition_ >= loopLength_)
         playPosition_ = 0;
     }
+    reportedPlayPosition_.store(playPosition_, std::memory_order_release);
   }
 
   std::vector<float> loopLeft_;
@@ -290,6 +362,9 @@ private:
   std::atomic<int> pendingCommand_{kNoCommand};
   std::atomic<int> reportedState_{static_cast<int>(State::Empty)};
   std::atomic<std::size_t> reportedLoopLength_{0};
+  std::atomic<std::size_t> reportedRecordingLength_{0};
+  std::atomic<std::size_t> reportedPlayPosition_{0};
+  std::array<std::atomic<float>, kWaveformBins> waveformPeaks_{};
   std::atomic<float> feedback_{1.0f};
   std::atomic<bool> capacityReached_{false};
 };
