@@ -4,11 +4,30 @@
 // list. These tests re-root their files into a temporary directory, then
 // exercise the real processor serialization and restore paths.
 #include "Processor.h"
+#include "Vst3Host.h"
 #include "chain_test_helpers.h"
 
 #include <gtest/gtest.h>
 
 namespace {
+
+juce::File findQuickSlotTestVst3Effect() {
+#if JUCE_WINDOWS
+  const std::vector<const char*> preferred = {
+      "C:\\Program Files\\Common Files\\VST3\\Focusrite Red 2 EQ.vst3",
+      "C:\\Program Files\\Common Files\\VST3\\Saturation Knob.vst3",
+      "C:\\Program Files\\Common Files\\VST3\\UADx Pure Plate Reverb.vst3",
+      "C:\\Program Files\\Common Files\\VST3\\TONE3000.vst3",
+  };
+  for (const auto* path : preferred) {
+    juce::File file(path);
+    if (file.exists())
+      return file;
+  }
+#endif
+  return {};
+}
+
 
 struct TempQuickSlotDir {
   TempQuickSlotDir()
@@ -156,6 +175,51 @@ TEST(QuickSlotTest, ParksPreparedRigsAndReactivatesThemWithoutReloadingModels) {
   // Clearing an inactive slot also releases its prepared runtime copy.
   ASSERT_TRUE(processor.clearQuickSlot(2));
   EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(2));
+}
+
+
+TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
+#if !(T3K_VST3_HOSTING && JUCE_PLUGINHOST_VST3)
+  GTEST_SKIP() << "VST3 hosting disabled in this build";
+#else
+  const auto vst3File = findQuickSlotTestVst3Effect();
+  if (!vst3File.exists())
+    GTEST_SKIP() << "No local VST3 effect found for quick-slot cache integration test";
+
+  TempQuickSlotDir paths;
+  ChainTestProcessor processor;
+  configureTestProcessor(processor, paths);
+  ASSERT_NE(processor.getVst3Host(), nullptr);
+
+  // Save an empty destination slot, then load a real installed effect into
+  // slot 1. This lets the test switch away and back without replacing the
+  // VST3 instance through an unrelated chain edit.
+  ASSERT_TRUE(processor.storeQuickSlot(2));
+
+  std::vector<t3k::vst3::PluginEntry> entries;
+  ASSERT_TRUE(processor.getVst3Host()->scanFile(vst3File, &entries));
+  ASSERT_FALSE(entries.empty());
+  const auto blockId = processor.loadVst3Plugin(entries.front().identifier);
+  ASSERT_FALSE(blockId.empty());
+
+  const auto* originalInstance = processor.getVst3InstanceForTesting(blockId);
+  ASSERT_NE(originalInstance, nullptr);
+  ASSERT_TRUE(processor.storeQuickSlot(1));
+  ASSERT_EQ(processor.getVst3InstanceForTesting(blockId), originalInstance);
+
+  // Leaving slot 1 must park its loaded VST3 instance rather than destroy it.
+  ASSERT_TRUE(processor.loadQuickSlot(2));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+  EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(1));
+  EXPECT_EQ(processor.getVst3InstanceForTesting(blockId), nullptr);
+
+  // Returning to slot 1 must reactivate that exact instance. Re-creating the
+  // plugin would give a different address and re-run its expensive startup.
+  ASSERT_TRUE(processor.loadQuickSlot(1));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+  EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(1));
+  EXPECT_EQ(processor.getVst3InstanceForTesting(blockId), originalInstance);
+#endif
 }
 
 TEST(QuickSlotTest, EmptyInvalidAndCorruptSlotsFailWithoutChangingTheRig) {

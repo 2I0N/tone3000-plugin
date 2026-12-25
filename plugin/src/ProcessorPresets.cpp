@@ -36,6 +36,18 @@ bool TONE3000Processor::isQuickSlotRigCachedForTesting(int slot) const {
   return quickSlotRigCache[static_cast<size_t>(slot)].ready;
 }
 
+const juce::AudioPluginInstance* TONE3000Processor::getVst3InstanceForTesting(
+    const std::string& blockId) const {
+  juce::ScopedLock lock(chainMutex);
+  for (const auto& laneBlocks : lanes) {
+    for (const auto& block : laneBlocks) {
+      if (block != nullptr && block->type == ChainBlockType::VST3 && block->id == blockId)
+        return block->vst3Instance.get();
+    }
+  }
+  return nullptr;
+}
+
 bool TONE3000Processor::validQuickSlot(int slot) const {
   return slot >= 1 && slot <= kQuickSlotCount;
 }

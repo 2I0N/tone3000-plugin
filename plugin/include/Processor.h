@@ -601,6 +601,7 @@ public:
     quickSlotsDirForTesting = directory;
   }
   bool isQuickSlotRigCachedForTesting(int slot) const;
+  const juce::AudioPluginInstance* getVst3InstanceForTesting(const std::string& blockId) const;
 
   // Tuner: enabled by the UI while the tuner screen is visible. Reads the raw
   // (pre-gain, pre-gate) input so gating never starves the pitch detector.

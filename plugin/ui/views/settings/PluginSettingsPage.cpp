@@ -137,7 +137,7 @@ PluginSettingsPage::PluginSettingsPage(Services& services)
       vst3ScanBox_(vst3ScanBtn_, static_cast<float>(vst3ScanBtn_.preferredHeight())),
       vst3Status_("", form::kSmallPx, theme::kSubtle),
       vst3FoldersRow_("Search Folders", "Custom VST3 plugin search folders."),
-      vst3AddFolderBtn_("Add...", FormButton::text(form::kBodyPx, false, theme::kLinkBlue)),
+      vst3AddFolderBtn_("Add folder", FormButton::text(form::kBodyPx, false, theme::kLinkBlue)),
       vst3AddFolderBox_(vst3AddFolderBtn_, static_cast<float>(vst3AddFolderBtn_.preferredHeight())),
       vst3FoldersList_("", form::kSmallPx, theme::kSubtle),
       vst3ListRow_("Detected Plugins", "List of cached VST3 effects."),
