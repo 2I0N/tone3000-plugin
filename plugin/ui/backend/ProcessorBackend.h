@@ -140,6 +140,9 @@ public:
   int getLooperState() override;
   bool hasLooperLoop() override;
   std::size_t getLooperLoopLengthSamples() override;
+  std::size_t getLooperDisplayLengthSamples() override;
+  float getLooperPlayheadNormalised() override;
+  void copyLooperWaveform(float* output, int numPoints) override;
   bool isLooperCapacityReached() override;
   float getLooperFeedback() override;
   void setLooperFeedback(float feedback) override;
