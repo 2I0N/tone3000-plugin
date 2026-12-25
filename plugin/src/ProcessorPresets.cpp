@@ -224,14 +224,19 @@ void TONE3000Processor::refreshQuickSlotActiveRevision() {
 }
 
 void TONE3000Processor::disposeQuickSlotRig(std::array<Lane, kNumLanes>& rig) {
-  // Cached VST3 listeners point into their ChainBlocks. Detach before the
-  // blocks are destroyed, and perform engine teardown outside chainMutex.
+  // Cached VST3 listeners and hidden editor windows are owned separately from
+  // their ChainBlocks. Dispose both on the message thread before destroying
+  // the underlying plugin instances, and do so outside chainMutex.
   for (auto& laneBlocks : rig) {
     for (auto& block : laneBlocks) {
-      if (block != nullptr && block->type == ChainBlockType::VST3 &&
-          block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
-        block->vst3Instance->removeListener(block->vst3Listener.get());
-        block->vst3Listener.reset();
+      if (block != nullptr && block->type == ChainBlockType::VST3) {
+        if (vst3Host_ != nullptr)
+          vst3Host_->closeEditor(block->id);
+        block->vst3EditorOpen.store(false);
+        if (block->vst3Instance != nullptr && block->vst3Listener != nullptr) {
+          block->vst3Instance->removeListener(block->vst3Listener.get());
+          block->vst3Listener.reset();
+        }
       }
     }
     laneBlocks.clear();
@@ -511,9 +516,10 @@ bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
     return false;
 
   // An editor window is owned by the VST3 host, while the processor instance
-  // belongs to its ChainBlock. Close editors on the message thread before
-  // evaluating the outgoing rig for parking; this releases only the UI and
-  // leaves an unchanged plug-in instance eligible for the warm-rig cache.
+  // belongs to its ChainBlock. Hide visible editors on the message thread
+  // before evaluating the outgoing rig for parking. Their components remain
+  // attached to the plugin instances in the cache, avoiding expensive editor
+  // destruction during the audible slot transition.
   std::vector<std::string> openEditorBlockIds;
   {
     juce::ScopedLock lock(chainMutex);
@@ -529,18 +535,18 @@ bool TONE3000Processor::loadQuickSlot(int oneBasedSlot) {
   if (!openEditorBlockIds.empty()) {
     if (!juce::MessageManager::existsAndIsCurrentThread()) {
       juce::Logger::writeToLog(
-          "[QuickSlots] Cannot close VST3 editors off the message thread; slot switch cancelled");
+          "[QuickSlots] Cannot hide VST3 editors off the message thread; slot switch cancelled");
       return false;
     }
 
-    int closedEditorCount = 0;
+    int hiddenEditorCount = 0;
     for (const auto& blockId : openEditorBlockIds)
-      if (closeVst3Editor(blockId))
-        ++closedEditorCount;
+      if (hideVst3Editor(blockId))
+        ++hiddenEditorCount;
 
-    if (closedEditorCount > 0)
-      juce::Logger::writeToLog("[QuickSlots] Closed " + juce::String(closedEditorCount) +
-                               " VST3 editor(s) before switching");
+    if (hiddenEditorCount > 0)
+      juce::Logger::writeToLog("[QuickSlots] Hid " + juce::String(hiddenEditorCount) +
+                               " VST3 editor(s); retaining them with the parked rig");
   }
 
   return loadPresetTree({}, preset, oneBasedSlot);

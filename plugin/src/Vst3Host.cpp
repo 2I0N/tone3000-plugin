@@ -1463,6 +1463,18 @@ void HostManager::deleteThumbnail(const juce::String& identifier) {
                              file.getFullPathName());
 }
 
+bool HostManager::hideEditor(const std::string& blockId) {
+  auto it = editorWindows_.find(blockId);
+  if (it == editorWindows_.end() || !it->second->isVisible())
+    return false;
+
+  // Keep the AudioProcessorEditor attached to its AudioPluginInstance. A
+  // parked Quick Slot can then reactivate without destroying/recreating the
+  // plugin's UI (which may be expensive for native VST3 views).
+  it->second->setVisible(false);
+  return true;
+}
+
 bool HostManager::closeEditor(const std::string& blockId) {
   auto it = editorWindows_.find(blockId);
   if (it == editorWindows_.end())
@@ -1477,8 +1489,13 @@ void HostManager::closeAllEditors() {
   editorWindows_.clear();
 }
 
-bool HostManager::isEditorOpen(const std::string& blockId) const {
+bool HostManager::hasEditorWindow(const std::string& blockId) const {
   return editorWindows_.find(blockId) != editorWindows_.end();
+}
+
+bool HostManager::isEditorOpen(const std::string& blockId) const {
+  const auto it = editorWindows_.find(blockId);
+  return it != editorWindows_.end() && it->second->isVisible();
 }
 
 }  // namespace t3k::vst3

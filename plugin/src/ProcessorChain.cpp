@@ -2504,6 +2504,22 @@ bool TONE3000Processor::openVst3Editor(const std::string& blockId) {
   return opened;
 }
 
+bool TONE3000Processor::hideVst3Editor(const std::string& blockId) {
+  if (vst3Host_ == nullptr)
+    return false;
+  const bool hidden = vst3Host_->hideEditor(blockId);
+  if (hidden) {
+    juce::ScopedLock lock(chainMutex);
+    if (ChainBlock* block = findBlockById(blockId)) {
+      block->vst3EditorOpen.store(false);
+      bumpChainRevision();
+      if (quickSlotBaselineRefreshPending || quickSlotActiveRevisionValid)
+        refreshQuickSlotActiveRevision();
+    }
+  }
+  return hidden;
+}
+
 bool TONE3000Processor::closeVst3Editor(const std::string& blockId) {
   if (vst3Host_ == nullptr)
     return false;

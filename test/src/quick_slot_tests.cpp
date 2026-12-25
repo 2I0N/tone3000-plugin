@@ -207,24 +207,38 @@ TEST(QuickSlotTest, ParksAndReactivatesTheSameVst3Instance) {
   ASSERT_TRUE(processor.storeQuickSlot(1));
   ASSERT_EQ(processor.getVst3InstanceForTesting(blockId), originalInstance);
 
-  // Leave the native editor open. Switching slots must close that window
-  // before parking the rig, while retaining the exact VST3 processor instance.
+  // Leave the native editor open. Switching slots must hide, not destroy,
+  // the editor window so its component stays attached to the parked instance.
   ASSERT_TRUE(processor.openVst3Editor(blockId));
   EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
+  ASSERT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
 
   ASSERT_TRUE(processor.loadQuickSlot(2));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
   EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
+  EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
   EXPECT_TRUE(processor.isQuickSlotRigCachedForTesting(1));
   EXPECT_EQ(processor.getVst3InstanceForTesting(blockId), nullptr);
 
-  // Returning to slot 1 must reactivate that exact instance. Re-creating the
-  // plugin would give a different address and re-run its expensive startup.
+  // Returning to slot 1 restores the same instance and still-owned editor.
   ASSERT_TRUE(processor.loadQuickSlot(1));
   juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
   EXPECT_FALSE(processor.isQuickSlotRigCachedForTesting(1));
   EXPECT_EQ(processor.getVst3InstanceForTesting(blockId), originalInstance);
+  EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
+  EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
+
+  // Opening the editor again should show the retained window. Park it once
+  // more, then clear the slot to verify hidden editor cleanup is not leaked.
+  ASSERT_TRUE(processor.openVst3Editor(blockId));
+  EXPECT_TRUE(processor.isVst3EditorOpen(blockId));
+  ASSERT_TRUE(processor.loadQuickSlot(2));
+  juce::MessageManager::getInstance()->runDispatchLoopUntil(100);
+  EXPECT_FALSE(processor.isVst3EditorOpen(blockId));
+  EXPECT_TRUE(processor.getVst3Host()->hasEditorWindow(blockId));
+  ASSERT_TRUE(processor.clearQuickSlot(1));
+  EXPECT_FALSE(processor.getVst3Host()->hasEditorWindow(blockId));
 #endif
 }
 
