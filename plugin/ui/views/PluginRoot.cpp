@@ -492,8 +492,10 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
     return true;
   // The recorder's transport keys remain available after a mouse-open:
   // R = record/stop, P = play/stop, O = overdub.
-  if (focused == nullptr && root_.looperShown() &&
-      root_.looper_ != nullptr && root_.looper_->keyPressed(key))
+  if (root_.looperShown() && root_.looper_ != nullptr &&
+      (focused == nullptr || root_.looper_->isParentOf(focused)) &&
+      (focused == nullptr || !root_.keysBelongElsewhere(*focused)) &&
+      root_.looper_->keyPressed(key))
     return true;
   if (focused != nullptr) return false;
   // A screen opened with the mouse leaves nothing focused, so its Escape
