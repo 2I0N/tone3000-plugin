@@ -257,8 +257,8 @@ void LooperView::stopOverdub() {
 
 void LooperView::toggleOverdub() {
   const int state = backend_.getLooperState();
-  if (state == kRecording || state == kOverdubbing ||
-      recordQueued_ || recordStopQueued_ || overdubCommandQueued_)
+  if (state != kPlaying || recordQueued_ || recordStopQueued_ ||
+      overdubCommandQueued_)
     return;
 
   // Arming overdub is only a mode selection. The RECORD control starts and
@@ -360,9 +360,8 @@ void LooperView::updateTransportControls() {
                        !recordQueued_ && !recordStopQueued_ &&
                        !overdubCommandQueued_);
 
-  overdub_.setEnabled(state != kRecording && state != kOverdubbing &&
-                      !recordQueued_ && !recordStopQueued_ &&
-                      !overdubCommandQueued_);
+  overdub_.setEnabled(state == kPlaying && !recordQueued_ &&
+                      !recordStopQueued_ && !overdubCommandQueued_);
   overdub_.setLabel(overdubArmed_ ? "OVERDUB ON" : "OVERDUB");
 
   click_.setLabel(backend_.isMetronomeRunning() ? "CLICK ON" : "CLICK OFF");
