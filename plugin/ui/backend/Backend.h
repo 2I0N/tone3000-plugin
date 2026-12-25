@@ -182,6 +182,9 @@ public:
   virtual void requestLooperPlay() {}
   virtual void requestLooperStop() {}
   virtual void requestLooperStopImmediately() { requestLooperStop(); }
+  virtual void requestLooperPause() {}
+  // App-wide Space shortcut: toggles looper playback when a loop is available.
+  virtual bool toggleLooperPlayback() { return false; }
   virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
   virtual void requestLooperStopAtNearestBar() { requestLooperStop(); }
   virtual void resetLooperTransportBarPhase() {}

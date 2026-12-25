@@ -146,6 +146,8 @@ public:
   void requestLooperPlay() override;
   void requestLooperStop() override;
   void requestLooperStopImmediately() override;
+  void requestLooperPause() override;
+  bool toggleLooperPlayback() override;
   void requestLooperStopAtPreviousBar() override;
   void requestLooperStopAtNearestBar() override;
   void resetLooperTransportBarPhase() override;

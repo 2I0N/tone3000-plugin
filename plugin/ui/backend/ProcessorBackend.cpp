@@ -336,6 +336,24 @@ void ProcessorBackend::cancelLooperPendingCommand() { processor_.cancelLooperPen
 void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
 void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
 void ProcessorBackend::requestLooperStopImmediately() { processor_.requestLooperStopImmediately(); }
+void ProcessorBackend::requestLooperPause() { processor_.requestLooperPause(); }
+bool ProcessorBackend::toggleLooperPlayback() {
+  if (!processor_.hasLooperLoop())
+    return false;
+
+  switch (processor_.getLooperState()) {
+    case LooperEngine::State::Playing:
+      processor_.requestLooperPause();
+      return true;
+    case LooperEngine::State::Paused:
+    case LooperEngine::State::Stopped:
+      processor_.requestLooperPlay();
+      return true;
+    default:
+      // Space does not interrupt recording or an active overdub.
+      return false;
+  }
+}
 void ProcessorBackend::requestLooperStopAtPreviousBar() { processor_.requestLooperStopAtPreviousBar(); }
 void ProcessorBackend::requestLooperStopAtNearestBar() { processor_.requestLooperStopAtNearestBar(); }
 void ProcessorBackend::resetLooperTransportBarPhase() { processor_.resetLooperTransportBarPhase(); }
