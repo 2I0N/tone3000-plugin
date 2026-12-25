@@ -103,6 +103,8 @@ void LooperView::beginRecording() {
   if (!backend_.isMetronomeRunning()) {
     startedTransportForRecord_ = true;
     backend_.startMetronomeForLooperRecord();
+    if (onMetronomeStateChanged)
+      onMetronomeStateChanged();
     statusOverride_ = "ONE BAR COUNT-IN";
   } else {
     startedTransportForRecord_ = false;
@@ -137,8 +139,11 @@ void LooperView::cancelQueuedRecording() {
   recordQueued_ = false;
   recordStopQueued_ = false;
   expectedStateAfterCommand_ = -1;
-  if (startedTransportForRecord_)
+  if (startedTransportForRecord_) {
     backend_.stopMetronome();
+    if (onMetronomeStateChanged)
+      onMetronomeStateChanged();
+  }
   startedTransportForRecord_ = false;
   statusOverride_ = "COUNT-IN CANCELLED";
   updateTransportControls();
@@ -149,8 +154,11 @@ void LooperView::togglePlayback() {
   if (!backend_.hasLooperLoop())
     return;
 
-  if (!backend_.isMetronomeRunning())
+  if (!backend_.isMetronomeRunning()) {
     backend_.startMetronome();
+    if (onMetronomeStateChanged)
+      onMetronomeStateChanged();
+  }
 
   const int state = backend_.getLooperState();
   if (state == kPlaying || state == kOverdubbing) {
@@ -171,8 +179,11 @@ void LooperView::toggleOverdub() {
   if (state != kPlaying && state != kOverdubbing)
     return;
 
-  if (!backend_.isMetronomeRunning())
+  if (!backend_.isMetronomeRunning()) {
     backend_.startMetronome();
+    if (onMetronomeStateChanged)
+      onMetronomeStateChanged();
+  }
 
   expectedStateAfterCommand_ = state == kOverdubbing ? kPlaying : kOverdubbing;
   statusOverride_ = state == kOverdubbing
