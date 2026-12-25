@@ -440,6 +440,40 @@ TEST(ProcessorTest, LooperUsesSharedMetronomeDownbeatsAtExactSamples) {
   EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
 }
 
+TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // A 1/4 signature at 300 BPM makes each bar exactly 9,600 samples.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 19; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+
+  // We are 128 samples into the second bar. Trimming to the first complete
+  // bar must put the metronome and the new playback head at the same phase.
+  proc.resetLooperTransportBarPhase();
+  proc.requestLooperStopAtPreviousBar();
+  buffer.clear();
+  proc.processBlock(buffer, midi);
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_NEAR(proc.getLooperPlayheadNormalised(), proc.getMetronomeBarPhase(),
+              1.0e-4f);
+}
+
 TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
   // No IRs loaded → the report must still cover the 5 Hz DC blocker decay
   // (2 s), so hosts don't truncate render tails.

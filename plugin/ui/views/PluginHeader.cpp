@@ -224,7 +224,7 @@ PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
-      tuner_(custom_icons::kTuningFork, 24, 16),
+      tuner_(custom_icons::kTuningFork, 28, 18),
       metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);

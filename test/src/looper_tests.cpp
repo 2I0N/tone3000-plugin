@@ -108,6 +108,73 @@ TEST(LooperEngineTest, OverdubIsToggledAtTheBarAndAddsToTheExistingLoop) {
   EXPECT_FLOAT_EQ(verify[1], 0.25f);
 }
 
+TEST(LooperEngineTest, ExplicitOverdubCommandsStartAndStopAtBarBoundaries) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> take{{0.1f, 0.2f}};
+  looper.requestRecord();
+  looper.process(take.data(), nullptr, 2, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Playing);
+
+  looper.requestBeginOverdub();
+  std::array<float, 1> beforeStart{{0.05f}};
+  looper.process(beforeStart.data(), nullptr, 1, nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Playing);
+
+  std::array<float, 1> startAtBoundary{{0.05f}};
+  looper.process(startAtBoundary.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Overdubbing);
+
+  looper.requestEndOverdub();
+  std::array<float, 1> beforeStop{{0.05f}};
+  looper.process(beforeStop.data(), nullptr, 1, nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Overdubbing);
+
+  std::array<float, 1> stopAtBoundary{{0.05f}};
+  looper.process(stopAtBoundary.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+}
+
+TEST(LooperEngineTest, NewLockedRecordingUsesTheSelectedPostChainPath) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> firstTake{{0.1f, 0.2f}};
+  looper.requestRecord();
+  looper.process(firstTake.data(), nullptr, 2, downbeat.data(), 1);
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Playing);
+  ASSERT_FALSE(looper.isLoopToneLocked());
+
+  // A queued printed-tone take must override the previous dry loop's stage,
+  // and its selected mode must survive preference changes during count-in.
+  looper.setLockTone(true);
+  looper.requestRecord();
+  EXPECT_TRUE(looper.shouldProcessAfterChain());
+  looper.setLockTone(false);
+  EXPECT_TRUE(looper.shouldProcessAfterChain());
+
+  std::array<float, 1> preChain{{0.25f}};
+  looper.process(preChain.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Playing);
+
+  std::array<float, 1> postChain{{0.75f}};
+  looper.processPostChain(postChain.data(), nullptr, 1, downbeat.data(), 1);
+  EXPECT_EQ(looper.getState(), State::Recording);
+  EXPECT_TRUE(looper.isLoopToneLocked());
+  EXPECT_FALSE(looper.canTrimToPreviousBar());
+}
+
 TEST(LooperEngineTest, StopLeavesTheLoopAvailableForRestart) {
   LooperEngine looper;
   looper.prepare(48000.0, 1.0);
@@ -153,7 +220,8 @@ TEST(LooperEngineTest, LoopStorageIsBoundedAndRecordingStopsAtCapacity) {
 
 TEST(LooperEngineTest, PublishesWaveformAndRecordingProgressForTheUi) {
   LooperEngine looper;
-  looper.prepare(4.0, 1.0);
+  // Leave headroom so the four-sample probe doesn't hit the recording limit.
+  looper.prepare(8.0, 1.0);
 
   looper.requestRecord();
   const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};

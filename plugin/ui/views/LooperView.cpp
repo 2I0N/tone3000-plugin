@@ -77,10 +77,8 @@ LooperView::LooperView(Backend& backend)
   lockToneOn_.setMetrics(kCompactPill);
   lockToneOff_.setTitle("Lock the recorded tone");
   lockToneOn_.setTitle("Recorded tone is locked");
-  lockToneOff_.setHelpText(
-      "Print the current rig into the loop. Playback then bypasses the live rig.");
-  lockToneOn_.setHelpText(
-      "The next recording will include the current rig's processed sound.");
+  lockToneOff_.setHelpText("Print the current rig into the next loop.");
+  lockToneOn_.setHelpText("The next recording keeps this rig's sound.");
   lockToneOff_.onClick = [this] {
     backend_.setLooperLockTone(true);
     updateTransportControls();
@@ -237,7 +235,7 @@ void LooperView::startOverdub() {
   if (!backend_.isMetronomeTransportRunning())
     backend_.startLooperTransport();
 
-  backend_.requestLooperOverdub();
+  backend_.requestLooperBeginOverdub();
   expectedStateAfterCommand_ = kOverdubbing;
   overdubCommandQueued_ = true;
   updateTransportControls();
@@ -248,7 +246,7 @@ void LooperView::stopOverdub() {
   if (backend_.getLooperState() != kOverdubbing || overdubCommandQueued_)
     return;
 
-  backend_.requestLooperOverdub();
+  backend_.requestLooperEndOverdub();
   expectedStateAfterCommand_ = kPlaying;
   overdubCommandQueued_ = true;
   updateTransportControls();
@@ -311,15 +309,23 @@ void LooperView::refresh() {
 
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
   const float playhead = backend_.getLooperPlayheadNormalised();
+  if (lastState_ == kRecording && state == kPlaying)
+    playheadResetFrames_ = 2;
+  if (playheadResetFrames_ > 0) {
+    displayPlayhead_ = 0.0f;
+    --playheadResetFrames_;
+  } else {
+    displayPlayhead_ = playhead;
+  }
   const int countInBeat = backend_.getMetronomeCountInBeatNumber();
   const int countInTotal = backend_.getMetronomeCountInBeatsTotal();
 
   if (state != lastState_ || length != lastDisplayLength_ ||
-      std::abs(playhead - lastPlayhead_) > 0.002f ||
+      std::abs(displayPlayhead_ - lastPlayhead_) > 0.002f ||
       countInBeat != lastCountInBeat_ || countInTotal != lastCountInTotal_) {
     lastState_ = state;
     lastDisplayLength_ = length;
-    lastPlayhead_ = playhead;
+    lastPlayhead_ = displayPlayhead_;
     lastCountInBeat_ = countInBeat;
     lastCountInTotal_ = countInTotal;
     repaint();
@@ -362,7 +368,7 @@ void LooperView::updateTransportControls() {
 
   overdub_.setEnabled(state == kPlaying && !recordQueued_ &&
                       !recordStopQueued_ && !overdubCommandQueued_);
-  overdub_.setLabel(overdubArmed_ ? "OVERDUB ON" : "OVERDUB");
+  overdub_.setLabel(overdubArmed_ ? "ARMED" : "OVERDUB");
 
   click_.setLabel(backend_.isMetronomeRunning() ? "CLICK ON" : "CLICK OFF");
   const bool lockPreference = backend_.getLooperLockTone();
@@ -423,8 +429,7 @@ void LooperView::paint(juce::Graphics& g) {
   } else {
     juce::String timeText;
     if (backend_.hasLooperLoop() && state != kRecording) {
-      const double playheadSeconds =
-          backend_.getLooperPlayheadNormalised() * finalSeconds;
+      const double playheadSeconds = displayPlayhead_ * finalSeconds;
       timeText = formatTime(playheadSeconds) + "  /  " + formatTime(finalSeconds);
     } else {
       timeText = formatTime(seconds);
@@ -460,9 +465,7 @@ void LooperView::paint(juce::Graphics& g) {
 
   if (recordStopQueued_ ||
       (backend_.hasLooperLoop() && state != kRecording)) {
-    const float normalised = recordStopQueued_
-        ? 0.0f
-        : backend_.getLooperPlayheadNormalised();
+    const float normalised = recordStopQueued_ ? 0.0f : displayPlayhead_;
     const float playheadX = wave.getX() + normalised * wave.getWidth();
     g.setColour(theme::kBrandYellow);
     g.drawLine(playheadX, wave.getY() + 4.0f, playheadX,

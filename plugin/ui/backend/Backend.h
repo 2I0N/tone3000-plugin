@@ -178,6 +178,8 @@ public:
   virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
   virtual void resetLooperTransportBarPhase() {}
   virtual void requestLooperOverdub() {}
+  virtual void requestLooperBeginOverdub() { requestLooperOverdub(); }
+  virtual void requestLooperEndOverdub() { requestLooperOverdub(); }
   virtual void setLooperLockTone(bool) {}
   virtual bool getLooperLockTone() { return false; }
   virtual bool isLooperLoopToneLocked() { return false; }

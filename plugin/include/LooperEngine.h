@@ -71,6 +71,9 @@ public:
 
   // Commands are applied at the next non-count-in bar downbeat.
   void requestRecord() noexcept {
+    pendingRecordLockTone_.store(
+        lockToneEnabled_.load(std::memory_order_acquire),
+        std::memory_order_release);
     pendingCommand_.store(kRecordCommand, std::memory_order_release);
   }
 
@@ -89,14 +92,11 @@ public:
   // The host calls process() before the guitar chain for ordinary dry loops,
   // and processPostChain() after the chain for printed-tone loops.
   bool shouldProcessAfterChain() const noexcept {
-    const auto state = getState();
-    if (state == State::Recording || state == State::Playing ||
-        state == State::Overdubbing)
-      return loopToneLocked_;
-
-    const int pending = pendingCommand_.load(std::memory_order_acquire);
-    if (pending == kRecordCommand)
-      return lockToneEnabled_.load(std::memory_order_acquire);
+    // A queued take chooses its processing stage independently of the loop
+    // currently playing. This prevents a new printed-tone take from being
+    // captured pre-chain while an older dry loop is active.
+    if (pendingCommand_.load(std::memory_order_acquire) == kRecordCommand)
+      return pendingRecordLockTone_.load(std::memory_order_acquire);
     return loopToneLocked_;
   }
 
@@ -127,7 +127,16 @@ public:
     pendingCommand_.store(kPreviousBarStopCommand, std::memory_order_release);
   }
 
-  // Toggles between Playing and Overdubbing at the next bar downbeat.
+  // Explicit overdub transitions are idempotent and safe to queue separately.
+  void requestBeginOverdub() noexcept {
+    pendingCommand_.store(kBeginOverdubCommand, std::memory_order_release);
+  }
+
+  void requestEndOverdub() noexcept {
+    pendingCommand_.store(kEndOverdubCommand, std::memory_order_release);
+  }
+
+  // Retain the original toggle for compatibility with existing callers.
   void requestOverdub() noexcept {
     pendingCommand_.store(kToggleOverdubCommand, std::memory_order_release);
   }
@@ -242,6 +251,8 @@ private:
   static constexpr int kToggleOverdubCommand = 4;
   static constexpr int kImmediateStopCommand = 5;
   static constexpr int kPreviousBarStopCommand = 6;
+  static constexpr int kBeginOverdubCommand = 7;
+  static constexpr int kEndOverdubCommand = 8;
 
   void resetAudioState() noexcept {
     audioState_ = State::Empty;
@@ -260,6 +271,7 @@ private:
     for (auto& peak : waveformPeaks_)
       peak.store(0.0f, std::memory_order_relaxed);
     pendingCommand_.store(kNoCommand, std::memory_order_release);
+    pendingRecordLockTone_.store(false, std::memory_order_release);
     capacityReached_.store(false, std::memory_order_release);
   }
 
@@ -288,7 +300,7 @@ private:
       case kRecordCommand:
         if (capacity_ == 0)
           break;
-        loopToneLocked_ = lockToneEnabled_.load(std::memory_order_acquire);
+        loopToneLocked_ = pendingRecordLockTone_.load(std::memory_order_acquire);
         reportedLoopToneLocked_.store(loopToneLocked_, std::memory_order_release);
         recordingBarStartPosition_ = 0;
         reportedCanTrimToPreviousBar_.store(false, std::memory_order_release);
@@ -318,6 +330,8 @@ private:
           finishRecording();
         } else if (audioState_ == State::Playing ||
                    audioState_ == State::Overdubbing) {
+          playPosition_ = 0;
+          reportedPlayPosition_.store(0, std::memory_order_release);
           publishState(State::Stopped);
         }
         break;
@@ -327,6 +341,8 @@ private:
           finishRecording();
         } else if (audioState_ == State::Playing ||
                    audioState_ == State::Overdubbing) {
+          playPosition_ = 0;
+          reportedPlayPosition_.store(0, std::memory_order_release);
           publishState(State::Stopped);
         }
         break;
@@ -344,6 +360,8 @@ private:
           }
         } else if (audioState_ == State::Playing ||
                    audioState_ == State::Overdubbing) {
+          playPosition_ = 0;
+          reportedPlayPosition_.store(0, std::memory_order_release);
           publishState(State::Stopped);
         }
         break;
@@ -354,6 +372,16 @@ private:
         } else if (audioState_ == State::Overdubbing) {
           publishState(State::Playing);
         }
+        break;
+
+      case kBeginOverdubCommand:
+        if (audioState_ == State::Playing)
+          publishState(State::Overdubbing);
+        break;
+
+      case kEndOverdubCommand:
+        if (audioState_ == State::Overdubbing)
+          publishState(State::Playing);
         break;
 
       default:
@@ -477,6 +505,7 @@ private:
 
   // UI/control-thread requests and read-only state snapshots.
   std::atomic<int> pendingCommand_{kNoCommand};
+  std::atomic<bool> pendingRecordLockTone_{false};
   std::atomic<bool> lockToneEnabled_{false};
   std::atomic<bool> reportedLoopToneLocked_{false};
   std::atomic<bool> reportedCanTrimToPreviousBar_{false};
