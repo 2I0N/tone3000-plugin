@@ -4,6 +4,10 @@
 
 namespace t3k::ui::custom_icons {
 
+// Metronome silhouette with the pendulum visible through the case.
+inline constexpr const char* kMetronome =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l6 17a1.5 1.5 0 0 1-1.42 2H4.42A1.5 1.5 0 0 1 3 20L9 3Z"/><path d="M12 6v10l4-2.5"/><path d="M9 3h6"/></svg>)svg";
+
 // Tuning fork in Lucide's 24x24 stroke style (PluginHeader.tsx).
 inline constexpr const char* kTuningFork =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 3v7a4 4 0 0 0 8 0V3"/><line x1="12" y1="14" x2="12" y2="21"/></svg>)svg";

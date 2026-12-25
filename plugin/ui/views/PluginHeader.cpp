@@ -1,5 +1,7 @@
 #include "PluginHeader.h"
 
+#include <algorithm>
+
 #include "core/Brand.h"
 #include "core/CustomIcons.h"
 #include "core/Design.h"
@@ -15,7 +17,7 @@ namespace t3k::ui {
 
 namespace {
 constexpr int kPadX = 24;
-constexpr int kGroupGap = 24;  // between header items; compact enough for quick slots
+constexpr int kGroupGap = 16;  // compact toolbar spacing leaves room for quick slots
 constexpr int kPairGap = 16;   // tight pairs (undo/redo)
 constexpr int kLogoWidth = 160;
 constexpr int kLogoHeight = 24;  // 160 * 32 / 210, rounded like the browser
@@ -222,7 +224,8 @@ PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
-      tuner_(custom_icons::kTuningFork, 28, 18) {
+      tuner_(custom_icons::kTuningFork, 28, 18),
+      metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
   addAndMakeVisible(*quickSlots_);
@@ -239,6 +242,22 @@ PluginHeader::PluginHeader(Services& services)
     if (onToggleTuner) onToggleTuner(!tunerShown_);
   };
   tools_.addAndMakeVisible(tuner_);
+
+  metronome_.setTitle("Metronome");
+  metronome_.setHelpText("Open tempo, time signature and click controls.");
+  metronome_.setFillWhenActive(true);
+  metronome_.onClick = [this] {
+    if (metronomePanel_.isOpen()) {
+      metronomePanel_.close();
+    } else {
+      metronomePanel_.refresh();
+      metronomePanel_.open(metronome_, Popover::Align::right, 8);
+    }
+    updateMetronomeButton();
+  };
+  metronomePanel_.onDismiss = [this] { updateMetronomeButton(); };
+  metronomePanel_.onRunningChanged = [this](bool) { updateMetronomeButton(); };
+  tools_.addAndMakeVisible(metronome_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
@@ -276,7 +295,7 @@ PluginHeader::PluginHeader(Services& services)
   presetBar_.setExplicitFocusOrder(3);
   tools_.setExplicitFocusOrder(4);
   int order = 1;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &undo_, &redo_, &account_})
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
@@ -284,10 +303,12 @@ PluginHeader::PluginHeader(Services& services)
   sessionChanged();
   chainChanged(services_.chain.state());
   setTunerShown(false);
+  updateMetronomeButton();
   setSize(design::kWidth, kHeight);
 }
 
 PluginHeader::~PluginHeader() {
+  metronomePanel_.close();
   services_.session.removeListener(this);
   services_.chain.removeListener(this);
 }
@@ -305,9 +326,14 @@ void PluginHeader::sessionChanged() {
 
 void PluginHeader::setTunerShown(bool shown) {
   tunerShown_ = shown;
-  // Lit + HIGHLIGHT fill while the tuner is up; the icon itself stays white.
   tuner_.setActive(true);
   tuner_.setFillWhenActive(shown);
+}
+
+void PluginHeader::updateMetronomeButton() {
+  const bool active = metronomePanel_.isOpen() || services_.backend.isMetronomeRunning();
+  metronome_.setActive(active);
+  metronome_.setFillWhenActive(active);
 }
 
 void PluginHeader::chainChanged(const ChainState& state) {
@@ -336,8 +362,6 @@ void PluginHeader::resized() {
   // The 1px bottom border is inside the 64px box; items centre in the 63px
   // content row like the flex container did.
   auto area = getLocalBounds().withTrimmedBottom(1).reduced(kPadX, 0);
-  // 31.5 in the browser; rounding up puts even-height boxes where the
-  // browser's anti-aliased edges land.
   const int cy = (area.getHeight() + 1) / 2;
   auto place = [&](juce::Component& c, int right) {
     c.setBounds(right - c.getWidth(), cy - c.getHeight() / 2, c.getWidth(), c.getHeight());
@@ -345,13 +369,14 @@ void PluginHeader::resized() {
   };
 
   logo_->setBounds(area.getX(), cy - kLogoHeight / 2, kLogoWidth, kLogoHeight);
-  tools_.setBounds(getLocalBounds());  // placed in header coordinates, then fitted
+  tools_.setBounds(getLocalBounds());
 
-  // Right group, laid out from the right edge: account · undo/redo · tuner ·
-  // stereo · presets, 24px apart (16px inside the undo/redo pair).
+  // Right group, laid out from the right edge, with compact gaps to preserve
+  // a clear logo and quick-slot area on the left.
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
+  x = place(metronome_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
   if (closePluginWindows_.isVisible())
     x = place(closePluginWindows_, x) - kGroupGap;
@@ -359,7 +384,12 @@ void PluginHeader::resized() {
   x -= (kGroupGap - kPairGap);
   tools_.fitToChildren();
   place(presetBar_, x);
-  place(*quickSlots_, presetBar_.getX() - 8);
+
+  const int minQuickSlotX = logo_->getRight() + 16;
+  const int desiredQuickSlotX = presetBar_.getX() - 8 - QuickSlotBar::kWidth;
+  quickSlots_->setBounds(std::max(minQuickSlotX, desiredQuickSlotX),
+                         cy - QuickSlotBar::kButtonHeight / 2,
+                         QuickSlotBar::kWidth, QuickSlotBar::kButtonHeight);
 }
 
 }  // namespace t3k::ui

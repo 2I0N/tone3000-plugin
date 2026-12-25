@@ -930,6 +930,7 @@ static float clampBelowNyquist(double sampleRate, float frequency) {
 void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   hostSampleRate = sampleRate;
   maxBlockSize = samplesPerBlock;
+  metronome.prepare(sampleRate);
 
   tuner.prepare(sampleRate);
 
@@ -1124,6 +1125,7 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
 // #################
 void TONE3000Processor::releaseResources() {
   juce::Logger::writeToLog("[Processor] releaseResources() called");
+  metronome.stop();
 
   // The worker pool only lives while the host is running audio callbacks
   // (prepareToPlay restarts it). Stopping here also guarantees no worker
@@ -2374,31 +2376,49 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // applied (see AutoOffset.h). Sits before the output stage so the meters
   // show the mute honestly. Idle cost: one atomic load.
   // ##########
+  const bool metronomeWasIdleBeforeOutputMute =
+      autoOffset.state() == AutoOffset::State::Idle;
   autoOffset.applyOutputGain(buffer);
 
   // ###########
   // Output gain (level ±24 dB, same on both channels; the balance trim
   // lives in the post-chain image matrix above, pre-pan). Smoothed so knob
   // moves glide instead of stepping once per block. Per-channel output
-  // meters ride the same pass.
+  // meters are refreshed after the independent metronome mix.
   // ###########
   {
     // The tuner mute rides the same glide: only honoured while the tuner is open.
     outputGainSmoother.setTargetValue(tunerMuteActive() ? 0.0f : mainStageGain(cacheOutputLevel));
 
-    float peakL = 0.0f, peakR = 0.0f;
     auto* l = buffer.getWritePointer(0);
     auto* r = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
     for (int i = 0; i < numSamples; ++i) {
       const float g = outputGainSmoother.getNextValue();
       l[i] *= g;
-      peakL = std::max(peakL, std::abs(l[i]));
-      if (r) {
+      if (r)
         r[i] *= g;
-        peakR = std::max(peakR, std::abs(r[i]));
-      }
     }
-    if (numChannels < 2) 
+  }
+
+  // Inject after the guitar's Output Level so that the dedicated metronome
+  // control is independent of the guitar volume. Keep the metronome running
+  // through Auto Align's silent window, but do not leak clicks into that mute.
+  metronome.process(buffer.getWritePointer(0),
+                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                    numSamples, metronomeWasIdleBeforeOutputMute &&
+                                   autoOffset.state() == AutoOffset::State::Idle);
+
+  // The output meters include the final metronome mix.
+  {
+    float peakL = 0.0f, peakR = 0.0f;
+    const auto* l = buffer.getReadPointer(0);
+    const auto* r = numChannels > 1 ? buffer.getReadPointer(1) : nullptr;
+    for (int i = 0; i < numSamples; ++i) {
+      peakL = std::max(peakL, std::abs(l[i]));
+      if (r)
+        peakR = std::max(peakR, std::abs(r[i]));
+    }
+    if (numChannels < 2)
       peakR = peakL;
     outputMeterLevelL.store(peakToDb(peakL));
     outputMeterLevelR.store(peakToDb(peakR));

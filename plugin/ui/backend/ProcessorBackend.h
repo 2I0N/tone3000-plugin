@@ -117,6 +117,22 @@ public:
   void cancelAutoOffset() override;
   juce::var pollAutoOffset() override;
 
+  void startMetronome() override;
+  void stopMetronome() override;
+  bool isMetronomeRunning() override;
+  void setMetronomeTempo(double bpm) override;
+  double getMetronomeTempo() override;
+  bool tapMetronomeTempo() override;
+  void setMetronomeTimeSignature(int numerator, int denominator) override;
+  int getMetronomeTimeSignatureNumerator() override;
+  int getMetronomeTimeSignatureDenominator() override;
+  void setMetronomeCountInBars(int bars) override;
+  int getMetronomeCountInBars() override;
+  void setMetronomeLevel(float level) override;
+  float getMetronomeLevel() override;
+  void setMetronomeSound(int sound) override;
+  int getMetronomeSound() override;
+
   juce::var getVst3PluginList() override;
   void startVst3Scan() override;
   void cancelVst3Scan() override;

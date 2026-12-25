@@ -6,6 +6,7 @@ on:
   push:
     branches:
       - codex/vst3-ui-fixes
+      - feat/metronome-clock
   pull_request:
     branches:
       - feat/windows-vst3-hosting
