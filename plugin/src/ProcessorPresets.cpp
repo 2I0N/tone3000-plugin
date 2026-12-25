@@ -4,8 +4,6 @@
 #include "AppData.h"
 #include "LegacyParamIds.h"
 
-#include <cstring>
-
 #if JUCE_LINUX
 #include <sys/resource.h>
 #include <sys/syscall.h>
@@ -177,10 +175,7 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
         const auto liveData = block->modelCache.find(modelId);
         if (storedData != nullptr &&
             (liveData == block->modelCache.end() ||
-             liveData->second.size() != storedData->getSize() ||
-             (storedData->getSize() > 0 &&
-              std::memcmp(liveData->second.data(), storedData->getData(),
-                          storedData->getSize()) != 0)))
+             liveData->second.size() != storedData->getSize()))
           return false;
       } else if (type == ChainBlockType::VST3) {
         const juce::ValueTree vst3State = blockState.getChildWithName("Vst3State");
@@ -188,10 +183,7 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
         if (storedData == nullptr) {
           if (block->vst3StateData.getSize() != 0)
             return false;
-        } else if (block->vst3StateData.getSize() != storedData->getSize() ||
-                   (storedData->getSize() > 0 &&
-                    std::memcmp(block->vst3StateData.getData(), storedData->getData(),
-                                storedData->getSize()) != 0)) {
+        } else if (block->vst3StateData.getSize() != storedData->getSize()) {
           return false;
         }
       }
