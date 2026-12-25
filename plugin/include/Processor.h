@@ -630,6 +630,8 @@ public:
   int getMetronomeCountInBars() const noexcept { return metronome.getCountInBars(); }
   void setMetronomeLevel(float level) noexcept { metronome.setLevel(level); }
   float getMetronomeLevel() const noexcept { return metronome.getLevel(); }
+  void setMetronomeSound(int sound) noexcept { metronome.setSound(sound); }
+  int getMetronomeSound() const noexcept { return metronome.getSound(); }
   int getMetronomeTimeSignatureNumerator() const noexcept { return metronome.getTimeSignatureNumerator(); }
   int getMetronomeTimeSignatureDenominator() const noexcept { return metronome.getTimeSignatureDenominator(); }
   bool tapMetronomeTempo() noexcept {

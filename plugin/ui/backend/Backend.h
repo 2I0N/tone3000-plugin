@@ -171,6 +171,8 @@ public:
   virtual int getMetronomeCountInBars() { return 0; }
   virtual void setMetronomeLevel(float) {}
   virtual float getMetronomeLevel() { return 1.0f; }
+  virtual void setMetronomeSound(int) {}
+  virtual int getMetronomeSound() { return 0; }
 
   // Native VST3 effect hosting (standalone only).
   virtual juce::var getVst3PluginList() { return juce::Array<juce::var>(); }

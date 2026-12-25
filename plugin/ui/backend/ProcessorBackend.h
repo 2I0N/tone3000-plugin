@@ -130,6 +130,8 @@ public:
   int getMetronomeCountInBars() override;
   void setMetronomeLevel(float level) override;
   float getMetronomeLevel() override;
+  void setMetronomeSound(int sound) override;
+  int getMetronomeSound() override;
 
   juce::var getVst3PluginList() override;
   void startVst3Scan() override;

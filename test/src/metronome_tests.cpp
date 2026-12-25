@@ -133,6 +133,31 @@ TEST(MetronomeClockTest, StopImmediatelySilencesTheClock) {
   EXPECT_FALSE(clock.isRunning());
 }
 
+TEST(MetronomeClockTest, SelectableSoundsProduceDistinctClicks) {
+  std::array<std::vector<float>, MetronomeClock::kNumSounds> rendered;
+  for (int sound = 0; sound < MetronomeClock::kNumSounds; ++sound) {
+    MetronomeClock clock;
+    clock.prepare(48000.0);
+    clock.setSound(sound);
+    clock.start();
+    rendered[static_cast<size_t>(sound)] = render(clock, 512, {512});
+  }
+
+  for (size_t i = 1; i < rendered.size(); ++i) {
+    EXPECT_FALSE(std::equal(rendered[0].begin(), rendered[0].end(),
+                            rendered[i].begin()));
+  }
+}
+
+TEST(MetronomeClockTest, SoundSelectionIsClamped) {
+  MetronomeClock clock;
+  EXPECT_EQ(clock.getSound(), 0);
+  clock.setSound(-10);
+  EXPECT_EQ(clock.getSound(), 0);
+  clock.setSound(99);
+  EXPECT_EQ(clock.getSound(), MetronomeClock::kNumSounds - 1);
+}
+
 TEST(MetronomeClockTest, TapTempoUsesMedianOfRecentIntervals) {
   MetronomeClock clock;
   EXPECT_FALSE(clock.tapTempo(0.0));

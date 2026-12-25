@@ -320,6 +320,8 @@ void ProcessorBackend::setMetronomeCountInBars(int bars) { processor_.setMetrono
 int ProcessorBackend::getMetronomeCountInBars() { return processor_.getMetronomeCountInBars(); }
 void ProcessorBackend::setMetronomeLevel(float level) { processor_.setMetronomeLevel(level); }
 float ProcessorBackend::getMetronomeLevel() { return processor_.getMetronomeLevel(); }
+void ProcessorBackend::setMetronomeSound(int sound) { processor_.setMetronomeSound(sound); }
+int ProcessorBackend::getMetronomeSound() { return processor_.getMetronomeSound(); }
 
 // Native VST3 effect hosting
 juce::var ProcessorBackend::getVst3PluginList() { return processor_.getVst3PluginList(); }

@@ -14,6 +14,7 @@ class MetronomeClock {
 public:
   static constexpr double kMinTempoBpm = 30.0;
   static constexpr double kMaxTempoBpm = 300.0;
+  static constexpr int kNumSounds = 4;
 
   void prepare(double sampleRate) noexcept {
     if (std::isfinite(sampleRate) && sampleRate > 0.0)
@@ -81,6 +82,16 @@ public:
 
   float getLevel() const noexcept {
     return level_.load(std::memory_order_relaxed);
+  }
+
+  // Sound profiles are synthesized in the click oscillator; changing this
+  // setting never allocates, loads samples, or touches the guitar signal path.
+  void setSound(int sound) noexcept {
+    sound_.store(std::clamp(sound, 0, kNumSounds - 1), std::memory_order_relaxed);
+  }
+
+  int getSound() const noexcept {
+    return sound_.load(std::memory_order_relaxed);
   }
 
   // Called on the message thread with a monotonic millisecond timestamp.
@@ -177,10 +188,11 @@ public:
       return;
 
     const float level = level_.load(std::memory_order_relaxed);
+    const int sound = sound_.load(std::memory_order_relaxed);
 
     for (int i = 0; i < numSamples; ++i) {
       if (nextBeat_) {
-        beginBeat(sampleRate, numerator);
+        beginBeat(sampleRate, numerator, sound);
         nextBeat_ = false;
         if (firstBeatAfterStart_) {
           samplesUntilNextBeat_ = samplesPerBeat;
@@ -190,7 +202,16 @@ public:
 
       float click = 0.0f;
       if (clickActive_) {
-        click = clickAmplitude_ * clickEnvelope_ * clickCos_;
+        float waveform = clickCos_;
+        if (clickWaveform_ == 1) {
+          // A short, hollow wooden knock: fundamental plus its second harmonic.
+          waveform = 0.68f * clickCos_ +
+                     0.32f * (2.0f * clickCos_ * clickCos_ - 1.0f);
+        } else if (clickWaveform_ == 2) {
+          // A bright, clipped digital tick with a softly limited edge.
+          waveform = std::tanh(2.2f * clickCos_);
+        }
+        click = clickAmplitude_ * clickEnvelope_ * waveform;
         const float nextCos = clickCos_ * clickCosDelta_ - clickSin_ * clickSinDelta_;
         clickSin_ = clickSin_ * clickCosDelta_ + clickCos_ * clickSinDelta_;
         clickCos_ = nextCos;
@@ -219,7 +240,7 @@ private:
   static constexpr int kStartCommand = 1;
   static constexpr int kStopCommand = 2;
 
-  void beginBeat(double sampleRate, int numerator) noexcept {
+  void beginBeat(double sampleRate, int numerator, int sound) noexcept {
     bool accented = false;
 
     if (countInBeatsRemaining_ > 0) {
@@ -233,15 +254,38 @@ private:
       beatInBar_ = (beatInBar_ + 1) % numerator;
     }
 
-    const double frequency = accented ? 1760.0 : 1320.0;
-    const double phaseStep = 6.28318530717958647692 * frequency / sampleRate;
+    double frequency = accented ? 1760.0 : 1320.0;
+    double decaySeconds = 0.009;
     clickAmplitude_ = accented ? 0.34f : 0.24f;
+    clickWaveform_ = sound;
+
+    switch (sound) {
+      case 1:  // Woodblock
+        frequency = accented ? 1244.5 : 932.3;
+        decaySeconds = 0.014;
+        clickAmplitude_ = accented ? 0.31f : 0.23f;
+        break;
+      case 2:  // Digital
+        frequency = accented ? 2349.3 : 1760.0;
+        decaySeconds = 0.0045;
+        clickAmplitude_ = accented ? 0.27f : 0.20f;
+        break;
+      case 3:  // Soft
+        frequency = accented ? 880.0 : 659.3;
+        decaySeconds = 0.013;
+        clickAmplitude_ = accented ? 0.25f : 0.18f;
+        break;
+      default:  // Classic: preserve the original metronome sound.
+        break;
+    }
+
+    const double phaseStep = 6.28318530717958647692 * frequency / sampleRate;
     clickEnvelope_ = 1.0f;
     clickCos_ = 1.0f;
     clickSin_ = 0.0f;
     clickCosDelta_ = static_cast<float>(std::cos(phaseStep));
     clickSinDelta_ = static_cast<float>(std::sin(phaseStep));
-    clickDecay_ = static_cast<float>(std::exp(-1.0 / (sampleRate * 0.009)));
+    clickDecay_ = static_cast<float>(std::exp(-1.0 / (sampleRate * decaySeconds)));
     clickActive_ = true;
   }
 
@@ -250,6 +294,7 @@ private:
   std::atomic<std::uint32_t> timeSignature_{(4u << 8) | 4u};
   std::atomic<int> countInBars_{0};
   std::atomic<float> level_{1.0f};
+  std::atomic<int> sound_{0};
   std::atomic<int> pendingCommand_{kNoCommand};
   std::atomic<bool> running_{false};
 
@@ -263,6 +308,7 @@ private:
   int countInBeatsRemaining_ = 0;
   double samplesUntilNextBeat_ = 0.0;
   float clickAmplitude_ = 0.0f;
+  int clickWaveform_ = 0;
   float clickEnvelope_ = 0.0f;
   float clickCos_ = 1.0f;
   float clickSin_ = 0.0f;
