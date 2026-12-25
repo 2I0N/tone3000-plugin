@@ -402,12 +402,6 @@ void LooperView::paint(juce::Graphics& g) {
     g.fillEllipse(wave.getRight() - 5.0f, centreY - 5.0f, 10.0f, 10.0f);
   }
 
-  if (recordStopQueued_) {
-    paint::text(g, "FINISHING", {area.getCentreX() - 56, area.getHeight() - 154,
-                                  112, 16},
-                Fonts::sans(10, true), theme::kMuted,
-                juce::Justification::centred);
-  }
 }
 
 void LooperView::resized() {
