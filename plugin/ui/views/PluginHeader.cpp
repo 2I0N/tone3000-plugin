@@ -17,8 +17,8 @@ namespace t3k::ui {
 
 namespace {
 constexpr int kPadX = 24;
-constexpr int kGroupGap = 16;  // compact toolbar spacing leaves room for quick slots
-constexpr int kPairGap = 16;   // tight pairs (undo/redo)
+constexpr int kGroupGap = 8;   // tighter spacing keeps all tools inside the header
+constexpr int kPairGap = 8;   // undo/redo stay visually grouped
 constexpr int kLogoWidth = 160;
 constexpr int kLogoHeight = 24;  // 160 * 32 / 210, rounded like the browser
 }  // namespace
@@ -224,7 +224,7 @@ PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
-      tuner_(custom_icons::kTuningFork, 28, 18),
+      tuner_(custom_icons::kTuningFork, 35, 23),
       metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
@@ -258,6 +258,15 @@ PluginHeader::PluginHeader(Services& services)
   metronomePanel_.onDismiss = [this] { updateMetronomeButton(); };
   metronomePanel_.onRunningChanged = [this](bool) { updateMetronomeButton(); };
   tools_.addAndMakeVisible(metronome_);
+
+  looper_.setTitle("Looper");
+  looper_.setHelpText("Open loop recording, playback and overdub controls.");
+  looper_.setFillWhenActive(true);
+  looper_.onClick = [this] {
+    if (onOpenLooper)
+      onOpenLooper();
+  };
+  tools_.addAndMakeVisible(looper_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
@@ -295,7 +304,7 @@ PluginHeader::PluginHeader(Services& services)
   presetBar_.setExplicitFocusOrder(3);
   tools_.setExplicitFocusOrder(4);
   int order = 1;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &undo_, &redo_, &account_})
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &looper_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
@@ -304,6 +313,7 @@ PluginHeader::PluginHeader(Services& services)
   chainChanged(services_.chain.state());
   setTunerShown(false);
   updateMetronomeButton();
+  setLooperShown(false);
   setSize(design::kWidth, kHeight);
 }
 
@@ -322,6 +332,12 @@ void PluginHeader::sessionChanged() {
   if (url == avatarUrl_ && (url.isNotEmpty() || !session.authenticated())) return;
   avatarUrl_ = url;
   account_.setAvatar(services_.images, url);
+}
+
+void PluginHeader::setLooperShown(bool shown) {
+  looperShown_ = shown;
+  looper_.setActive(shown);
+  looper_.setFillWhenActive(shown);
 }
 
 void PluginHeader::setTunerShown(bool shown) {
@@ -376,6 +392,7 @@ void PluginHeader::resized() {
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
+  x = place(looper_, x) - kGroupGap;
   x = place(metronome_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
   if (closePluginWindows_.isVisible())

@@ -4,6 +4,10 @@
 
 namespace t3k::ui::custom_icons {
 
+// Minimal repeat arrows for the looper toolbar button.
+inline constexpr const char* kLooper =
+    R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m17 2 4 4-4 4"/><path d="M3 11V9a3 3 0 0 1 3-3h15"/><path d="m7 22-4-4 4-4"/><path d="M21 13v2a3 3 0 0 1-3 3H3"/></svg>)svg";
+
 // Metronome silhouette with the pendulum visible through the case.
 inline constexpr const char* kMetronome =
     R"svg(<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="#ffffff" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6l6 17a1.5 1.5 0 0 1-1.42 2H4.42A1.5 1.5 0 0 1 3 20L9 3Z"/><path d="M12 6v10l4-2.5"/><path d="M9 3h6"/></svg>)svg";

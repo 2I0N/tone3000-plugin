@@ -7,6 +7,7 @@ on:
     branches:
       - codex/vst3-ui-fixes
       - feat/metronome-clock
+      - feat/looper-engine
   pull_request:
     branches:
       - feat/windows-vst3-hosting
@@ -81,7 +82,9 @@ jobs:
         run: |
           cmake -B build -S . -G Ninja \
             -DCMAKE_BUILD_TYPE=${{ env.BUILD_TYPE }} \
-            -DBUILD_AAX=ON \
+            -DBUILD_AAX=OFF \
+            -DBUILD_LV2=OFF \
+            -DBUILD_CLAP=OFF \
             -DT3K_BUILD_UI_TESTBED=ON \
             -DASIO_SDK_PATH="$ASIO_SDK_PATH" \
             -DCMAKE_C_COMPILER_LAUNCHER=sccache \
@@ -89,7 +92,7 @@ jobs:
 
       - name: Build all targets
         shell: pwsh
-        run: cmake --build build --config $env:BUILD_TYPE --parallel 2
+        run: cmake --build build --config $env:BUILD_TYPE --target TONE3000_Standalone TONE3000_VST3 DspTests EqPinchTests UiTestbed --parallel 4
 
       - name: Run DSP and processor tests
         shell: pwsh

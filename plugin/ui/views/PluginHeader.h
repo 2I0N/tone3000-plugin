@@ -11,6 +11,7 @@
 #include "core/CustomIcons.h"
 #include "core/Design.h"
 #include "services/Services.h"
+#include "core/CustomIcons.h"
 #include "widgets/IconButton.h"
 #include "widgets/AccessibleGroup.h"
 
@@ -28,7 +29,10 @@ public:
 
   void setTunerShown(bool shown);
   void focusTunerButton() { if (tuner_.isShowing()) tuner_.grabKeyboardFocus(); }
+  void focusLooperButton() { if (looper_.isShowing()) looper_.grabKeyboardFocus(); }
   void focusAccount() { if (account_.isShowing()) account_.grabKeyboardFocus(); }
+  void setLooperShown(bool shown);
+  void refreshMetronomeButton() { updateMetronomeButton(); }
   void refreshQuickSlots();
   bool quickSlotStored(int oneBasedSlot) const;
 
@@ -36,6 +40,7 @@ public:
   std::function<void(bool stereo)> onStereoToggle;
   std::function<void()> onUndo, onRedo, onCloseAllPluginWindows, onOpenSettings, onLogin, onLogout;
   std::function<void(int oneBasedSlot)> onRecallQuickSlot;
+  std::function<void()> onOpenLooper;
 
   void paint(juce::Graphics& g) override;
   void resized() override;
@@ -55,11 +60,13 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
-  IconButton metronome_{custom_icons::kMetronome, 28, 18};
+  IconButton metronome_{custom_icons::kMetronome, 35, 23};
   MetronomePopover metronomePanel_;
-  IconButton closePluginWindows_{Icon::X, 28};
-  IconButton undo_{Icon::Undo2, 28};
-  IconButton redo_{Icon::Redo2, 28};
+  IconButton looper_{custom_icons::kLooper, 35, 23};
+  bool looperShown_ = false;
+  IconButton closePluginWindows_{Icon::X, 34};
+  IconButton undo_{Icon::Undo2, 34};
+  IconButton redo_{Icon::Redo2, 34};
   AccountMenu account_;
   a11y::AccessibleGroup tools_{"Toolbar", true};
   bool tunerShown_ = false;

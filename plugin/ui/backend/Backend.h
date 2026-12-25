@@ -10,6 +10,7 @@
 
 #include <juce_audio_processors/juce_audio_processors.h>
 
+#include <algorithm>
 #include <string>
 #include <vector>
 
@@ -159,8 +160,57 @@ public:
 
   // Independent host-rate metronome. Preview backends default to an idle 120 BPM clock.
   virtual void startMetronome() {}
+  virtual void startLooperTransport() { startMetronome(); }
+  virtual void startMetronomeForLooperRecord() { startMetronome(); }
   virtual void stopMetronome() {}
+  virtual void cancelMetronomeCountIn() {}
   virtual bool isMetronomeRunning() { return false; }
+  virtual bool isMetronomeTransportRunning() { return isMetronomeRunning(); }
+  virtual float getMetronomeBarPhase() { return 0.0f; }
+  virtual int getMetronomeCountInBeatNumber() { return 0; }
+  virtual int getMetronomeCountInBeatsTotal() { return 0; }
+  // Shared-clock looper controls. Preview backends remain inert.
+  virtual void requestLooperRecord() {}
+  // Atomically hand off the looper-record + one-bar count-in request to the
+  // processor's audio thread. Preview backends use the legacy direct calls.
+  virtual void requestLooperRecordWithCountIn() {
+    startMetronomeForLooperRecord();
+    requestLooperRecord();
+  }
+  virtual void requestLooperClear() {}
+  virtual void cancelLooperPendingCommand() {}
+  virtual void requestLooperPlay() {}
+  virtual void requestLooperStop() {}
+  virtual void requestLooperStopImmediately() { requestLooperStop(); }
+  virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
+  virtual void requestLooperStopAtNearestBar() { requestLooperStop(); }
+  virtual void resetLooperTransportBarPhase() {}
+  virtual void requestLooperOverdub() {}
+  virtual void requestLooperBeginOverdub() { requestLooperOverdub(); }
+  virtual void requestLooperEndOverdub() { requestLooperOverdub(); }
+  virtual void requestLooperEndOverdubAtPreviousBar() {
+    requestLooperEndOverdub();
+  }
+  virtual void requestLooperEndOverdubAtNearestBar() {
+    requestLooperEndOverdub();
+  }
+  virtual void setLooperLockTone(bool) {}
+  virtual bool getLooperLockTone() { return false; }
+  virtual bool isLooperLoopToneLocked() { return false; }
+  virtual bool canTrimLooperToPreviousBar() { return false; }
+  virtual int getLooperState() { return 0; }
+  virtual bool hasLooperLoop() { return false; }
+  virtual std::size_t getLooperLoopLengthSamples() { return 0; }
+  virtual std::size_t getLooperDisplayLengthSamples() { return getLooperLoopLengthSamples(); }
+  virtual float getLooperPlayheadNormalised() { return 0.0f; }
+  virtual void copyLooperWaveform(float* output, int numPoints) {
+    if (output != nullptr)
+      std::fill(output, output + std::max(0, numPoints), 0.0f);
+  }
+  virtual bool isLooperCapacityReached() { return false; }
+  virtual float getLooperFeedback() { return 1.0f; }
+  virtual void setLooperFeedback(float) {}
+  virtual double getLooperSampleRate() { return 48000.0; }
   virtual void setMetronomeTempo(double) {}
   virtual double getMetronomeTempo() { return 120.0; }
   virtual bool tapMetronomeTempo() { return false; }

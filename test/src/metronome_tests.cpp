@@ -278,3 +278,187 @@ TEST(MetronomeClockTest, TempoAndTimeSignatureInputsAreClamped) {
   EXPECT_EQ(clock.getTimeSignatureNumerator(), 1);
   EXPECT_EQ(clock.getTimeSignatureDenominator(), 8);
 }
+
+TEST(MetronomeClockTest, ExportsBeatEventsAtExactHostSampleOffsets) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      24001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 2);
+  EXPECT_EQ(events[0].sampleOffset, 0);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_EQ(events[1].sampleOffset, 24000);
+  EXPECT_FALSE(events[1].isDownbeat);
+  EXPECT_FALSE(events[1].isCountIn);
+}
+
+TEST(MetronomeClockTest, ExportedEventsDistinguishCountInFromMainDownbeat) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(2, 4);
+  clock.setCountInBars(1);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 3);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_TRUE(events[0].isCountIn);
+  EXPECT_FALSE(events[1].isDownbeat);
+  EXPECT_TRUE(events[1].isCountIn);
+  EXPECT_TRUE(events[2].isDownbeat);
+  EXPECT_FALSE(events[2].isCountIn);
+  EXPECT_EQ(events[2].sampleOffset, 48000);
+}
+
+TEST(MetronomeClockTest, LooperRecordStartCanUseOneShotCountInWithoutChangingPreference) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(1, 4);
+  clock.startWithCountInBars(1);
+
+  std::array<MetronomeClock::BeatEvent, 2> events{};
+  const int count = clock.collectBeatEvents(
+      24001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 2);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_TRUE(events[0].isCountIn);
+  EXPECT_TRUE(events[1].isDownbeat);
+  EXPECT_FALSE(events[1].isCountIn);
+  EXPECT_EQ(events[0].sampleOffset, 0);
+  EXPECT_EQ(events[1].sampleOffset, 24000);
+  EXPECT_EQ(clock.getCountInBars(), 0);
+}
+
+TEST(MetronomeClockTest, PublishesSampleAccurateCountInBeatProgress) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.startWithCountInBars(1);
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 3);
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 4);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 3);
+
+  clock.stop();
+  clock.collectBeatEvents(1, events.data(), static_cast<int>(events.size()));
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 0);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 0);
+}
+
+
+TEST(MetronomeClockTest, LooperCountInOnRunningTransportWaitsForNextFullBar) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 8> events{};
+  const int initialCount = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(initialCount, 3);
+
+  // Requested halfway through the current bar: the next bar starts the
+  // count-in, and recording can only start after that complete bar.
+  clock.startWithCountInBars(1);
+  const int boundaryCount = clock.collectBeatEvents(
+      48000, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(boundaryCount, 2);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_TRUE(events[1].isDownbeat);
+  EXPECT_TRUE(events[1].isCountIn);
+  EXPECT_EQ(events[1].sampleOffset, 47999);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 1);
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 4);
+}
+
+TEST(MetronomeClockTest, MutingClickLeavesTransportAndBeatEventsRunning) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.start();
+  clock.muteClicks();
+
+  EXPECT_FALSE(clock.isRunning());
+  EXPECT_TRUE(clock.isTransportRunning());
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      1, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(count, 1);
+  EXPECT_TRUE(events[0].isDownbeat);
+
+  std::array<float, 1> output{{0.0f}};
+  clock.renderClicks(output.data(), nullptr, 1, events.data(), count, true);
+  EXPECT_FLOAT_EQ(output[0], 0.0f);
+}
+
+TEST(MetronomeClockTest, PublishesNormalisedPositionWithinTheCurrentBar) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  clock.collectBeatEvents(24000, events.data(), static_cast<int>(events.size()));
+  EXPECT_NEAR(clock.getBarPhase(), 0.25f, 0.0001f);
+}
+
+TEST(MetronomeClockTest, ResetBarPhaseEmitsADownbeatAtTheNextBlockStart) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  clock.collectBeatEvents(12000, events.data(), static_cast<int>(events.size()));
+  EXPECT_NEAR(clock.getBarPhase(), 0.125f, 0.0001f);
+
+  clock.resetBarPhase();
+  const int count = clock.collectBeatEvents(
+      64, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 1);
+  EXPECT_EQ(events[0].sampleOffset, 0);
+  EXPECT_TRUE(events[0].isDownbeat);
+  EXPECT_FALSE(events[0].isCountIn);
+  EXPECT_LT(clock.getBarPhase(), 0.001f);
+}
+
+
+TEST(MetronomeClockTest, SilentTransportStartDoesNotEnableTheClick) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.startTransport();
+
+  EXPECT_TRUE(clock.isTransportRunning());
+  EXPECT_FALSE(clock.isRunning());
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      1, events.data(), static_cast<int>(events.size()));
+  ASSERT_EQ(count, 1);
+  EXPECT_TRUE(events[0].isDownbeat);
+
+  std::array<float, 1> output{{0.0f}};
+  clock.renderClicks(output.data(), nullptr, 1, events.data(), count, true);
+  EXPECT_FLOAT_EQ(output[0], 0.0f);
+}

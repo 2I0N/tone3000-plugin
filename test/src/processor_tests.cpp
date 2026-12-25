@@ -409,6 +409,181 @@ TEST(ProcessorTest, IgnoresGarbageLegacyAndNewerSchemaState) {
   EXPECT_NEAR(inputLevel(), 0.7f, 1e-5f) << "state from a newer schema must be ignored";
 }
 
+TEST(ProcessorTest, LooperUsesSharedMetronomeDownbeatsAtExactSamples) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // A 1/4 bar makes each quarter-note event a bar downbeat.
+  // At 300 BPM and 48 kHz, the next downbeat is exactly 9600 samples away.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  buffer.clear();
+  proc.processBlock(buffer, midi);
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+
+  proc.requestLooperStop();
+  for (int block = 0; block < 24 &&
+                       proc.getLooperState() != LooperEngine::State::Stopped;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_TRUE(proc.hasLooperLoop());
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+}
+
+TEST(ProcessorTest, LooperPreviousBarTrimKeepsMetronomeAndPlaybackInPhase) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // A 1/4 signature at 300 BPM makes each bar exactly 9,600 samples.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 19; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+
+  // We are 128 samples into the second bar. Trimming to the first complete
+  // bar must put the metronome and the new playback head at the same phase.
+  proc.requestLooperStopAtNearestBar();
+  buffer.clear();
+  proc.processBlock(buffer, midi);
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+
+  // Playback is explicitly restarted at the next shared bar downbeat. The
+  // new playhead and metronome phase should then advance together.
+  proc.requestLooperPlay();
+  for (int block = 0; block < 24 &&
+                       proc.getLooperState() != LooperEngine::State::Playing;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Playing);
+  EXPECT_NEAR(proc.getLooperPlayheadNormalised(), proc.getMetronomeBarPhase(),
+              1.0e-4f);
+}
+
+TEST(ProcessorTest, LooperStopPrefersPreviousBoundaryUntilFinal20Percent) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // 1/4 at 300 BPM gives a 9,600-sample bar. After 29 blocks (14,848
+  // samples), the transport is 5,248 samples into bar two: past halfway,
+  // but still inside the 80% snap-back window.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 29; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+  EXPECT_GT(proc.getMetronomeBarPhase(), 0.5f);
+  EXPECT_LT(proc.getMetronomeBarPhase(), LooperEngine::kSnapBackPhaseLimit);
+
+  proc.requestLooperStopAtNearestBar();
+  for (int block = 0; block < 10 &&
+                       proc.getLooperState() != LooperEngine::State::Stopped;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 9600u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+}
+
+TEST(ProcessorTest, LooperStopKeepsFollowingBoundaryInFinal20Percent) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  // At 300 BPM and 1/4, after 53 blocks the transport is about 82.7%
+  // through bar three. The forward window should preserve that bar.
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 4);
+  proc.requestLooperRecord();
+  proc.startMetronome();
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < 53; ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  ASSERT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  ASSERT_TRUE(proc.canTrimLooperToPreviousBar());
+  EXPECT_GT(proc.getMetronomeBarPhase(), LooperEngine::kSnapBackPhaseLimit);
+
+  proc.requestLooperStopAtNearestBar();
+  for (int block = 0; block < 10 &&
+                       proc.getLooperState() != LooperEngine::State::Stopped;
+       ++block) {
+    buffer.clear();
+    proc.processBlock(buffer, midi);
+  }
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Stopped);
+  EXPECT_EQ(proc.getLooperLoopLengthSamples(), 28800u);
+  EXPECT_FLOAT_EQ(proc.getLooperPlayheadNormalised(), 0.0f);
+}
+
+TEST(ProcessorTest, TunerMuteHardClearsTheGuitarOutput) {
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+  proc.setTunerEnabled(true);
+  proc.setTunerMuted(true);
+
+  juce::AudioBuffer<float> buffer(2, 512);
+  juce::MidiBuffer midi;
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+      buffer.setSample(channel, sample, 0.25f);
+  }
+
+  proc.processBlock(buffer, midi);
+
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel) {
+    for (int sample = 0; sample < buffer.getNumSamples(); ++sample)
+      EXPECT_FLOAT_EQ(buffer.getSample(channel, sample), 0.0f)
+          << "tuner mute must not leak signal at channel " << channel
+          << ", sample " << sample;
+  }
+}
+
 TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
   // No IRs loaded → the report must still cover the 5 Hz DC blocker decay
   // (2 s), so hosts don't truncate render tails.
@@ -417,3 +592,28 @@ TEST(ProcessorTest, TailReportCoversDcBlockerWithEmptyChain) {
 }
 
 }  // namespace
+
+
+TEST(ProcessorTest, LooperRecordAndCountInAreCommittedTogetherOnAudioThread) {
+  TONE3000Processor proc;
+  constexpr int blockSize = 8192;
+  proc.setPlayConfigDetails(2, 2, kFs, blockSize);
+  proc.setMetronomeTempo(300.0);
+  proc.setMetronomeTimeSignature(1, 16);
+  proc.prepareToPlay(kFs, blockSize);
+
+  proc.requestLooperRecordWithCountIn();
+
+  juce::AudioBuffer<float> buffer(2, blockSize);
+  juce::MidiBuffer midi;
+  for (int channel = 0; channel < buffer.getNumChannels(); ++channel)
+    juce::FloatVectorOperations::fill(buffer.getWritePointer(channel), 0.2f,
+                                      blockSize);
+
+  proc.processBlock(buffer, midi);
+
+  EXPECT_EQ(proc.getLooperState(), LooperEngine::State::Recording);
+  EXPECT_GT(proc.getLooperDisplayLengthSamples(), 0u);
+  EXPECT_LT(proc.getLooperDisplayLengthSamples(),
+            static_cast<std::size_t>(blockSize));
+}

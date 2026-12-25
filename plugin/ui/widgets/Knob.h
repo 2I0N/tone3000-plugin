@@ -6,9 +6,10 @@
 // - Drag vertically to adjust; hold Shift for 8x finer control (mid-drag too).
 // - The label swaps to a live value readout while dragging (debounced so a
 //   quick tap never flashes it) and lingers briefly after release.
-// - Double-click opens inline text entry in real units (Enter commits,
+// - Double-click resets to the declared default value.
+// - Ctrl-click opens inline text entry in real units (Enter commits,
 //   Escape cancels, blur commits).
-// - Alt/Option-click resets to the default value (when one is declared).
+// - Alt/Option-click remains an alternate reset gesture.
 // - Scroll wheel over the face adjusts it; a forward turn raises the value
 //   (natural scrolling or not), one click moves what one arrow key moves,
 //   Shift for 8x finer; a detented knob steps one detent per click. Inertial
@@ -59,7 +60,7 @@ public:
     Variant variant = Variant::full;
     float min = 0.0f, max = 1.0f;
     const KnobScale* scale = &scales::percent();
-    // Normalised default; enables Alt/Option-click (touch: double tap) reset.
+    // Normalised default; enables double-click / Alt-click (touch: double tap) reset.
     std::optional<float> defaultValue;
     // Detented travel: every emitted value snaps to one of `steps` evenly
     // spaced positions across min..max (whole semitones, a 3-way choice),

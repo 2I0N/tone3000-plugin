@@ -931,6 +931,7 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   hostSampleRate = sampleRate;
   maxBlockSize = samplesPerBlock;
   metronome.prepare(sampleRate);
+  looper.prepare(sampleRate);
 
   tuner.prepare(sampleRate);
 
@@ -2182,6 +2183,54 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     pitchShift.process(buffer);
   }
 
+  // Commit a new recording and its one-bar count-in together on the audio
+  // thread before collecting beat events. This closes the race where the
+  // count-in could finish between two separate UI-thread requests.
+  if (pendingLooperRecordWithCountIn.exchange(false,
+                                               std::memory_order_acq_rel)) {
+    metronome.startWithCountInBars(1);
+    looper.requestRecord();
+  }
+
+  // Resolve user stop requests against the exact transport phase at this
+  // audio-callback boundary. Prefer snapping back for the first 80% of a bar;
+  // the final 20% remains a forward window for stops that happen slightly early.
+  const int nearestBarCommand =
+      pendingLooperNearestBarCommand.exchange(0, std::memory_order_acq_rel);
+  if (nearestBarCommand != 0) {
+    const float barPhase = metronome.getBarPhase();
+    if (nearestBarCommand == 1) {
+      if (LooperEngine::shouldSnapBackToPreviousBar(
+              barPhase, looper.canTrimToPreviousBar())) {
+        metronome.resetBarPhase();
+        looper.requestStopAtPreviousBar();
+      } else {
+        looper.requestStop();
+      }
+    } else if (nearestBarCommand == 2) {
+      if (LooperEngine::shouldSnapBackToPreviousBar(barPhase, true)) {
+        metronome.resetBarPhase();
+        looper.requestEndOverdubAtPreviousBar();
+      } else {
+        looper.requestEndOverdub();
+      }
+    }
+  }
+
+  // Collect transport events once. Dry loops run before the chain; printed
+  // loops run after it so a stored rhythm tone remains fixed when the live
+  // guitar switches to a lead rig.
+  std::array<MetronomeClock::BeatEvent, 512> transportBeatEvents{};
+  const int transportBeatEventCount = metronome.collectBeatEvents(
+      numSamples, transportBeatEvents.data(),
+      static_cast<int>(transportBeatEvents.size()));
+  const bool looperAfterChain = looper.shouldProcessAfterChain();
+  if (!looperAfterChain) {
+    looper.process(buffer.getWritePointer(0),
+                   numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                   numSamples, transportBeatEvents.data(), transportBeatEventCount);
+  }
+
   // #########################
   // Auto-align probe injection (see AutoOffset.h): while a measurement is
   // running, both chains eat the pre-generated sweep instead of the
@@ -2386,9 +2435,11 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // moves glide instead of stepping once per block. Per-channel output
   // meters are refreshed after the independent metronome mix.
   // ###########
+  const bool tunerMuteForBlock = tunerMuteActive();
   {
-    // The tuner mute rides the same glide: only honoured while the tuner is open.
-    outputGainSmoother.setTargetValue(tunerMuteActive() ? 0.0f : mainStageGain(cacheOutputLevel));
+    // Keep the 20ms gain ramp for clean transitions, with a hard zero applied
+    // below so no guitar signal leaks through while the mute is active.
+    outputGainSmoother.setTargetValue(tunerMuteForBlock ? 0.0f : mainStageGain(cacheOutputLevel));
 
     auto* l = buffer.getWritePointer(0);
     auto* r = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
@@ -2400,13 +2451,36 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     }
   }
 
+  // Printed-tone loops capture and play after the chain and Output Level,
+  // but before metronome clicks so the click is never baked into the loop.
+  if (looperAfterChain) {
+    looper.processPostChain(buffer.getWritePointer(0),
+                            numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                            numSamples, transportBeatEvents.data(),
+                            transportBeatEventCount);
+  }
+
+  // The tuner button promises an actual mute, not just a -20ms fade toward
+  // silence. Clear the complete guitar / looper bus here; metronome clicks
+  // are mixed below and intentionally remain available.
+  if (tunerMuteForBlock)
+    buffer.clear();
+
+  // A muted metronome can keep driving a live loop. Once that loop is stopped
+  // and no command is queued, release the silent transport automatically.
+  if (!metronome.isRunning() && metronome.isTransportRunning() &&
+      !looper.needsTransport())
+    metronome.stop();
+
   // Inject after the guitar's Output Level so that the dedicated metronome
   // control is independent of the guitar volume. Keep the metronome running
   // through Auto Align's silent window, but do not leak clicks into that mute.
-  metronome.process(buffer.getWritePointer(0),
-                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
-                    numSamples, metronomeWasIdleBeforeOutputMute &&
-                                   autoOffset.state() == AutoOffset::State::Idle);
+  metronome.renderClicks(buffer.getWritePointer(0),
+                         numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                         numSamples, transportBeatEvents.data(),
+                         transportBeatEventCount,
+                         metronomeWasIdleBeforeOutputMute &&
+                             autoOffset.state() == AutoOffset::State::Idle);
 
   // The output meters include the final metronome mix.
   {

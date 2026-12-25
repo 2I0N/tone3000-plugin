@@ -185,7 +185,22 @@ float Knob::effectiveValue(float raw, bool fine) const {
 // Mouse
 void Knob::mouseDown(const juce::MouseEvent& e) {
   const bool touch = e.source.isTouch();
-  if (isSecondaryPress(e)) {  // right-click / Ctrl-click belongs to the group
+  const bool hitKnob = faceBounds().contains(e.getPosition()) ||
+                       labelBounds().contains(e.getPosition());
+
+  // Ctrl+left-click is the explicit type-in gesture on Windows as well as
+  // macOS. Handle it before isSecondaryPress(), which treats Ctrl-click as
+  // a context press on macOS.
+  if (!touch && e.mods.isLeftButtonDown() && e.mods.isCtrlDown() && hitKnob) {
+    if (wheelActive_) {
+      wheelTimer_.cancel();
+      endWheelBurst();
+    }
+    openEditor();
+    return;
+  }
+
+  if (isSecondaryPress(e)) {  // right-click belongs to the surrounding group
     forwardSecondaryPress(*this, e);
     return;
   }
@@ -265,10 +280,11 @@ void Knob::mouseUp(const juce::MouseEvent& e) {
 }
 
 void Knob::mouseDoubleClick(const juce::MouseEvent& e) {
-  // A touch double tap resets (see mouseDown); it must not also open the editor.
+  // Touch double taps are handled in mouseDown. Desktop double-click resets.
   if (e.source.isTouch() || !faceBounds().contains(e.getPosition())) return;
   endDrag();
-  openEditor();
+  if (!resetToDefault())
+    openEditor();  // controls without a declared default still offer type-in
 }
 
 // Wheel

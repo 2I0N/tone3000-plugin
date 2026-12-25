@@ -33,6 +33,7 @@
 #include "PresetManager.h"
 #include "TunerDetector.h"
 #include "MetronomeClock.h"
+#include "LooperEngine.h"
 #include "Vst3Host.h"
 
 class TONE3000Processor;
@@ -612,15 +613,32 @@ public:
     tuner.setEnabled(enabled);
     if (!enabled) tunerMuted.store(false);
   }
-  // Silences the output (faded) while the tuner screen is open; no effect otherwise.
+  // Hard-mutes the processed guitar / looper output while the tuner is open.
+  // The independent metronome click remains audible.
   void setTunerMuted(bool muted) { tunerMuted.store(muted); }
   juce::var getTunerReading() { return tuner.getReading(); }
 
   // Independent host-rate metronome. The click is mixed after the guitar
   // chain, so it never passes through NAM, IR or hosted VST3 effects.
   void startMetronome() noexcept { metronome.start(); }
-  void stopMetronome() noexcept { metronome.stop(); }
+  void startLooperTransport() noexcept { metronome.startTransport(); }
+  void startMetronomeForLooperRecord() noexcept { metronome.startWithCountInBars(1); }
+  void stopMetronome() noexcept {
+    if (looper.needsTransport())
+      metronome.muteClicks();
+    else
+      metronome.stop();
+  }
+  void cancelMetronomeCountIn() noexcept { metronome.cancelScheduledCountIn(); }
   bool isMetronomeRunning() const noexcept { return metronome.isRunning(); }
+  bool isMetronomeTransportRunning() const noexcept { return metronome.isTransportRunning(); }
+  float getMetronomeBarPhase() const noexcept { return metronome.getBarPhase(); }
+  int getMetronomeCountInBeatNumber() const noexcept {
+    return metronome.getCountInBeatNumber();
+  }
+  int getMetronomeCountInBeatsTotal() const noexcept {
+    return metronome.getCountInBeatsTotal();
+  }
   void setMetronomeTempo(double bpm) noexcept { metronome.setTempo(bpm); }
   double getMetronomeTempo() const noexcept { return metronome.getTempo(); }
   void setMetronomeTimeSignature(int numerator, int denominator) noexcept {
@@ -637,6 +655,65 @@ public:
   bool tapMetronomeTempo() noexcept {
     return metronome.tapTempo(juce::Time::getMillisecondCounterHiRes());
   }
+
+  // Quantized looper controls. Commands are committed by the shared
+  // metronome transport on the next non-count-in bar downbeat.
+  void requestLooperRecord() noexcept { looper.requestRecord(); }
+  void requestLooperClear() noexcept { looper.requestClear(); }
+  void requestLooperRecordWithCountIn() noexcept {
+    // Defer both operations to the same processBlock boundary. This prevents
+    // a short count-in from elapsing between two message-thread calls.
+    pendingLooperRecordWithCountIn.store(true, std::memory_order_release);
+  }
+  void cancelLooperPendingCommand() noexcept {
+    pendingLooperRecordWithCountIn.store(false, std::memory_order_release);
+    looper.cancelPendingCommand();
+  }
+  void requestLooperPlay() noexcept { looper.requestPlay(); }
+  void requestLooperStop() noexcept { looper.requestStop(); }
+  void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
+  void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
+  // Resolve the nearest boundary from the transport phase on the audio thread,
+  // not from a possibly stale UI-thread phase snapshot.
+  void requestLooperStopAtNearestBar() noexcept {
+    pendingLooperNearestBarCommand.store(1, std::memory_order_release);
+  }
+  void requestLooperEndOverdubAtNearestBar() noexcept {
+    pendingLooperNearestBarCommand.store(2, std::memory_order_release);
+  }
+  void resetLooperTransportBarPhase() noexcept { metronome.resetBarPhase(); }
+  void requestLooperOverdub() noexcept { looper.requestOverdub(); }
+  void requestLooperBeginOverdub() noexcept { looper.requestBeginOverdub(); }
+  void requestLooperEndOverdub() noexcept { looper.requestEndOverdub(); }
+  void requestLooperEndOverdubAtPreviousBar() noexcept {
+    looper.requestEndOverdubAtPreviousBar();
+  }
+  void setLooperLockTone(bool enabled) noexcept { looper.setLockTone(enabled); }
+  bool getLooperLockTone() const noexcept { return looper.getLockTone(); }
+  bool isLooperLoopToneLocked() const noexcept { return looper.isLoopToneLocked(); }
+  bool canTrimLooperToPreviousBar() const noexcept {
+    return looper.canTrimToPreviousBar();
+  }
+  void setLooperFeedback(float feedback) noexcept { looper.setFeedback(feedback); }
+  LooperEngine::State getLooperState() const noexcept { return looper.getState(); }
+  bool hasLooperLoop() const noexcept { return looper.hasLoop(); }
+  std::size_t getLooperLoopLengthSamples() const noexcept {
+    return looper.getLoopLengthSamples();
+  }
+  std::size_t getLooperDisplayLengthSamples() const noexcept {
+    return looper.getDisplayLengthSamples();
+  }
+  float getLooperPlayheadNormalised() const noexcept {
+    return looper.getPlayheadNormalised();
+  }
+  void copyLooperWaveform(float* output, int numPoints) const noexcept {
+    looper.copyWaveform(output, numPoints);
+  }
+  bool isLooperCapacityReached() const noexcept {
+    return looper.wasCapacityReached();
+  }
+  float getLooperFeedback() const noexcept { return looper.getFeedback(); }
+  double getLooperSampleRate() const noexcept { return getSampleRate(); }
 
   // Auto balance: one-shot chain energy match.
   // startAutoBalance() arms a "listening" measurement: the audio thread
@@ -1383,9 +1460,9 @@ private:
   // of stepping once per block. Audio thread only.
   juce::SmoothedValue<float> outputGainSmoother;
 
-  // Tuner mute: UI-set flag, faded through outputGainSmoother in the output
-  // stage. Only honoured while the tuner is enabled (setTunerEnabled(false)
-  // clears it).
+  // Tuner mute: UI-set flag. outputGainSmoother provides the release ramp;
+  // processBlock hard-clears the guitar / looper bus while muted. The
+  // independent metronome click is mixed afterward and remains audible.
   std::atomic<bool> tunerMuted{false};
   bool tunerMuteActive() const { return tunerMuted.load() && tuner.isEnabled(); }
 
@@ -1776,6 +1853,10 @@ private:
   // Tuner pitch detection (fed from processBlock when enabled)
   TunerDetector tuner;
   MetronomeClock metronome;
+  LooperEngine looper;
+  // 0 = none, 1 = finish recording at the nearest bar, 2 = finish overdub.
+  std::atomic<int> pendingLooperNearestBarCommand{0};
+  std::atomic<bool> pendingLooperRecordWithCountIn{false};
 
   // Auto balance measurement state.
   // Lock-free audio↔message thread handshake. The audio thread only touches
