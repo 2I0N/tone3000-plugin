@@ -89,6 +89,11 @@ public:
   // The host calls process() before the guitar chain for ordinary dry loops,
   // and processPostChain() after the chain for printed-tone loops.
   bool shouldProcessAfterChain() const noexcept {
+    const auto state = getState();
+    if (state == State::Recording || state == State::Playing ||
+        state == State::Overdubbing)
+      return loopToneLocked_;
+
     const int pending = pendingCommand_.load(std::memory_order_acquire);
     if (pending == kRecordCommand)
       return lockToneEnabled_.load(std::memory_order_acquire);
