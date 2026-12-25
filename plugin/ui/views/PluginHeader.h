@@ -60,9 +60,9 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
-  IconButton metronome_{custom_icons::kMetronome, 34, 22};
+  IconButton metronome_{custom_icons::kMetronome, 35, 23};
   MetronomePopover metronomePanel_;
-  IconButton looper_{custom_icons::kLooper, 34, 22};
+  IconButton looper_{custom_icons::kLooper, 35, 23};
   bool looperShown_ = false;
   IconButton closePluginWindows_{Icon::X, 34};
   IconButton undo_{Icon::Undo2, 34};

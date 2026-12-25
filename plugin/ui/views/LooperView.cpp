@@ -47,13 +47,19 @@ LooperView::LooperView(Backend& backend)
 
   record_.setMetrics({24, 12, 15.0f, 8});
   record_.setTitle("Record or stop recording");
-  record_.setHelpText("Record a loop or finish the current take.");
+  record_.setHelpText("Record or finish a take. Press R to record.");
   record_.onClick = [this] { handleRecordAction(); };
 
   playStop_.setMetrics(kCompactPill);
   playStop_.setTitle("Play or stop the loop");
-  playStop_.setHelpText("Start playback or stop it immediately.");
+  playStop_.setHelpText(
+      "Start or stop playback. If the metronome is already running, playback starts at the next bar. Press Space.");
   playStop_.onClick = [this] { togglePlayback(); };
+
+  clear_.setMetrics(kCompactPill);
+  clear_.setTitle("Clear the recorded loop");
+  clear_.setHelpText("Click once to arm, then click again within 3 seconds to clear the stopped loop.");
+  clear_.onClick = [this] { handleClearAction(); };
 
   overdub_.setMetrics(kCompactPill);
   overdub_.setTitle("Toggle overdubbing");
@@ -101,6 +107,7 @@ LooperView::LooperView(Backend& backend)
   addAndMakeVisible(close_);
   addAndMakeVisible(record_);
   addAndMakeVisible(playStop_);
+  addAndMakeVisible(clear_);
   addAndMakeVisible(overdub_);
   addAndMakeVisible(click_);
   addAndMakeVisible(lockToneOff_);
@@ -176,6 +183,25 @@ void LooperView::cancelQueuedRecording() {
   repaint();
 }
 
+void LooperView::handleClearAction() {
+  if (backend_.getLooperState() != kStopped || !backend_.hasLooperLoop() ||
+      clearCommandQueued_)
+    return;
+
+  const double now = juce::Time::getMillisecondCounterHiRes();
+  if (!clearConfirmPending_ || now > clearConfirmDeadlineMs_) {
+    clearConfirmPending_ = true;
+    clearConfirmDeadlineMs_ = now + 3000.0;
+  } else {
+    backend_.requestLooperClear();
+    clearConfirmPending_ = false;
+    clearCommandQueued_ = true;
+  }
+
+  updateTransportControls();
+  repaint();
+}
+
 void LooperView::togglePlayback() {
   if (!backend_.hasLooperLoop())
     return;
@@ -183,11 +209,15 @@ void LooperView::togglePlayback() {
   const int state = backend_.getLooperState();
   const bool playing = state == kPlaying || state == kOverdubbing;
   if (playing) {
+    playQueued_ = false;
     // Listening should stop on the button press, not at another bar line.
     backend_.requestLooperStopImmediately();
   } else {
-    if (!backend_.isMetronomeTransportRunning())
+    const bool transportAlreadyRunning = backend_.isMetronomeTransportRunning();
+    if (!transportAlreadyRunning)
       backend_.startLooperTransport();
+    // A running transport applies the play command at its next downbeat.
+    playQueued_ = transportAlreadyRunning;
     backend_.requestLooperPlay();
   }
 
@@ -289,6 +319,15 @@ juce::Rectangle<int> LooperView::waveformBounds() const {
 void LooperView::refresh() {
   const int state = backend_.getLooperState();
   const auto length = backend_.getLooperDisplayLengthSamples();
+  const double now = juce::Time::getMillisecondCounterHiRes();
+
+  if (clearConfirmPending_ &&
+      (state != kStopped || now > clearConfirmDeadlineMs_))
+    clearConfirmPending_ = false;
+  if (clearCommandQueued_ && !backend_.hasLooperLoop())
+    clearCommandQueued_ = false;
+  if (playQueued_ && (state == kPlaying || state == kEmpty))
+    playQueued_ = false;
 
   if (state == kRecording) {
     recordQueued_ = false;
@@ -347,10 +386,17 @@ void LooperView::updateTransportControls() {
   else
     record_.setLabel("RECORD");
 
-  playStop_.setLabel(playing ? "STOP" : "PLAY");
+  playStop_.setLabel(playQueued_ ? "WAIT..." : playing ? "STOP" : "PLAY");
   playStop_.setEnabled(backend_.hasLooperLoop() && state != kRecording &&
                        !recordQueued_ && !recordStopQueued_ &&
-                       !overdubCommandQueued_);
+                       !overdubCommandQueued_ && !playQueued_);
+
+  clear_.setLabel(clearCommandQueued_ ? "CLEARING"
+                   : clearConfirmPending_ ? "CONFIRM" : "CLEAR");
+  clear_.setEnabled(backend_.hasLooperLoop() && state == kStopped &&
+                    !recordQueued_ && !recordStopQueued_ &&
+                    !overdubCommandQueued_ && !playQueued_ &&
+                    !clearCommandQueued_);
 
   overdub_.setEnabled(state == kPlaying && !recordQueued_ &&
                       !recordStopQueued_ && !overdubCommandQueued_);
@@ -393,8 +439,10 @@ void LooperView::paint(juce::Graphics& g) {
 
   paint::text(g, "LOOPER", {32, 24, 180, 18}, Fonts::sans(11, true),
               theme::kGray);
-  paint::text(g, recordQueued_ ? "COUNT-IN" : stateName(state),
-              {32, 48, 280, 34}, Fonts::sans(22, true), theme::kWhite);
+  paint::text(g, recordQueued_ ? "COUNT-IN"
+                    : playQueued_ ? "WAITING FOR BAR"
+                                  : stateName(state),
+              {32, 48, 300, 34}, Fonts::sans(22, true), theme::kWhite);
 
   const auto wave = waveformBounds().toFloat();
   if (recordQueued_) {
@@ -469,14 +517,15 @@ void LooperView::resized() {
 
   constexpr int playWidth = 108;
   constexpr int recordWidth = 196;
+  constexpr int clearWidth = 84;
   constexpr int overdubWidth = 108;
   constexpr int clickWidth = 100;
   constexpr int lockWidth = 112;
   constexpr int feedbackWidth = 88;
   constexpr int gap = 14;
   constexpr int groupGap = 22;
-  const int controlsWidth = playWidth + recordWidth + overdubWidth +
-      clickWidth + lockWidth + feedbackWidth + 4 * gap + groupGap;
+  const int controlsWidth = playWidth + recordWidth + clearWidth + overdubWidth +
+      clickWidth + lockWidth + feedbackWidth + 5 * gap + groupGap;
   int x = (area.getWidth() - controlsWidth) / 2;
   const int controlCentreY = area.getBottom() - 48;
   const int buttonY = controlCentreY - 22;
@@ -485,6 +534,8 @@ void LooperView::resized() {
   x += playWidth + gap;
   record_.setBounds(x, buttonY - 2, recordWidth, 48);
   x += recordWidth + gap;
+  clear_.setBounds(x, buttonY, clearWidth, 44);
+  x += clearWidth + gap;
   overdub_.setBounds(x, buttonY, overdubWidth, 44);
   x += overdubWidth + groupGap;
   click_.setBounds(x, buttonY, clickWidth, 44);
@@ -509,6 +560,13 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
     return false;
 
   const int code = key.getKeyCode();
+  if (code == juce::KeyPress::spaceKey) {
+    if (!spaceKeyDown_) {
+      spaceKeyDown_ = true;
+      togglePlayback();
+    }
+    return true;
+  }
   if (code == 'r' || code == 'R') {
     handleRecordAction();
     return true;
@@ -522,6 +580,13 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
     return true;
   }
   return false;
+}
+
+void LooperView::keyStateChanged(bool) {
+  // JUCE can repeat keyPressed while Space is held. Only toggle once per
+  // physical press; the release notification rearms the shortcut.
+  if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+    spaceKeyDown_ = false;
 }
 
 }  // namespace t3k::ui

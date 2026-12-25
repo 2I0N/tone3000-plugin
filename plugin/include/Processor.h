@@ -659,6 +659,7 @@ public:
   // Quantized looper controls. Commands are committed by the shared
   // metronome transport on the next non-count-in bar downbeat.
   void requestLooperRecord() noexcept { looper.requestRecord(); }
+  void requestLooperClear() noexcept { looper.requestClear(); }
   void cancelLooperPendingCommand() noexcept { looper.cancelPendingCommand(); }
   void requestLooperPlay() noexcept { looper.requestPlay(); }
   void requestLooperStop() noexcept { looper.requestStop(); }

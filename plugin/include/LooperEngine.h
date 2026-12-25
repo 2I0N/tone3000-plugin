@@ -125,6 +125,12 @@ public:
     pendingCommand_.store(kPlayCommand, std::memory_order_release);
   }
 
+  // Clear a completed loop on the audio thread at the next callback boundary.
+  // The sample buffers remain allocated; a future recording overwrites them.
+  void requestClear() noexcept {
+    pendingCommand_.store(kClearCommand, std::memory_order_release);
+  }
+
   void requestStop() noexcept {
     pendingCommand_.store(kStopCommand, std::memory_order_release);
   }
@@ -271,6 +277,7 @@ private:
   static constexpr int kBeginOverdubCommand = 7;
   static constexpr int kEndOverdubCommand = 8;
   static constexpr int kEndOverdubAtPreviousBarCommand = 9;
+  static constexpr int kClearCommand = 10;
 
   void resetAudioState() noexcept {
     audioState_ = State::Empty;
@@ -351,6 +358,27 @@ private:
         reportedPlayPosition_.store(0, std::memory_order_release);
         capacityReached_.store(false, std::memory_order_release);
         publishState(State::Recording);
+        break;
+
+      case kClearCommand:
+        // Clear only an inactive loop; active recording and overdub are protected.
+        if (audioState_ == State::Stopped || audioState_ == State::Empty) {
+          loopLength_ = 0;
+          writePosition_ = 0;
+          playPosition_ = 0;
+          recordingBarStartPosition_ = 0;
+          overdubBarStartPosition_ = 0;
+          loopToneLocked_ = false;
+          reportedLoopToneLocked_.store(false, std::memory_order_release);
+          reportedCanTrimToPreviousBar_.store(false, std::memory_order_release);
+          reportedLoopLength_.store(0, std::memory_order_release);
+          reportedRecordingLength_.store(0, std::memory_order_release);
+          reportedPlayPosition_.store(0, std::memory_order_release);
+          capacityReached_.store(false, std::memory_order_release);
+          for (auto& peak : waveformPeaks_)
+            peak.store(0.0f, std::memory_order_relaxed);
+          publishState(State::Empty);
+        }
         break;
 
       case kPlayCommand:
@@ -441,11 +469,11 @@ private:
 
     const int pending = pendingCommand_.load(std::memory_order_acquire);
     if (pending == kImmediateStopCommand || pending == kPreviousBarStopCommand ||
-        pending == kEndOverdubAtPreviousBarCommand) {
+        pending == kEndOverdubAtPreviousBarCommand || pending == kClearCommand) {
       const int command =
           pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
       if (command == kImmediateStopCommand || command == kPreviousBarStopCommand ||
-          command == kEndOverdubAtPreviousBarCommand)
+          command == kEndOverdubAtPreviousBarCommand || command == kClearCommand)
         applyCommand(command);
     }
 

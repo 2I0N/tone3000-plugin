@@ -26,6 +26,7 @@ public:
   void resized() override;
   void parentHierarchyChanged() override;
   bool keyPressed(const juce::KeyPress& key) override;
+  void keyStateChanged(bool isKeyDown) override;
 
 private:
   static constexpr int kEmpty = 0;
@@ -38,6 +39,7 @@ private:
   void timerCallback() override;
   void refresh();
   void handleRecordAction();
+  void handleClearAction();
   void beginRecording();
   void stopRecording();
   void cancelQueuedRecording();
@@ -54,6 +56,7 @@ private:
   IconButton close_{Icon::X, 28};
   PillButton record_{"RECORD", PillButton::Style::filled};
   PillButton playStop_{"PLAY", PillButton::Style::outline};
+  PillButton clear_{"CLEAR", PillButton::Style::outline};
   PillButton overdub_{"OVERDUB", PillButton::Style::outline};
   PillButton click_{"CLICK OFF", PillButton::Style::outline};
   PillButton lockToneOff_{"LOCK TONE", PillButton::Style::outline};
@@ -72,6 +75,11 @@ private:
   bool overdubArmed_ = false;
   bool overdubCommandQueued_ = false;
   bool startedTransportForRecord_ = false;
+  bool clearConfirmPending_ = false;
+  bool clearCommandQueued_ = false;
+  bool playQueued_ = false;
+  bool spaceKeyDown_ = false;
+  double clearConfirmDeadlineMs_ = 0.0;
   float displayPlayhead_ = 0.0f;
 };
 

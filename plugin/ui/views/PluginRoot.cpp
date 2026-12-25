@@ -491,7 +491,7 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
       root_.quickSlotKeyPressed(key))
     return true;
   // The recorder's transport keys remain available after a mouse-open:
-  // R = record/stop, P = play/stop, O = overdub.
+  // Space = play/stop, R = record/stop, P = play/stop, O = overdub.
   if (root_.looperShown() && root_.looper_ != nullptr &&
       (focused == nullptr || root_.looper_->isParentOf(focused)) &&
       (focused == nullptr || !root_.keysBelongElsewhere(*focused)) &&

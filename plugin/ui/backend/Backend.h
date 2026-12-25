@@ -171,6 +171,7 @@ public:
   virtual int getMetronomeCountInBeatsTotal() { return 0; }
   // Shared-clock looper controls. Preview backends remain inert.
   virtual void requestLooperRecord() {}
+  virtual void requestLooperClear() {}
   virtual void cancelLooperPendingCommand() {}
   virtual void requestLooperPlay() {}
   virtual void requestLooperStop() {}

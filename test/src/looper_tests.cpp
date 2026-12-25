@@ -477,3 +477,37 @@ TEST(LooperEngineTest, ExistingLoopKeepsItsTonePathUntilStopped) {
   looper.requestRecord();
   EXPECT_TRUE(looper.shouldProcessAfterChain());
 }
+
+
+TEST(LooperEngineTest, ClearResetsACompletedLoopOnTheAudioThread) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> recorded{{0.25f, -0.25f}};
+  looper.requestRecord();
+  looper.process(recorded.data(), nullptr, 2, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Stopped);
+  ASSERT_TRUE(looper.hasLoop());
+
+  looper.requestClear();
+  std::array<float, 1> passThrough{{0.125f}};
+  looper.process(passThrough.data(), nullptr, 1, nullptr, 0);
+
+  EXPECT_EQ(looper.getState(), State::Empty);
+  EXPECT_FALSE(looper.hasLoop());
+  EXPECT_EQ(looper.getLoopLengthSamples(), 0u);
+  EXPECT_EQ(looper.getDisplayLengthSamples(), 0u);
+  EXPECT_FLOAT_EQ(looper.getPlayheadNormalised(), 0.0f);
+  EXPECT_FLOAT_EQ(passThrough[0], 0.125f);
+
+  std::array<float, 4> waveform{{1.0f, 1.0f, 1.0f, 1.0f}};
+  looper.copyWaveform(waveform.data(), static_cast<int>(waveform.size()));
+  for (const float peak : waveform)
+    EXPECT_FLOAT_EQ(peak, 0.0f);
+}
