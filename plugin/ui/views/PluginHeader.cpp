@@ -225,8 +225,7 @@ PluginHeader::PluginHeader(Services& services)
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
       tuner_(custom_icons::kTuningFork, 28, 18),
-      metronomePanel_(services.backend),
-      looperPanel_(services.backend) {
+      metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
   addAndMakeVisible(*quickSlots_);
@@ -250,7 +249,6 @@ PluginHeader::PluginHeader(Services& services)
   metronome_.onClick = [this] {
     if (metronomePanel_.isOpen()) {
       metronomePanel_.close();
-  looperPanel_.close();
     } else {
       metronomePanel_.refresh();
       metronomePanel_.open(metronome_, Popover::Align::right, 8);
@@ -265,17 +263,10 @@ PluginHeader::PluginHeader(Services& services)
   looper_.setHelpText("Open loop recording, playback and overdub controls.");
   looper_.setFillWhenActive(true);
   looper_.onClick = [this] {
-    if (looperPanel_.isOpen()) {
-      looperPanel_.close();
-    } else {
-      looperPanel_.refresh();
-      looperPanel_.open(looper_, Popover::Align::right, 8);
-    }
-    looper_.setActive(looperPanel_.isOpen());
+    if (onOpenLooper)
+      onOpenLooper();
   };
-  looperPanel_.onDismiss = [this] { looper_.setActive(false); };
-  looperPanel_.onStateChanged = [this] { looper_.setActive(looperPanel_.isOpen()); };
-  tools_.addAndMakeVisible(looper_);
+    tools_.addAndMakeVisible(looper_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
@@ -341,6 +332,12 @@ void PluginHeader::sessionChanged() {
   if (url == avatarUrl_ && (url.isNotEmpty() || !session.authenticated())) return;
   avatarUrl_ = url;
   account_.setAvatar(services_.images, url);
+}
+
+void PluginHeader::setLooperShown(bool shown) {
+  looperShown_ = shown;
+  looper_.setActive(shown);
+  looper_.setFillWhenActive(shown);
 }
 
 void PluginHeader::setTunerShown(bool shown) {
