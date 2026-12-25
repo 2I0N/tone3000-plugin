@@ -18,7 +18,7 @@ const KnobScale& feedbackScale() {
 
 Knob::Options feedbackOptions() {
   Knob::Options options;
-  options.label = "FEEDBACK";
+  options.label = "RETAIN";
   options.size = 48;
   options.min = 0.0f;
   options.max = 1.0f;
@@ -27,6 +27,8 @@ Knob::Options feedbackOptions() {
   options.steps = 101;
   return options;
 }
+
+constexpr PillButton::Metrics kCompactPill{12, 7, 12.0f, 6};
 
 }  // namespace
 
@@ -45,7 +47,7 @@ LooperView::LooperView(Backend& backend)
 
   record_.setMetrics({24, 12, 15.0f, 8});
   record_.setTitle("Record or stop recording");
-  record_.setHelpText("Starts with a one-bar count-in when the metronome is stopped. Press again to finish at the next bar. Keyboard: R.");
+  record_.setHelpText("Record a loop or finish the current take.");
   record_.onClick = [this] {
     if (backend_.getLooperState() == kRecording) {
       stopRecording();
@@ -56,14 +58,52 @@ LooperView::LooperView(Backend& backend)
     }
   };
 
+  playStop_.setMetrics(kCompactPill);
   playStop_.setTitle("Play or stop the loop");
-  playStop_.setHelpText("Start or stop playback at the next bar.");
+  playStop_.setHelpText("Start playback or stop it immediately.");
   playStop_.onClick = [this] { togglePlayback(); };
 
+  overdub_.setMetrics(kCompactPill);
   overdub_.setTitle("Toggle overdubbing");
-  overdub_.setHelpText("Layer live input into the loop at the next bar.");
+  overdub_.setHelpText("Layer the live signal into the existing loop.");
   overdub_.onClick = [this] { toggleOverdub(); };
 
+  click_.setMetrics(kCompactPill);
+  click_.setTitle("Metronome click");
+  click_.setHelpText("Turn the metronome click on or off.");
+  click_.onClick = [this] {
+    if (backend_.isMetronomeRunning())
+      backend_.stopMetronome();
+    else
+      backend_.startMetronome();
+    if (onMetronomeStateChanged)
+      onMetronomeStateChanged();
+    updateTransportControls();
+  };
+
+  lockToneOff_.setMetrics(kCompactPill);
+  lockToneOn_.setMetrics(kCompactPill);
+  lockToneOff_.setTitle("Lock the recorded tone");
+  lockToneOn_.setTitle("Recorded tone is locked");
+  lockToneOff_.setHelpText(
+      "Print the current rig into the loop. Playback then bypasses the live rig.");
+  lockToneOn_.setHelpText(
+      "The next recording will include the current rig's processed sound.");
+  lockToneOff_.onClick = [this] {
+    backend_.setLooperLockTone(true);
+    updateTransportControls();
+    repaint();
+  };
+  lockToneOn_.onClick = [this] {
+    backend_.setLooperLockTone(false);
+    updateTransportControls();
+    repaint();
+  };
+  lockToneOn_.setVisible(false);
+
+  feedback_.setTitle("Overdub loop retention");
+  feedback_.setHelpText(
+      "Amount of the previous loop kept during overdubbing. 100% keeps it; 0% replaces it.");
   feedback_.onChange = [this](float value) {
     backend_.setLooperFeedback(value);
   };
@@ -72,6 +112,9 @@ LooperView::LooperView(Backend& backend)
   addAndMakeVisible(record_);
   addAndMakeVisible(playStop_);
   addAndMakeVisible(overdub_);
+  addAndMakeVisible(click_);
+  addAndMakeVisible(lockToneOff_);
+  addAndMakeVisible(lockToneOn_);
   addAndMakeVisible(feedback_);
 
   refresh();
@@ -92,26 +135,15 @@ void LooperView::parentHierarchyChanged() {
 
 void LooperView::beginRecording() {
   recordStopQueued_ = false;
-  statusOverride_.clear();
   recordQueued_ = true;
   expectedStateAfterCommand_ = kRecording;
 
-  // If the transport is stopped, start it with a one-shot count-in. This
-  // gives the player a full bar to prepare; the count-in does not enter the
-  // recorded audio. If it is already running, the engine waits for its next
-  // non-count-in bar downbeat.
-  if (!backend_.isMetronomeRunning()) {
-    startedTransportForRecord_ = true;
-    backend_.startMetronomeForLooperRecord();
-    if (onMetronomeStateChanged)
-      onMetronomeStateChanged();
-    statusOverride_ = "ONE BAR COUNT-IN";
-  } else {
-    startedTransportForRecord_ = false;
-    statusOverride_ = "RECORDING STARTS ON NEXT BAR";
-  }
-
+  // A running transport gets a one-bar count-in at its next bar boundary.
+  // A stopped transport starts with that count-in immediately.
+  startedTransportForRecord_ = !backend_.isMetronomeTransportRunning();
+  backend_.startMetronomeForLooperRecord();
   backend_.requestLooperRecord();
+
   updateTransportControls();
   repaint();
 }
@@ -119,33 +151,40 @@ void LooperView::beginRecording() {
 void LooperView::stopRecording() {
   if (recordStopQueued_)
     return;
+
   recordQueued_ = false;
   recordStopQueued_ = true;
   expectedStateAfterCommand_ = kPlaying;
-  statusOverride_ = "FINISHING ON NEXT BAR";
-  backend_.requestLooperStop();
+
+  // Use the nearest bar boundary. If the previous one is closer, the engine
+  // trims the partial bar; otherwise it waits for the next downbeat.
+  if (backend_.getMetronomeBarPhase() <= 0.5f)
+    backend_.requestLooperStopAtPreviousBar();
+  else
+    backend_.requestLooperStop();
+
   updateTransportControls();
   repaint();
 }
 
 void LooperView::cancelQueuedRecording() {
-  // The downbeat may have committed between the button press and the UI's
-  // next timer tick. In that case this is now a real recording to stop.
   if (backend_.getLooperState() == kRecording) {
     stopRecording();
     return;
   }
+
   backend_.cancelLooperPendingCommand();
+  backend_.cancelMetronomeCountIn();
   recordQueued_ = false;
   recordStopQueued_ = false;
   expectedStateAfterCommand_ = -1;
-  if (startedTransportForRecord_) {
+
+  if (startedTransportForRecord_)
     backend_.stopMetronome();
-    if (onMetronomeStateChanged)
-      onMetronomeStateChanged();
-  }
+
   startedTransportForRecord_ = false;
-  statusOverride_ = "COUNT-IN CANCELLED";
+  if (onMetronomeStateChanged)
+    onMetronomeStateChanged();
   updateTransportControls();
   repaint();
 }
@@ -154,22 +193,17 @@ void LooperView::togglePlayback() {
   if (!backend_.hasLooperLoop())
     return;
 
-  if (!backend_.isMetronomeRunning()) {
-    backend_.startMetronome();
-    if (onMetronomeStateChanged)
-      onMetronomeStateChanged();
-  }
-
   const int state = backend_.getLooperState();
-  if (state == kPlaying || state == kOverdubbing) {
-    statusOverride_ = "STOPPING ON NEXT BAR";
-    expectedStateAfterCommand_ = kStopped;
-    backend_.requestLooperStop();
+  const bool playing = state == kPlaying || state == kOverdubbing;
+  if (playing) {
+    // Listening should stop on the button press, not at another bar line.
+    backend_.requestLooperStopImmediately();
   } else {
-    statusOverride_ = "PLAYBACK STARTS ON NEXT BAR";
-    expectedStateAfterCommand_ = kPlaying;
+    if (!backend_.isMetronomeTransportRunning())
+      backend_.startMetronome();
     backend_.requestLooperPlay();
   }
+
   updateTransportControls();
   repaint();
 }
@@ -179,16 +213,9 @@ void LooperView::toggleOverdub() {
   if (state != kPlaying && state != kOverdubbing)
     return;
 
-  if (!backend_.isMetronomeRunning()) {
+  if (!backend_.isMetronomeTransportRunning())
     backend_.startMetronome();
-    if (onMetronomeStateChanged)
-      onMetronomeStateChanged();
-  }
 
-  expectedStateAfterCommand_ = state == kOverdubbing ? kPlaying : kOverdubbing;
-  statusOverride_ = state == kOverdubbing
-      ? "OVERDUB STOPS ON NEXT BAR"
-      : "OVERDUB STARTS ON NEXT BAR";
   backend_.requestLooperOverdub();
   updateTransportControls();
   repaint();
@@ -214,10 +241,10 @@ juce::String LooperView::formatTime(double seconds) const {
 }
 
 juce::Rectangle<int> LooperView::waveformBounds() const {
-  const auto area = getLocalBounds().reduced(64, 0);
-  const int top = juce::jmax(120, area.getHeight() * 3 / 10);
-  const int height = juce::jmin(170, juce::jmax(140, area.getHeight() * 38 / 100));
-  return {area.getX(), top, area.getWidth(), height};
+  const auto area = getLocalBounds();
+  const int height = juce::jlimit(180, 270, area.getHeight() * 32 / 100);
+  const int top = area.getHeight() * 29 / 100;
+  return {area.getX() + 32, top, juce::jmax(1, area.getWidth() - 64), height};
 }
 
 void LooperView::refresh() {
@@ -232,8 +259,8 @@ void LooperView::refresh() {
       state == expectedStateAfterCommand_) {
     expectedStateAfterCommand_ = -1;
     recordStopQueued_ = false;
-    statusOverride_.clear();
   }
+
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
   const float playhead = backend_.getLooperPlayheadNormalised();
   const int countInBeat = backend_.getMetronomeCountInBeatNumber();
@@ -247,8 +274,7 @@ void LooperView::refresh() {
     lastPlayhead_ = playhead;
     lastCountInBeat_ = countInBeat;
     lastCountInTotal_ = countInTotal;
-    repaint(waveformBounds().expanded(3, 10));
-    repaint({16, 18, getWidth() - 32, 112});
+    repaint();
   }
 
   updateTransportControls();
@@ -257,11 +283,13 @@ void LooperView::refresh() {
 void LooperView::updateTransportControls() {
   const int state = backend_.getLooperState();
   const bool playing = state == kPlaying || state == kOverdubbing;
+  const bool busy = state == kRecording || recordQueued_ || recordStopQueued_;
+  const bool canChangeLock = !busy && (state == kEmpty || state == kStopped);
 
   if (state == kRecording || recordStopQueued_)
-    record_.setLabel("STOP RECORDING");
+    record_.setLabel("STOP");
   else if (recordQueued_)
-    record_.setLabel(startedTransportForRecord_ ? "CANCEL COUNT-IN" : "CANCEL START");
+    record_.setLabel("CANCEL");
   else
     record_.setLabel("RECORD");
 
@@ -270,6 +298,12 @@ void LooperView::updateTransportControls() {
                        !recordQueued_ && !recordStopQueued_);
   overdub_.setEnabled(playing && !recordStopQueued_);
   overdub_.setLabel(state == kOverdubbing ? "OVERDUB ON" : "OVERDUB");
+
+  click_.setLabel(backend_.isMetronomeRunning() ? "CLICK ON" : "CLICK OFF");
+  lockToneOff_.setVisible(!backend_.getLooperLockTone());
+  lockToneOn_.setVisible(backend_.getLooperLockTone());
+  lockToneOff_.setEnabled(canChangeLock);
+  lockToneOn_.setEnabled(canChangeLock);
   feedback_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperFeedback()));
 }
 
@@ -281,7 +315,7 @@ void LooperView::paint(juce::Graphics& g) {
   g.fillAll(theme::kBlack);
 
   const auto area = getLocalBounds();
-  const auto state = backend_.getLooperState();
+  const int state = backend_.getLooperState();
   const double sampleRate = backend_.getLooperSampleRate();
   const double seconds = sampleRate > 0.0
       ? static_cast<double>(backend_.getLooperDisplayLengthSamples()) / sampleRate
@@ -290,134 +324,83 @@ void LooperView::paint(juce::Graphics& g) {
       ? static_cast<double>(backend_.getLooperLoopLengthSamples()) / sampleRate
       : 0.0;
 
-  paint::text(g, "LOOPER", {32, 24, 220, 18}, Fonts::sans(11, true),
+  paint::text(g, "LOOPER", {32, 24, 180, 18}, Fonts::sans(11, true),
               theme::kGray);
-  const int countInTotalFromClock = backend_.getMetronomeCountInBeatsTotal();
-  const int countInBeatFromClock = backend_.getMetronomeCountInBeatNumber();
-  const bool showCountIn =
-      recordQueued_ && startedTransportForRecord_;
-  const int countInTotal = countInTotalFromClock > 0
-      ? countInTotalFromClock
-      : backend_.getMetronomeTimeSignatureNumerator();
-  const int shownCountInBeat = juce::jlimit(
-      1, juce::jmax(1, countInTotal),
-      countInBeatFromClock > 0 ? countInBeatFromClock : 1);
-
-  paint::text(g, showCountIn ? "GET READY" : stateName(state),
-              {32, 49, 420, 38},
-              Fonts::sans(25, true), theme::kWhite);
-
-  if (showCountIn) {
-    // A dedicated high-contrast card makes the count-in unmistakable. The
-    // beat number and progress bars come from the metronome's sample clock,
-    // not from a UI timer, so they cannot drift from the click.
-    const auto card = juce::Rectangle<float>(
-        static_cast<float>(juce::jmax(300, area.getWidth() - 420)),
-        22.0f, 340.0f, 92.0f);
-    paint::fill(g, card, 12.0f, theme::kSurfaceRaised);
-    paint::border(g, card, 12.0f, theme::kBrandBlue, 2.0f);
-    paint::text(g, "COUNT-IN  ·  RECORDING STARTS AFTER THIS BAR",
-                {juce::roundToInt(card.getX()) + 14, 30, 310, 16},
-                Fonts::sans(10, true), theme::kBrandBlue);
-    paint::text(g, juce::String(shownCountInBeat),
-                {juce::roundToInt(card.getX()) + 14, 47, 48, 48},
-                Fonts::sans(36, true), theme::kWhite);
-    paint::text(g, "OF " + juce::String(countInTotal),
-                {juce::roundToInt(card.getX()) + 62, 64, 56, 20},
-                Fonts::sans(12, true), theme::kMuted);
-
-    const int segmentCount = juce::jlimit(1, 16, countInTotal);
-    const float segmentGap = 4.0f;
-    const float segmentX = card.getX() + 132.0f;
-    const float segmentWidth = (card.getWidth() - 148.0f -
-        segmentGap * static_cast<float>(segmentCount - 1)) /
-        static_cast<float>(segmentCount);
-    for (int beat = 0; beat < segmentCount; ++beat) {
-      const auto segment = juce::Rectangle<float>(
-          segmentX + static_cast<float>(beat) * (segmentWidth + segmentGap),
-          card.getCentreY() - 4.0f, segmentWidth, 8.0f);
-      const auto colour = beat < shownCountInBeat
-          ? theme::kBrandBlue : theme::kGray.withAlpha(0.35f);
-      paint::fill(g, segment, 4.0f, colour);
-    }
-    paint::text(g, "Wait for the count-in to finish.",
-                {juce::roundToInt(card.getX()) + 132, 82, 190, 14},
-                Fonts::sans(10), theme::kMuted);
-  }
-
-  juce::String timeText;
-  if (backend_.hasLooperLoop() && state != kRecording) {
-    const double playheadSeconds =
-        backend_.getLooperPlayheadNormalised() * finalSeconds;
-    timeText = formatTime(playheadSeconds) + "  /  " + formatTime(finalSeconds);
-  } else {
-    timeText = formatTime(seconds);
-  }
-  paint::text(g, timeText, {32, 91, 220, 22},
-              Fonts::mono(15, true), theme::kMuted);
+  paint::text(g, recordQueued_ ? "COUNT-IN" : stateName(state),
+              {32, 48, 280, 34}, Fonts::sans(22, true),
+              recordQueued_ ? theme::kBrandBlue : theme::kWhite);
 
   const auto wave = waveformBounds().toFloat();
-  paint::fill(g, wave, 12.0f, theme::kSurface);
-  paint::border(g, wave, 12.0f, theme::kBorder);
+  if (recordQueued_) {
+    const int countInTotal = juce::jmax(
+        1, backend_.getMetronomeCountInBeatsTotal() > 0
+               ? backend_.getMetronomeCountInBeatsTotal()
+               : backend_.getMetronomeTimeSignatureNumerator());
+    const int beat = backend_.getMetronomeCountInBeatNumber();
+    const auto counter = backend_.getMetronomeCountInBeatsTotal() > 0
+        ? juce::String(juce::jlimit(1, countInTotal, beat)) + " / " +
+              juce::String(countInTotal)
+        : juce::String("WAITING");
+    paint::text(g, counter,
+                {area.getCentreX() - 100, juce::roundToInt(wave.getY()) - 56,
+                 200, 36},
+                Fonts::mono(24, true), theme::kWhite,
+                juce::Justification::centred);
+  } else {
+    juce::String timeText;
+    if (backend_.hasLooperLoop() && state != kRecording) {
+      const double playheadSeconds =
+          backend_.getLooperPlayheadNormalised() * finalSeconds;
+      timeText = formatTime(playheadSeconds) + "  /  " + formatTime(finalSeconds);
+    } else {
+      timeText = formatTime(seconds);
+    }
+    paint::text(g, timeText,
+                {area.getCentreX() - 130, juce::roundToInt(wave.getY()) - 48,
+                 260, 28},
+                Fonts::mono(17, true), theme::kMuted,
+                juce::Justification::centred);
+  }
 
   const float centreY = wave.getCentreY();
-  const float barArea = wave.getHeight() * 0.40f;
-  g.setColour(theme::kBorder);
-  g.drawHorizontalLine(juce::roundToInt(centreY), wave.getX() + 16.0f,
-                       wave.getRight() - 16.0f);
+  const float barArea = wave.getHeight() * 0.46f;
+  g.setColour(theme::kBorder.withAlpha(0.5f));
+  g.drawHorizontalLine(juce::roundToInt(centreY), wave.getX(), wave.getRight());
 
-  const float innerWidth = wave.getWidth() - 40.0f;
-  const float step = innerWidth / static_cast<float>(kWaveformPoints);
-  const float barWidth = juce::jmax(1.0f, juce::jmin(3.0f, step * 0.55f));
-  const bool hasSignal = std::any_of(waveform_.begin(), waveform_.end(),
-                                    [](float peak) { return peak > 0.0005f; });
-  g.setColour(hasSignal ? theme::kWhite : theme::kGray.withAlpha(0.55f));
+  const float step = wave.getWidth() / static_cast<float>(kWaveformPoints);
+  const float barWidth = juce::jmax(1.0f, juce::jmin(3.0f, step * 0.58f));
+  const bool hasSignal = std::any_of(
+      waveform_.begin(), waveform_.end(),
+      [](float peak) { return peak > 0.0005f; });
+
+  g.setColour(hasSignal ? theme::kWhite : theme::kGray.withAlpha(0.45f));
   for (int i = 0; i < kWaveformPoints; ++i) {
     const float peak = waveform_[static_cast<std::size_t>(i)];
     const float height = hasSignal
-        ? juce::jlimit(2.0f, barArea, std::sqrt(juce::jmax(0.0f, peak)) * barArea)
+        ? juce::jlimit(2.0f, barArea,
+                       std::sqrt(juce::jmax(0.0f, peak)) * barArea)
         : 2.0f;
-    const float x = wave.getX() + 20.0f + (static_cast<float>(i) + 0.5f) * step;
+    const float x = wave.getX() + (static_cast<float>(i) + 0.5f) * step;
     g.drawLine(x, centreY - height, x, centreY + height, barWidth);
   }
 
   if (backend_.hasLooperLoop() && state != kRecording) {
-    const float playheadX = wave.getX() + 20.0f +
-        backend_.getLooperPlayheadNormalised() * innerWidth;
+    const float playheadX =
+        wave.getX() + backend_.getLooperPlayheadNormalised() * wave.getWidth();
     g.setColour(theme::kBrandBlue);
-    g.drawLine(playheadX, wave.getY() + 10.0f, playheadX,
-               wave.getBottom() - 10.0f, 2.0f);
-    g.fillEllipse(playheadX - 4.0f, wave.getY() + 5.0f, 8.0f, 8.0f);
+    g.drawLine(playheadX, wave.getY() + 4.0f, playheadX,
+               wave.getBottom() - 4.0f, 2.0f);
+    g.fillEllipse(playheadX - 4.0f, wave.getY(), 8.0f, 8.0f);
   } else if (state == kRecording) {
-    const float progressX = wave.getX() + wave.getWidth() - 20.0f;
     g.setColour(theme::kBrandRed);
-    g.drawLine(progressX, wave.getY() + 10.0f, progressX,
-               wave.getBottom() - 10.0f, 2.0f);
+    g.fillEllipse(wave.getRight() - 5.0f, centreY - 5.0f, 10.0f, 10.0f);
   }
 
-  juce::String status = showCountIn
-      ? "Recording begins automatically after the final count-in beat. Press CANCEL COUNT-IN to abort."
-      : statusOverride_;
-  if (status.isEmpty()) {
-    if (state == kRecording)
-      status = "Press STOP RECORDING to finish at the next bar";
-    else if (recordQueued_)
-      status = "A one-bar count-in keeps silence out of the loop";
-    else if (backend_.isLooperCapacityReached())
-      status = "Maximum loop length reached";
-    else if (!backend_.hasLooperLoop())
-      status = "Record a loop; recording starts on a bar boundary";
-    else
-      status = "The loop stays editable in whole-bar steps";
-  }
-  paint::text(g, status,
-              {32, juce::roundToInt(wave.getBottom() + 4.0f),
-               area.getWidth() - 280, 20},
-              Fonts::sans(12), theme::kMuted);
-
-  if (state == kRecording || state == kOverdubbing) {
-    paint::fill(g, {32.0f, wave.getBottom() + 34.0f, 5.0f, 5.0f},
-                2.5f, theme::kBrandRed);
+  if (recordStopQueued_) {
+    paint::text(g, "FINISHING", {area.getCentreX() - 56, area.getHeight() - 154,
+                                  112, 16},
+                Fonts::sans(10, true), theme::kMuted,
+                juce::Justification::centred);
   }
 }
 
@@ -425,18 +408,46 @@ void LooperView::resized() {
   const auto area = getLocalBounds();
   close_.setBounds(area.getRight() - 28 - 24, 20, 28, 28);
 
-  const int bottom = area.getBottom() - 24;
-  record_.setBounds((area.getWidth() - 280) / 2, bottom - 52, 280, 48);
-  playStop_.setBounds(area.getCentreX() - 156, bottom - 96, 132, 34);
-  overdub_.setBounds(area.getCentreX() + 24, bottom - 96, 132, 34);
-  feedback_.setBounds(area.getRight() - 154, bottom - 108, 92,
-                      Knob::heightFor(48));
+  constexpr int playWidth = 108;
+  constexpr int recordWidth = 196;
+  constexpr int overdubWidth = 108;
+  constexpr int clickWidth = 100;
+  constexpr int lockWidth = 112;
+  constexpr int feedbackWidth = 88;
+  constexpr int gap = 14;
+  constexpr int groupGap = 22;
+  const int controlsWidth = playWidth + recordWidth + overdubWidth +
+      clickWidth + lockWidth + feedbackWidth + 4 * gap + groupGap;
+  int x = (area.getWidth() - controlsWidth) / 2;
+  const int rowTop = area.getBottom() - 112;
+  const int buttonY = rowTop + 18;
+
+  playStop_.setBounds(x, buttonY, playWidth, 44);
+  x += playWidth + gap;
+  record_.setBounds(x, buttonY - 2, recordWidth, 48);
+  x += recordWidth + gap;
+  overdub_.setBounds(x, buttonY, overdubWidth, 44);
+  x += overdubWidth + groupGap;
+  click_.setBounds(x, buttonY, clickWidth, 44);
+  x += clickWidth + gap;
+  lockToneOff_.setBounds(x, buttonY, lockWidth, 44);
+  lockToneOn_.setBounds(x, buttonY, lockWidth, 44);
+  x += lockWidth + gap;
+  feedback_.setBounds(x, rowTop, feedbackWidth, Knob::heightFor(48));
+
   close_.toFront(false);
 }
 
 bool LooperView::keyPressed(const juce::KeyPress& key) {
+  if (key == juce::KeyPress::escapeKey) {
+    if (onClose)
+      onClose();
+    return true;
+  }
+
   if (key.getModifiers().isAnyModifierKeyDown())
     return false;
+
   const int code = key.getKeyCode();
   if (code == 'r' || code == 'R') {
     if (backend_.getLooperState() == kRecording)
