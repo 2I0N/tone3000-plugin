@@ -817,7 +817,15 @@ void TONE3000Processor::applyPreset(const juce::String& presetId, const juce::Va
   bool activatedCachedRig = false;
   {
     juce::ScopedLock lock(chainMutex);
+    // This history entry records the outgoing rig because a quick-slot switch
+    // is undoable; it is not itself a user edit of that rig. Preserve the
+    // eligibility decision made before staging. Real edits already clear the
+    // flag in pushChainHistory/deferredRevisionBump before this switch begins.
+    const bool outgoingQuickSlotWasCacheable =
+        quickSlotActiveRevisionValid.load(std::memory_order_relaxed);
     pushChainHistory();
+    quickSlotActiveRevisionValid.store(outgoingQuickSlotWasCacheable,
+                                       std::memory_order_relaxed);
 
     auto retireCachedRig = [&](std::array<Lane, kNumLanes>& rig) {
       for (auto& laneBlocks : rig) {
