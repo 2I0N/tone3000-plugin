@@ -242,6 +242,7 @@ private:
 #if JUCE_WINDOWS
     bool applicationsKeyDown_ = false;  // Windows reports the key as a state
 #endif
+    bool spaceKeyDown_ = false;  // One transport toggle per physical press.
   };
   FocusPolicy focusPolicy_{*this};
   juce::Component::SafePointer<juce::Component> keyWindow_;
