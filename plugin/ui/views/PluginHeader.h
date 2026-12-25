@@ -31,6 +31,7 @@ public:
   void focusLooperButton() { if (looper_.isShowing()) looper_.grabKeyboardFocus(); }
   void focusAccount() { if (account_.isShowing()) account_.grabKeyboardFocus(); }
   void setLooperShown(bool shown);
+  void refreshMetronomeButton() { updateMetronomeButton(); }
   void refreshQuickSlots();
   bool quickSlotStored(int oneBasedSlot) const;
 
