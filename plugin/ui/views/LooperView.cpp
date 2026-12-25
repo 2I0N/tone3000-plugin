@@ -236,14 +236,19 @@ void LooperView::refresh() {
   }
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
   const float playhead = backend_.getLooperPlayheadNormalised();
+  const int countInBeat = backend_.getMetronomeCountInBeatNumber();
+  const int countInTotal = backend_.getMetronomeCountInBeatsTotal();
 
   if (state != lastState_ || length != lastDisplayLength_ ||
-      std::abs(playhead - lastPlayhead_) > 0.002f) {
+      std::abs(playhead - lastPlayhead_) > 0.002f ||
+      countInBeat != lastCountInBeat_ || countInTotal != lastCountInTotal_) {
     lastState_ = state;
     lastDisplayLength_ = length;
     lastPlayhead_ = playhead;
+    lastCountInBeat_ = countInBeat;
+    lastCountInTotal_ = countInTotal;
     repaint(waveformBounds().expanded(3, 10));
-    repaint({16, 24, 520, 94});
+    repaint({16, 18, getWidth() - 32, 112});
   }
 
   updateTransportControls();
@@ -287,8 +292,58 @@ void LooperView::paint(juce::Graphics& g) {
 
   paint::text(g, "LOOPER", {32, 24, 220, 18}, Fonts::sans(11, true),
               theme::kGray);
-  paint::text(g, stateName(state), {32, 49, 420, 38},
+  const int countInTotalFromClock = backend_.getMetronomeCountInBeatsTotal();
+  const int countInBeatFromClock = backend_.getMetronomeCountInBeatNumber();
+  const bool showCountIn =
+      recordQueued_ && startedTransportForRecord_;
+  const int countInTotal = countInTotalFromClock > 0
+      ? countInTotalFromClock
+      : backend_.getMetronomeTimeSignatureNumerator();
+  const int shownCountInBeat = juce::jlimit(
+      1, juce::jmax(1, countInTotal),
+      countInBeatFromClock > 0 ? countInBeatFromClock : 1);
+
+  paint::text(g, showCountIn ? "GET READY" : stateName(state),
+              {32, 49, 420, 38},
               Fonts::sans(25, true), theme::kWhite);
+
+  if (showCountIn) {
+    // A dedicated high-contrast card makes the count-in unmistakable. The
+    // beat number and progress bars come from the metronome's sample clock,
+    // not from a UI timer, so they cannot drift from the click.
+    const auto card = juce::Rectangle<float>(
+        static_cast<float>(juce::jmax(300, area.getWidth() - 420)),
+        22.0f, 340.0f, 92.0f);
+    paint::fill(g, card, 12.0f, theme::kSurfaceRaised);
+    paint::border(g, card, 12.0f, theme::kBrandBlue, 2.0f);
+    paint::text(g, "COUNT-IN  ·  RECORDING STARTS AFTER THIS BAR",
+                {juce::roundToInt(card.getX()) + 14, 30, 310, 16},
+                Fonts::sans(10, true), theme::kBrandBlue);
+    paint::text(g, juce::String(shownCountInBeat),
+                {juce::roundToInt(card.getX()) + 14, 47, 48, 48},
+                Fonts::sans(36, true), theme::kWhite);
+    paint::text(g, "OF " + juce::String(countInTotal),
+                {juce::roundToInt(card.getX()) + 62, 64, 56, 20},
+                Fonts::sans(12, true), theme::kMuted);
+
+    const int segmentCount = juce::jlimit(1, 16, countInTotal);
+    const float segmentGap = 4.0f;
+    const float segmentX = card.getX() + 132.0f;
+    const float segmentWidth = (card.getWidth() - 148.0f -
+        segmentGap * static_cast<float>(segmentCount - 1)) /
+        static_cast<float>(segmentCount);
+    for (int beat = 0; beat < segmentCount; ++beat) {
+      const auto segment = juce::Rectangle<float>(
+          segmentX + static_cast<float>(beat) * (segmentWidth + segmentGap),
+          card.getCentreY() - 4.0f, segmentWidth, 8.0f);
+      const auto colour = beat < shownCountInBeat
+          ? theme::kBrandBlue : theme::kGray.withAlpha(0.35f);
+      paint::fill(g, segment, 4.0f, colour);
+    }
+    paint::text(g, "Wait for the count-in to finish.",
+                {juce::roundToInt(card.getX()) + 132, 82, 190, 14},
+                Fonts::sans(10), theme::kMuted);
+  }
 
   juce::String timeText;
   if (backend_.hasLooperLoop() && state != kRecording) {
@@ -340,7 +395,9 @@ void LooperView::paint(juce::Graphics& g) {
                wave.getBottom() - 10.0f, 2.0f);
   }
 
-  juce::String status = statusOverride_;
+  juce::String status = showCountIn
+      ? "Recording begins automatically after the final count-in beat. Press CANCEL COUNT-IN to abort."
+      : statusOverride_;
   if (status.isEmpty()) {
     if (state == kRecording)
       status = "Press STOP RECORDING to finish at the next bar";
