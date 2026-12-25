@@ -180,6 +180,9 @@ public:
   virtual void requestLooperOverdub() {}
   virtual void requestLooperBeginOverdub() { requestLooperOverdub(); }
   virtual void requestLooperEndOverdub() { requestLooperOverdub(); }
+  virtual void requestLooperEndOverdubAtPreviousBar() {
+    requestLooperEndOverdub();
+  }
   virtual void setLooperLockTone(bool) {}
   virtual bool getLooperLockTone() { return false; }
   virtual bool isLooperLoopToneLocked() { return false; }

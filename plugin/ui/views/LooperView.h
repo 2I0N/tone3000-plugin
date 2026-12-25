@@ -73,7 +73,6 @@ private:
   bool overdubCommandQueued_ = false;
   bool startedTransportForRecord_ = false;
   float displayPlayhead_ = 0.0f;
-  int playheadResetFrames_ = 0;
 };
 
 }  // namespace t3k::ui

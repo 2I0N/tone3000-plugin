@@ -149,6 +149,7 @@ public:
   void requestLooperOverdub() override;
   void requestLooperBeginOverdub() override;
   void requestLooperEndOverdub() override;
+  void requestLooperEndOverdubAtPreviousBar() override;
   void setLooperLockTone(bool enabled) override;
   bool getLooperLockTone() override;
   bool isLooperLoopToneLocked() override;

@@ -667,6 +667,9 @@ public:
   void requestLooperOverdub() noexcept { looper.requestOverdub(); }
   void requestLooperBeginOverdub() noexcept { looper.requestBeginOverdub(); }
   void requestLooperEndOverdub() noexcept { looper.requestEndOverdub(); }
+  void requestLooperEndOverdubAtPreviousBar() noexcept {
+    looper.requestEndOverdubAtPreviousBar();
+  }
   void setLooperLockTone(bool enabled) noexcept { looper.setLockTone(enabled); }
   bool getLooperLockTone() const noexcept { return looper.getLockTone(); }
   bool isLooperLoopToneLocked() const noexcept { return looper.isLoopToneLocked(); }

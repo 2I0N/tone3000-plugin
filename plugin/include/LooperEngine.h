@@ -43,6 +43,8 @@ public:
         !std::isfinite(maxLoopSeconds) || maxLoopSeconds <= 0.0) {
       loopLeft_.clear();
       loopRight_.clear();
+      overdubBackupLeft_.clear();
+      overdubBackupRight_.clear();
       capacity_ = 0;
       resetAudioState();
       return;
@@ -55,6 +57,8 @@ public:
         requestedSamples > maxSize) {
       loopLeft_.clear();
       loopRight_.clear();
+      overdubBackupLeft_.clear();
+      overdubBackupRight_.clear();
       capacity_ = 0;
       resetAudioState();
       return;
@@ -63,6 +67,8 @@ public:
     const auto newCapacity = static_cast<std::size_t>(requestedSamples);
     loopLeft_.assign(newCapacity, 0.0f);
     loopRight_.assign(newCapacity, 0.0f);
+    overdubBackupLeft_.assign(newCapacity, 0.0f);
+    overdubBackupRight_.assign(newCapacity, 0.0f);
     capacity_ = newCapacity;
     waveformSamplesPerBin_ =
         std::max<std::size_t>(1, (capacity_ + kWaveformBins - 1) / kWaveformBins);
@@ -79,6 +85,10 @@ public:
 
   void setLockTone(bool enabled) noexcept {
     lockToneEnabled_.store(enabled, std::memory_order_release);
+    // During the one-bar count-in, the take has not reached its audio-thread
+    // start boundary yet. Let the user change the print mode until then.
+    if (pendingCommand_.load(std::memory_order_acquire) == kRecordCommand)
+      pendingRecordLockTone_.store(enabled, std::memory_order_release);
   }
 
   bool getLockTone() const noexcept {
@@ -134,6 +144,13 @@ public:
 
   void requestEndOverdub() noexcept {
     pendingCommand_.store(kEndOverdubCommand, std::memory_order_release);
+  }
+
+  // End overdub at the previous bar boundary and discard edits made in the
+  // partial bar since that boundary.
+  void requestEndOverdubAtPreviousBar() noexcept {
+    pendingCommand_.store(kEndOverdubAtPreviousBarCommand,
+                          std::memory_order_release);
   }
 
   // Retain the original toggle for compatibility with existing callers.
@@ -253,6 +270,7 @@ private:
   static constexpr int kPreviousBarStopCommand = 6;
   static constexpr int kBeginOverdubCommand = 7;
   static constexpr int kEndOverdubCommand = 8;
+  static constexpr int kEndOverdubAtPreviousBarCommand = 9;
 
   void resetAudioState() noexcept {
     audioState_ = State::Empty;
@@ -262,6 +280,7 @@ private:
     writePosition_ = 0;
     playPosition_ = 0;
     recordingBarStartPosition_ = 0;
+    overdubBarStartPosition_ = 0;
     reportedCanTrimToPreviousBar_.store(false, std::memory_order_release);
     loopToneLocked_ = false;
     reportedLoopToneLocked_.store(false, std::memory_order_release);
@@ -286,7 +305,24 @@ private:
     reportedRecordingLength_.store(0, std::memory_order_release);
     playPosition_ = 0;
     reportedPlayPosition_.store(0, std::memory_order_release);
-    publishState(loopLength_ > 0 ? State::Playing : State::Empty);
+    publishState(loopLength_ > 0 ? State::Stopped : State::Empty);
+  }
+
+  void restoreCurrentOverdubBar() noexcept {
+    if (loopLength_ == 0)
+      return;
+
+    auto index = overdubBarStartPosition_ % loopLength_;
+    const auto end = playPosition_ % loopLength_;
+    while (index != end) {
+      loopLeft_[index] = overdubBackupLeft_[index];
+      loopRight_[index] = overdubBackupRight_[index];
+      if (++index >= loopLength_)
+        index = 0;
+    }
+
+    playPosition_ = overdubBarStartPosition_ % loopLength_;
+    reportedPlayPosition_.store(playPosition_, std::memory_order_release);
   }
 
   void applyPendingCommand() noexcept {
@@ -375,13 +411,22 @@ private:
         break;
 
       case kBeginOverdubCommand:
-        if (audioState_ == State::Playing)
+        if (audioState_ == State::Playing) {
+          overdubBarStartPosition_ = playPosition_;
           publishState(State::Overdubbing);
+        }
         break;
 
       case kEndOverdubCommand:
         if (audioState_ == State::Overdubbing)
           publishState(State::Playing);
+        break;
+
+      case kEndOverdubAtPreviousBarCommand:
+        if (audioState_ == State::Overdubbing) {
+          restoreCurrentOverdubBar();
+          publishState(State::Playing);
+        }
         break;
 
       default:
@@ -395,10 +440,12 @@ private:
       return;
 
     const int pending = pendingCommand_.load(std::memory_order_acquire);
-    if (pending == kImmediateStopCommand || pending == kPreviousBarStopCommand) {
+    if (pending == kImmediateStopCommand || pending == kPreviousBarStopCommand ||
+        pending == kEndOverdubAtPreviousBarCommand) {
       const int command =
           pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
-      if (command == kImmediateStopCommand || command == kPreviousBarStopCommand)
+      if (command == kImmediateStopCommand || command == kPreviousBarStopCommand ||
+          command == kEndOverdubAtPreviousBarCommand)
         applyCommand(command);
     }
 
@@ -418,6 +465,8 @@ private:
           recordingBarStartPosition_ = writePosition_;
           reportedCanTrimToPreviousBar_.store(
               recordingBarStartPosition_ > 0, std::memory_order_release);
+        } else if (audioState_ == State::Overdubbing) {
+          overdubBarStartPosition_ = playPosition_;
         }
         applyPendingCommand();
       }
@@ -475,6 +524,8 @@ private:
       const float loopR = loopRight_[index];
 
       if (audioState_ == State::Overdubbing) {
+        overdubBackupLeft_[index] = loopL;
+        overdubBackupRight_[index] = loopR;
         loopLeft_[index] = loopL * feedback + liveL;
         loopRight_[index] = loopR * feedback + liveR;
       }
@@ -492,6 +543,8 @@ private:
 
   std::vector<float> loopLeft_;
   std::vector<float> loopRight_;
+  std::vector<float> overdubBackupLeft_;
+  std::vector<float> overdubBackupRight_;
   std::size_t capacity_ = 0;
   std::size_t waveformSamplesPerBin_ = 1;
 
@@ -501,6 +554,7 @@ private:
   std::size_t writePosition_ = 0;
   std::size_t playPosition_ = 0;
   std::size_t recordingBarStartPosition_ = 0;
+  std::size_t overdubBarStartPosition_ = 0;
   bool loopToneLocked_ = false;
 
   // UI/control-thread requests and read-only state snapshots.

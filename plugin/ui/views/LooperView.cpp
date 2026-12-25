@@ -144,7 +144,7 @@ void LooperView::stopRecording() {
 
   recordQueued_ = false;
   recordStopQueued_ = true;
-  expectedStateAfterCommand_ = kPlaying;
+  expectedStateAfterCommand_ = kStopped;
 
   // Use the nearest bar boundary. When trimming back to the previous one,
   // realign the transport to the loop's new start at the same sample.
@@ -246,7 +246,12 @@ void LooperView::stopOverdub() {
   if (backend_.getLooperState() != kOverdubbing || overdubCommandQueued_)
     return;
 
-  backend_.requestLooperEndOverdub();
+  if (backend_.getMetronomeBarPhase() <= 0.5f) {
+    backend_.resetLooperTransportBarPhase();
+    backend_.requestLooperEndOverdubAtPreviousBar();
+  } else {
+    backend_.requestLooperEndOverdub();
+  }
   expectedStateAfterCommand_ = kPlaying;
   overdubCommandQueued_ = true;
   updateTransportControls();
@@ -308,15 +313,7 @@ void LooperView::refresh() {
   }
 
   backend_.copyLooperWaveform(waveform_.data(), kWaveformPoints);
-  const float playhead = backend_.getLooperPlayheadNormalised();
-  if (lastState_ == kRecording && state == kPlaying)
-    playheadResetFrames_ = 2;
-  if (playheadResetFrames_ > 0) {
-    displayPlayhead_ = 0.0f;
-    --playheadResetFrames_;
-  } else {
-    displayPlayhead_ = playhead;
-  }
+  displayPlayhead_ = backend_.getLooperPlayheadNormalised();
   const int countInBeat = backend_.getMetronomeCountInBeatNumber();
   const int countInTotal = backend_.getMetronomeCountInBeatsTotal();
 
@@ -409,7 +406,7 @@ void LooperView::paint(juce::Graphics& g) {
               theme::kGray);
   paint::text(g, recordQueued_ ? "COUNT-IN" : stateName(state),
               {32, 48, 280, 34}, Fonts::sans(22, true),
-              recordQueued_ ? theme::kBrandYellow : theme::kWhite);
+              recordQueued_ ? theme::kWhite : theme::kWhite);
 
   const auto wave = waveformBounds().toFloat();
   if (recordQueued_) {
@@ -424,7 +421,7 @@ void LooperView::paint(juce::Graphics& g) {
         : juce::String("WAITING");
     paint::text(g, counter,
                 {area.getCentreX() - 100, 48, 200, 34},
-                Fonts::mono(24, true), theme::kBrandYellow,
+                Fonts::mono(24, true), theme::kWhite,
                 juce::Justification::centred);
   } else {
     juce::String timeText;
@@ -467,7 +464,7 @@ void LooperView::paint(juce::Graphics& g) {
       (backend_.hasLooperLoop() && state != kRecording)) {
     const float normalised = recordStopQueued_ ? 0.0f : displayPlayhead_;
     const float playheadX = wave.getX() + normalised * wave.getWidth();
-    g.setColour(theme::kBrandYellow);
+    g.setColour(theme::kWhite);
     g.drawLine(playheadX, wave.getY() + 4.0f, playheadX,
                wave.getBottom() - 4.0f, 2.0f);
     g.fillEllipse(playheadX - 4.0f, wave.getY(), 8.0f, 8.0f);
