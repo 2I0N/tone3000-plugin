@@ -340,3 +340,24 @@ TEST(MetronomeClockTest, LooperRecordStartCanUseOneShotCountInWithoutChangingPre
   EXPECT_EQ(events[1].sampleOffset, 24000);
   EXPECT_EQ(clock.getCountInBars(), 0);
 }
+
+TEST(MetronomeClockTest, PublishesSampleAccurateCountInBeatProgress) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.startWithCountInBars(1);
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  const int count = clock.collectBeatEvents(
+      48001, events.data(), static_cast<int>(events.size()));
+
+  ASSERT_EQ(count, 3);
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 4);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 3);
+
+  clock.stop();
+  clock.collectBeatEvents(1, events.data(), static_cast<int>(events.size()));
+  EXPECT_EQ(clock.getCountInBeatsTotal(), 0);
+  EXPECT_EQ(clock.getCountInBeatNumber(), 0);
+}
