@@ -266,7 +266,7 @@ PluginHeader::PluginHeader(Services& services)
     if (onOpenLooper)
       onOpenLooper();
   };
-    tools_.addAndMakeVisible(looper_);
+  tools_.addAndMakeVisible(looper_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
