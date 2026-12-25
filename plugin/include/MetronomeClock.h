@@ -24,26 +24,54 @@ public:
   }
 
   void start() noexcept {
-    pendingCommand_.store(kStartCommand, std::memory_order_release);
-    running_.store(true, std::memory_order_release);
+    const bool wasRunning = running_.exchange(true, std::memory_order_acq_rel);
+    clickEnabled_.store(true, std::memory_order_release);
+    if (!wasRunning)
+      pendingCommand_.store(kStartCommand, std::memory_order_release);
   }
 
-  // Start with a one-shot count-in without changing the user's normal
-  // metronome count-in preference. Used when recording starts the transport.
+  // Start a one-shot count-in. If the transport is already running, the
+  // count-in begins at its next bar boundary; it never restarts the phase.
+  // If stopped, the first count-in beat starts immediately.
   void startWithCountInBars(int bars) noexcept {
-    pendingStartCountInBars_.store(std::clamp(bars, 0, 4),
-                                   std::memory_order_relaxed);
-    pendingCommand_.store(kStartWithCountInCommand, std::memory_order_release);
-    running_.store(true, std::memory_order_release);
+    bars = std::clamp(bars, 0, 4);
+    const bool wasRunning = running_.exchange(true, std::memory_order_acq_rel);
+    if (wasRunning) {
+      pendingCountInBarsAtNextBar_.store(bars, std::memory_order_release);
+    } else {
+      clickEnabled_.store(true, std::memory_order_release);
+      pendingStartCountInBars_.store(bars, std::memory_order_relaxed);
+      pendingCommand_.store(kStartWithCountInCommand, std::memory_order_release);
+    }
+  }
+
+  // Mute the click while preserving the sample clock for a running looper.
+  void muteClicks() noexcept {
+    clickEnabled_.store(false, std::memory_order_release);
+  }
+
+  void cancelScheduledCountIn() noexcept {
+    pendingCountInBarsAtNextBar_.store(-1, std::memory_order_release);
+    pendingCancelCountIn_.store(true, std::memory_order_release);
   }
 
   void stop() noexcept {
+    clickEnabled_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
+    pendingCountInBarsAtNextBar_.store(-1, std::memory_order_release);
     pendingCommand_.store(kStopCommand, std::memory_order_release);
   }
 
   bool isRunning() const noexcept {
+    return clickEnabled_.load(std::memory_order_acquire);
+  }
+
+  bool isTransportRunning() const noexcept {
     return running_.load(std::memory_order_acquire);
+  }
+
+  float getBarPhase() const noexcept {
+    return barPhase_.load(std::memory_order_acquire);
   }
 
   // Published count-in position for UI feedback. Beat number is one-based
@@ -173,6 +201,14 @@ public:
     int eventCount = 0;
 
     const int command = pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
+    if (pendingCancelCountIn_.exchange(false, std::memory_order_acq_rel)) {
+      countInBeatsRemaining_ = 0;
+      countInBeatInBar_ = 0;
+      countInBeatNumber_.store(0, std::memory_order_release);
+      countInBeatsTotal_.store(0, std::memory_order_release);
+      beatInBar_ = 0;
+    }
+
     if (command == kStopCommand) {
       audioRunning_ = false;
       countInBeatNumber_.store(0, std::memory_order_release);
@@ -181,6 +217,8 @@ public:
       firstBeatAfterStart_ = false;
       clickActive_ = false;
       samplesUntilNextBeat_ = 0.0;
+      samplesSinceLastBarDownbeat_ = 0;
+      barPhase_.store(0.0f, std::memory_order_release);
       return 0;
     }
 
@@ -196,6 +234,8 @@ public:
       countInBeatsRemaining_ = countInBars * numerator;
       countInBeatNumber_.store(0, std::memory_order_release);
       countInBeatsTotal_.store(countInBeatsRemaining_, std::memory_order_release);
+      samplesSinceLastBarDownbeat_ = 0;
+      barPhase_.store(0.0f, std::memory_order_release);
       nextBeat_ = true;
       firstBeatAfterStart_ = true;
       clickActive_ = false;
@@ -223,9 +263,24 @@ public:
 
     for (int i = 0; i < numSamples; ++i) {
       if (nextBeat_) {
+        // A looper-requested count-in on an already-running transport starts
+        // only at a real main-bar boundary, never on an arbitrary beat.
+        if (countInBeatsRemaining_ == 0 && beatInBar_ == 0) {
+          const int scheduledBars =
+              pendingCountInBarsAtNextBar_.exchange(-1, std::memory_order_acq_rel);
+          if (scheduledBars >= 0) {
+            countInBeatInBar_ = 0;
+            countInBeatsRemaining_ = scheduledBars * numerator;
+            countInBeatNumber_.store(0, std::memory_order_release);
+            countInBeatsTotal_.store(countInBeatsRemaining_, std::memory_order_release);
+          }
+        }
+
         bool isDownbeat = false;
         bool isCountIn = false;
         advanceBeat(numerator, isDownbeat, isCountIn);
+        if (isDownbeat)
+          samplesSinceLastBarDownbeat_ = 0;
         if (eventCount < safeCapacity)
           events[eventCount++] = BeatEvent{i, isDownbeat, isCountIn};
 
@@ -236,6 +291,7 @@ public:
         }
       }
 
+      ++samplesSinceLastBarDownbeat_;
       samplesUntilNextBeat_ -= 1.0;
       if (samplesUntilNextBeat_ <= 0.0) {
         // Preserve fractional overshoot. This alternates adjacent integer
@@ -245,6 +301,14 @@ public:
       }
     }
 
+    const double samplesPerBar = samplesPerBeat * static_cast<double>(numerator);
+    if (samplesPerBar > 0.0) {
+      const float phase = static_cast<float>(
+          std::clamp(static_cast<double>(samplesSinceLastBarDownbeat_) /
+                         samplesPerBar,
+                     0.0, 0.999999));
+      barPhase_.store(phase, std::memory_order_release);
+    }
     return eventCount;
   }
 
@@ -256,6 +320,11 @@ public:
                     bool audible = true) noexcept {
     if (left == nullptr || numSamples <= 0)
       return;
+
+    if (!clickEnabled_.load(std::memory_order_acquire)) {
+      clickActive_ = false;
+      return;
+    }
 
     const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
     if (sampleRate <= 0.0)
@@ -404,10 +473,15 @@ private:
   std::atomic<int> pendingStartCountInBars_{0};
   std::atomic<int> countInBeatNumber_{0};
   std::atomic<int> countInBeatsTotal_{0};
+  std::atomic<int> pendingCountInBarsAtNextBar_{-1};
+  std::atomic<bool> pendingCancelCountIn_{false};
+  std::atomic<float> barPhase_{0.0f};
   std::atomic<float> level_{1.0f};
   std::atomic<int> sound_{0};
   std::atomic<int> pendingCommand_{kNoCommand};
+  // running_ is the transport; clickEnabled_ controls only its audible output.
   std::atomic<bool> running_{false};
+  std::atomic<bool> clickEnabled_{false};
 
   // Audio-thread-only clock and oscillator state.
   bool audioRunning_ = false;
@@ -417,6 +491,7 @@ private:
   int beatInBar_ = 0;
   int countInBeatInBar_ = 0;
   int countInBeatsRemaining_ = 0;
+  std::uint64_t samplesSinceLastBarDownbeat_ = 0;
   double samplesUntilNextBeat_ = 0.0;
   float clickAmplitude_ = 0.0f;
   int clickWaveform_ = 0;
