@@ -2376,13 +2376,6 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // applied (see AutoOffset.h). Sits before the output stage so the meters
   // show the mute honestly. Idle cost: one atomic load.
   // ##########
-  // The click is injected at the host rate after the full guitar rig and
-  // tone stack. It is consequently independent of chain oversampling,
-  // parallel routing and third-party VST3 effect processing.
-  metronome.process(buffer.getWritePointer(0),
-                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
-                    numSamples);
-
   autoOffset.applyOutputGain(buffer);
 
   // ###########
@@ -2395,19 +2388,34 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     // The tuner mute rides the same glide: only honoured while the tuner is open.
     outputGainSmoother.setTargetValue(tunerMuteActive() ? 0.0f : mainStageGain(cacheOutputLevel));
 
-    float peakL = 0.0f, peakR = 0.0f;
     auto* l = buffer.getWritePointer(0);
     auto* r = numChannels > 1 ? buffer.getWritePointer(1) : nullptr;
     for (int i = 0; i < numSamples; ++i) {
       const float g = outputGainSmoother.getNextValue();
       l[i] *= g;
-      peakL = std::max(peakL, std::abs(l[i]));
-      if (r) {
+      if (r)
         r[i] *= g;
-        peakR = std::max(peakR, std::abs(r[i]));
-      }
     }
-    if (numChannels < 2) 
+  }
+
+  // Inject after the guitar's Output Level so that the dedicated metronome
+  // control is independent of the guitar volume. Keep the metronome running
+  // through Auto Align's silent window, but do not leak clicks into that mute.
+  metronome.process(buffer.getWritePointer(0),
+                    numChannels > 1 ? buffer.getWritePointer(1) : nullptr,
+                    numSamples, autoOffset.state() == AutoOffset::State::Idle);
+
+  // The output meters include the final metronome mix.
+  {
+    float peakL = 0.0f, peakR = 0.0f;
+    const auto* l = buffer.getReadPointer(0);
+    const auto* r = numChannels > 1 ? buffer.getReadPointer(1) : nullptr;
+    for (int i = 0; i < numSamples; ++i) {
+      peakL = std::max(peakL, std::abs(l[i]));
+      if (r)
+        peakR = std::max(peakR, std::abs(r[i]));
+    }
+    if (numChannels < 2)
       peakR = peakL;
     outputMeterLevelL.store(peakToDb(peakL));
     outputMeterLevelR.store(peakToDb(peakR));

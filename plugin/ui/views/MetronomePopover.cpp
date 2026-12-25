@@ -30,14 +30,31 @@ Knob::Options tempoOptions() {
   return options;
 }
 
+const KnobScale& metronomeLevelScale() {
+  static const auto scale = scales::make(
+      [](double normalised) { return 500.0 * normalised * normalised; },
+      [](double percent) {
+        return std::sqrt(juce::jlimit(0.0, 500.0, percent) / 500.0);
+      },
+      "%", 0);
+  return scale;
+}
+
+float normalisedLevel(float gain) {
+  return static_cast<float>(
+      metronomeLevelScale().fromDisplay(juce::jlimit(0.0, 500.0,
+                                                     static_cast<double>(gain) * 100.0)));
+}
+
 Knob::Options levelOptions() {
   Knob::Options options;
   options.label = "LEVEL";
   options.size = 48;
   options.min = 0.0f;
   options.max = 1.0f;
-  options.scale = &scales::percent();
-  options.defaultValue = 1.0f;
+  options.scale = &metronomeLevelScale();
+  options.defaultValue = normalisedLevel(1.0f);
+  options.steps = 501;
   return options;
 }
 
@@ -161,7 +178,10 @@ MetronomePopover::MetronomePopover(Backend& backend)
     // Repaint the pendulum and its base-mounted BPM display while dragging.
     repaint({120, 4, 116, 92});
   };
-  level_.onChange = [this](float value) { backend_.setMetronomeLevel(value); };
+  level_.onChange = [this](float value) {
+    backend_.setMetronomeLevel(
+        static_cast<float>(metronomeLevelScale().toDisplay(value) / 100.0));
+  };
 
   startStop_.onClick = [this] {
     if (backend_.isMetronomeRunning())
@@ -254,7 +274,7 @@ void MetronomePopover::refresh() {
 
 void MetronomePopover::syncMain() {
   tempo_.setValue(normalisedTempo(backend_.getMetronomeTempo()));
-  level_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getMetronomeLevel()));
+  level_.setValue(normalisedLevel(backend_.getMetronomeLevel()));
 
   const int numerator = backend_.getMetronomeTimeSignatureNumerator();
   const int denominator = backend_.getMetronomeTimeSignatureDenominator();

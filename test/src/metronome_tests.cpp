@@ -28,6 +28,56 @@ std::vector<float> render(MetronomeClock& clock, int totalSamples,
 
 }  // namespace
 
+TEST(MetronomeClockTest, LevelSupportsBoostAndClampsRange) {
+  MetronomeClock clock;
+  EXPECT_FLOAT_EQ(clock.getLevel(), 1.0f);
+
+  clock.setLevel(2.5f);
+  EXPECT_FLOAT_EQ(clock.getLevel(), 2.5f);
+
+  clock.setLevel(99.0f);
+  EXPECT_FLOAT_EQ(clock.getLevel(), 5.0f);
+
+  clock.setLevel(-1.0f);
+  EXPECT_FLOAT_EQ(clock.getLevel(), 0.0f);
+}
+
+TEST(MetronomeClockTest, BoostedClickUsesAvailableHeadroomWithoutClipping) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setLevel(5.0f);
+  clock.start();
+
+  std::vector<float> left(2048, 0.95f);
+  std::vector<float> right(2048, 0.95f);
+  clock.process(left.data(), right.data(), static_cast<int>(left.size()));
+
+  for (const float sample : left) {
+    EXPECT_LE(sample, 1.0f);
+    EXPECT_GE(sample, -1.0f);
+  }
+  for (const float sample : right) {
+    EXPECT_LE(sample, 1.0f);
+    EXPECT_GE(sample, -1.0f);
+  }
+}
+
+TEST(MetronomeClockTest, SilentProcessingKeepsTheClockMoving) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.start();
+
+  std::vector<float> silent(24000, 0.0f);
+  clock.process(silent.data(), nullptr, static_cast<int>(silent.size()), false);
+  EXPECT_TRUE(std::all_of(silent.begin(), silent.end(), [](float x) { return x == 0.0f; }));
+
+  std::vector<float> audible(512, 0.0f);
+  clock.process(audible.data(), nullptr, static_cast<int>(audible.size()), true);
+  EXPECT_NEAR(audible[0], 0.24f, 1.0e-5f);
+}
+
 TEST(MetronomeClockTest, EmitsQuarterNoteBeatsAtExactSamplePositions) {
   MetronomeClock clock;
   clock.prepare(48000.0);

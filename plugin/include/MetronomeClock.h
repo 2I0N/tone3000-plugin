@@ -75,9 +75,10 @@ public:
     return countInBars_.load(std::memory_order_relaxed);
   }
 
+  // Linear click gain: 1.0 is the existing level, 5.0 is +14 dB.
   void setLevel(float level) noexcept {
     if (std::isfinite(level))
-      level_.store(std::clamp(level, 0.0f, 1.0f), std::memory_order_relaxed);
+      level_.store(std::clamp(level, 0.0f, 5.0f), std::memory_order_relaxed);
   }
 
   float getLevel() const noexcept {
@@ -140,7 +141,8 @@ public:
   // Adds the click to the final, host-rate output buffer. This function is
   // allocation-free, lock-free and does not touch the guitar/effect chain.
   // Pass nullptr for right on a mono output.
-  void process(float* left, float* right, int numSamples) noexcept {
+  void process(float* left, float* right, int numSamples,
+               bool audible = true) noexcept {
     if (left == nullptr || numSamples <= 0)
       return;
 
@@ -221,9 +223,11 @@ public:
       }
 
       const float scaledClick = click * level;
-      left[i] += scaledClick;
-      if (right != nullptr)
-        right[i] += scaledClick;
+      if (audible && scaledClick != 0.0f) {
+        addClickWithinHeadroom(left[i], scaledClick);
+        if (right != nullptr)
+          addClickWithinHeadroom(right[i], scaledClick);
+      }
 
       samplesUntilNextBeat_ -= 1.0;
       if (samplesUntilNextBeat_ <= 0.0) {
@@ -239,6 +243,25 @@ private:
   static constexpr int kNoCommand = 0;
   static constexpr int kStartCommand = 1;
   static constexpr int kStopCommand = 2;
+
+  // Keep the guitar sample untouched and fit only the click into the
+  // available peak headroom. A soft knee avoids a hard edge when the click
+  // gain is pushed high; the final sum cannot exceed +/-1 because of the click.
+  static void addClickWithinHeadroom(float& output, float click) noexcept {
+    const float direction = click < 0.0f ? -1.0f : 1.0f;
+    const float room = 1.0f - output * direction;
+    if (room <= 0.0f)
+      return;
+
+    const float magnitude = std::abs(click);
+    const float knee = 0.7f * room;
+    float fitted = magnitude;
+    if (magnitude > knee) {
+      const float span = room - knee;
+      fitted = knee + span * std::tanh((magnitude - knee) / span);
+    }
+    output += direction * fitted;
+  }
 
   void beginBeat(double sampleRate, int numerator, int sound) noexcept {
     bool accented = false;
