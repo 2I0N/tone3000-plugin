@@ -623,6 +623,12 @@ public:
   void startMetronomeForLooperRecord() noexcept { metronome.startWithCountInBars(1); }
   void stopMetronome() noexcept { metronome.stop(); }
   bool isMetronomeRunning() const noexcept { return metronome.isRunning(); }
+  int getMetronomeCountInBeatNumber() const noexcept {
+    return metronome.getCountInBeatNumber();
+  }
+  int getMetronomeCountInBeatsTotal() const noexcept {
+    return metronome.getCountInBeatsTotal();
+  }
   void setMetronomeTempo(double bpm) noexcept { metronome.setTempo(bpm); }
   double getMetronomeTempo() const noexcept { return metronome.getTempo(); }
   void setMetronomeTimeSignature(int numerator, int denominator) noexcept {
