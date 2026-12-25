@@ -301,6 +301,26 @@ void ProcessorBackend::startAutoOffset() { processor_.startAutoOffset(); }
 void ProcessorBackend::cancelAutoOffset() { processor_.cancelAutoOffset(); }
 juce::var ProcessorBackend::pollAutoOffset() { return processor_.pollAutoOffset(); }
 
+void ProcessorBackend::startMetronome() { processor_.startMetronome(); }
+void ProcessorBackend::stopMetronome() { processor_.stopMetronome(); }
+bool ProcessorBackend::isMetronomeRunning() { return processor_.isMetronomeRunning(); }
+void ProcessorBackend::setMetronomeTempo(double bpm) { processor_.setMetronomeTempo(bpm); }
+double ProcessorBackend::getMetronomeTempo() { return processor_.getMetronomeTempo(); }
+bool ProcessorBackend::tapMetronomeTempo() { return processor_.tapMetronomeTempo(); }
+void ProcessorBackend::setMetronomeTimeSignature(int numerator, int denominator) {
+  processor_.setMetronomeTimeSignature(numerator, denominator);
+}
+int ProcessorBackend::getMetronomeTimeSignatureNumerator() {
+  return processor_.getMetronomeTimeSignatureNumerator();
+}
+int ProcessorBackend::getMetronomeTimeSignatureDenominator() {
+  return processor_.getMetronomeTimeSignatureDenominator();
+}
+void ProcessorBackend::setMetronomeCountInBars(int bars) { processor_.setMetronomeCountInBars(bars); }
+int ProcessorBackend::getMetronomeCountInBars() { return processor_.getMetronomeCountInBars(); }
+void ProcessorBackend::setMetronomeLevel(float level) { processor_.setMetronomeLevel(level); }
+float ProcessorBackend::getMetronomeLevel() { return processor_.getMetronomeLevel(); }
+
 // Native VST3 effect hosting
 juce::var ProcessorBackend::getVst3PluginList() { return processor_.getVst3PluginList(); }
 void ProcessorBackend::startVst3Scan() { processor_.startVst3Scan(); }

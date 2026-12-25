@@ -157,6 +157,21 @@ public:
   virtual void cancelAutoOffset() = 0;
   virtual juce::var pollAutoOffset() = 0;
 
+  // Independent host-rate metronome. Preview backends default to an idle 120 BPM clock.
+  virtual void startMetronome() {}
+  virtual void stopMetronome() {}
+  virtual bool isMetronomeRunning() { return false; }
+  virtual void setMetronomeTempo(double) {}
+  virtual double getMetronomeTempo() { return 120.0; }
+  virtual bool tapMetronomeTempo() { return false; }
+  virtual void setMetronomeTimeSignature(int, int) {}
+  virtual int getMetronomeTimeSignatureNumerator() { return 4; }
+  virtual int getMetronomeTimeSignatureDenominator() { return 4; }
+  virtual void setMetronomeCountInBars(int) {}
+  virtual int getMetronomeCountInBars() { return 0; }
+  virtual void setMetronomeLevel(float) {}
+  virtual float getMetronomeLevel() { return 1.0f; }
+
   // Native VST3 effect hosting (standalone only).
   virtual juce::var getVst3PluginList() { return juce::Array<juce::var>(); }
   virtual void startVst3Scan() {}

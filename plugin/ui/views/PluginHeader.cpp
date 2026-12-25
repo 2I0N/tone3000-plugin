@@ -222,7 +222,8 @@ PluginHeader::PluginHeader(Services& services)
     : services_(services),
       logo_(std::make_unique<LogoLink>()),
       presetBar_(services),
-      tuner_(custom_icons::kTuningFork, 28, 18) {
+      tuner_(custom_icons::kTuningFork, 28, 18),
+      metronomePanel_(services.backend) {
   addAndMakeVisible(*logo_);
   quickSlots_ = std::make_unique<QuickSlotBar>(*this, services_);
   addAndMakeVisible(*quickSlots_);
@@ -239,6 +240,22 @@ PluginHeader::PluginHeader(Services& services)
     if (onToggleTuner) onToggleTuner(!tunerShown_);
   };
   tools_.addAndMakeVisible(tuner_);
+
+  metronome_.setTitle("Metronome");
+  metronome_.setHelpText("Open tempo, time signature and click controls.");
+  metronome_.setFillWhenActive(true);
+  metronome_.onClick = [this] {
+    if (metronomePanel_.isOpen()) {
+      metronomePanel_.close();
+    } else {
+      metronomePanel_.refresh();
+      metronomePanel_.open(metronome_, Popover::Align::right, 8);
+    }
+    updateMetronomeButton();
+  };
+  metronomePanel_.onDismiss = [this] { updateMetronomeButton(); };
+  metronomePanel_.onRunningChanged = [this](bool) { updateMetronomeButton(); };
+  tools_.addAndMakeVisible(metronome_);
 
   closePluginWindows_.setName("Close all plug-in windows");
   closePluginWindows_.setHelpText("Close all plug-in windows");
@@ -276,7 +293,7 @@ PluginHeader::PluginHeader(Services& services)
   presetBar_.setExplicitFocusOrder(3);
   tools_.setExplicitFocusOrder(4);
   int order = 1;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &undo_, &redo_, &account_})
+  for (juce::Component* c : std::initializer_list<juce::Component*>{&stereo_, &closePluginWindows_, &tuner_, &metronome_, &undo_, &redo_, &account_})
     c->setExplicitFocusOrder(order++);
 
   services_.chain.addListener(this);
@@ -288,6 +305,7 @@ PluginHeader::PluginHeader(Services& services)
 }
 
 PluginHeader::~PluginHeader() {
+  metronomePanel_.close();
   services_.session.removeListener(this);
   services_.chain.removeListener(this);
 }
@@ -308,6 +326,12 @@ void PluginHeader::setTunerShown(bool shown) {
   // Lit + HIGHLIGHT fill while the tuner is up; the icon itself stays white.
   tuner_.setActive(true);
   tuner_.setFillWhenActive(shown);
+}
+
+void PluginHeader::updateMetronomeButton() {
+  const bool active = metronomePanel_.isOpen() || services_.backend.isMetronomeRunning();
+  metronome_.setActive(active);
+  metronome_.setFillWhenActive(active);
 }
 
 void PluginHeader::chainChanged(const ChainState& state) {
@@ -352,6 +376,7 @@ void PluginHeader::resized() {
   int x = place(account_, area.getRight()) - kGroupGap;
   x = place(redo_, x) - kPairGap;
   x = place(undo_, x) - kGroupGap;
+  x = place(metronome_, x) - kGroupGap;
   x = place(tuner_, x) - kGroupGap;
   if (closePluginWindows_.isVisible())
     x = place(closePluginWindows_, x) - kGroupGap;

@@ -627,7 +627,11 @@ public:
     metronome.setTimeSignature(numerator, denominator);
   }
   void setMetronomeCountInBars(int bars) noexcept { metronome.setCountInBars(bars); }
+  int getMetronomeCountInBars() const noexcept { return metronome.getCountInBars(); }
   void setMetronomeLevel(float level) noexcept { metronome.setLevel(level); }
+  float getMetronomeLevel() const noexcept { return metronome.getLevel(); }
+  int getMetronomeTimeSignatureNumerator() const noexcept { return metronome.getTimeSignatureNumerator(); }
+  int getMetronomeTimeSignatureDenominator() const noexcept { return metronome.getTimeSignatureDenominator(); }
   bool tapMetronomeTempo() noexcept {
     return metronome.tapTempo(juce::Time::getMillisecondCounterHiRes());
   }

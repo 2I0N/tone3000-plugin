@@ -1,10 +1,11 @@
 // Full-width top bar (port of PluginHeader.tsx): logo, preset controls,
-// stereo toggle, tuner, undo/redo and the account menu.
+// stereo toggle, tuner, metronome, undo/redo and the account menu.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include "AccountMenu.h"
+#include "MetronomePopover.h"
 #include "PresetBar.h"
 #include "StereoModeToggle.h"
 #include "core/Design.h"
@@ -46,6 +47,7 @@ private:
   // Signed in / out, or the identity refreshed: the account pill's menu
   // and avatar follow the session.
   void sessionChanged() override;
+  void updateMetronomeButton();
 
   Services& services_;
   juce::String avatarUrl_;
@@ -54,6 +56,8 @@ private:
   PresetBar presetBar_;
   StereoModeToggle stereo_;
   IconButton tuner_;
+  IconButton metronome_{Icon::AudioLines, 28};
+  MetronomePopover metronomePanel_;
   IconButton closePluginWindows_{Icon::X, 28};
   IconButton undo_{Icon::Undo2, 28};
   IconButton redo_{Icon::Redo2, 28};
