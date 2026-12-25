@@ -72,6 +72,10 @@ public:
     pendingCommand_.store(kRecordCommand, std::memory_order_release);
   }
 
+  void cancelPendingCommand() noexcept {
+    pendingCommand_.store(kNoCommand, std::memory_order_release);
+  }
+
   void requestPlay() noexcept {
     pendingCommand_.store(kPlayCommand, std::memory_order_release);
   }
