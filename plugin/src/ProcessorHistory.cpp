@@ -48,6 +48,7 @@ void TONE3000Processor::pushChainHistory(const juce::String& coalesceKey) {
   // no longer a faithful copy of the slot file, even if models are still
   // finishing their background preparation.
   quickSlotBaselineRefreshPending.store(false, std::memory_order_relaxed);
+  quickSlotActiveRevisionValid.store(false, std::memory_order_relaxed);
 
   // Mid-gesture updates skip the (comparatively pricey) serialization
   // entirely; the entry on top of the stack already holds the pre-gesture

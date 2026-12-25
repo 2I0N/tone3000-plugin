@@ -201,7 +201,10 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
 }
 
 void TONE3000Processor::refreshQuickSlotActiveRevision() {
-  if (!quickSlotBaselineRefreshPending)
+  // A baseline already established by a successful slot load/store may be
+  // refreshed after a VST3 editor closes without changing any plugin state.
+  // Normal edits clear both flags and can never be re-blessed here.
+  if (!quickSlotBaselineRefreshPending && !quickSlotActiveRevisionValid)
     return;
 
   if (validQuickSlot(activeQuickSlot) &&

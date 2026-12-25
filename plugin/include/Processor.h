@@ -1119,7 +1119,7 @@ private:
   int activeQuickSlot = 0;  // 0 = none; 1..4 = last recalled/stored slot
   // A parked copy is valid only while this revision remains unchanged.
   juce::uint32 quickSlotActiveRevision{0};
-  bool quickSlotActiveRevisionValid{false};
+  std::atomic<bool> quickSlotActiveRevisionValid{false};
   // Set only by a quick-slot load/store; generic undo/redo restores must not
   // establish a new baseline for a slot whose saved file they did not load.
   std::atomic<bool> quickSlotBaselineRefreshPending{false};
@@ -1383,6 +1383,7 @@ private:
     // A user/host parameter gesture during an in-flight quick-slot restore
     // must not be absorbed into the saved slot's cache baseline.
     quickSlotBaselineRefreshPending.store(false, std::memory_order_relaxed);
+    quickSlotActiveRevisionValid.store(false, std::memory_order_relaxed);
     pendingParamBumpAt.store(juce::Time::currentTimeMillis());
   }
 

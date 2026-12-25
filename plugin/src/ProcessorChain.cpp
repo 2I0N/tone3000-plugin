@@ -2490,6 +2490,8 @@ bool TONE3000Processor::openVst3Editor(const std::string& blockId) {
     if (ChainBlock* block = findBlockById(blockId)) {
       block->vst3EditorOpen.store(false);
       bumpChainRevision();
+      if (quickSlotBaselineRefreshPending || quickSlotActiveRevisionValid)
+        refreshQuickSlotActiveRevision();
     }
   });
   if (opened) {
