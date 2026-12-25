@@ -409,7 +409,7 @@ void MetronomePopover::paint(juce::Graphics& g) {
   }
 
   // Enlarge the toolbar SVG directly rather than inventing a new drawing:
-  // the same tapered outline and the same two-segment pendulum mark.
+  // the same tapered outline and a single swinging pendulum line.
   constexpr float centreX = kWidth * 0.5f;
   constexpr float scale = 2.8f;
   constexpr float topY = 8.0f;
@@ -428,16 +428,6 @@ void MetronomePopover::paint(juce::Graphics& g) {
   g.strokePath(casing, juce::PathStrokeType(1.7f));
 
   const double bpm = backend_.getMetronomeTempo();
-  const int denominator = backend_.getMetronomeTimeSignatureDenominator();
-  const double clickRateBpm = juce::jlimit(30.0, 1200.0, bpm * denominator / 4.0);
-
-  // The weight is the small angled end of the toolbar glyph's pendulum path.
-  // Its position slides along the rod with tempo, like the real icon's marker.
-  const float sliderTempo = juce::jlimit(30.0f, 300.0f,
-                                         static_cast<float>(clickRateBpm));
-  const float weightDistance = juce::jmap(sliderTempo, 30.0f, 300.0f,
-                                          11.5f * scale, 6.5f * scale);
-
   // SVG path: M12 6 v10 l4 -2.5. Rotate these same segments around (12, 6).
   const float pivotX = centreX;
   const float pivotY = topY + 3.0f * scale;
@@ -450,17 +440,6 @@ void MetronomePopover::paint(juce::Graphics& g) {
       pivotY + cosA * (10.0f * scale)};
   g.setColour(pendulumColour);
   g.drawLine(pivotX, pivotY, rodEnd.x, rodEnd.y, 2.2f);
-
-  // The short diagonal stroke is offset along the rod and rotates with it.
-  const float weightBaseX = pivotX + sinA * weightDistance;
-  const float weightBaseY = pivotY + cosA * weightDistance;
-  const float weightDx = (4.0f * cosA + 2.5f * sinA) * scale;
-  const float weightDy = (4.0f * sinA - 2.5f * cosA) * scale;
-  g.drawLine(weightBaseX, weightBaseY,
-             weightBaseX + weightDx, weightBaseY + weightDy, 2.6f);
-
-  g.setColour(pendulumColour);
-  g.fillEllipse(pivotX - 2.0f, pivotY - 2.0f, 4.0f, 4.0f);
 
   // Keep the tempo readable below the enlarged glyph, without a separate dial
   // or decorative base competing with the icon itself.
