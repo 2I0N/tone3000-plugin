@@ -101,10 +101,11 @@ TEST(LooperEngineTest, OverdubIsToggledAtTheBarAndAddsToTheExistingLoop) {
 
   // Toggle overdub off at the next bar. Playback exposes the overdub.
   looper.requestOverdub();
-  std::array<float, 1> verify{{0.0f}};
-  looper.process(verify.data(), nullptr, 1, downbeat.data(), 1);
+  std::array<float, 2> verify{{0.0f, 0.0f}};
+  looper.process(verify.data(), nullptr, 2, downbeat.data(), 1);
   EXPECT_EQ(looper.getState(), State::Playing);
-  EXPECT_FLOAT_EQ(verify[0], 0.25f);
+  EXPECT_FLOAT_EQ(verify[0], 0.1f);
+  EXPECT_FLOAT_EQ(verify[1], 0.25f);
 }
 
 TEST(LooperEngineTest, StopLeavesTheLoopAvailableForRestart) {
