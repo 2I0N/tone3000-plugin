@@ -181,6 +181,7 @@ public:
   virtual void setLooperLockTone(bool) {}
   virtual bool getLooperLockTone() { return false; }
   virtual bool isLooperLoopToneLocked() { return false; }
+  virtual bool canTrimLooperToPreviousBar() { return false; }
   virtual int getLooperState() { return 0; }
   virtual bool hasLooperLoop() { return false; }
   virtual std::size_t getLooperLoopLengthSamples() { return 0; }

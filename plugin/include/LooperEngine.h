@@ -162,6 +162,12 @@ public:
     return capacityReached_.load(std::memory_order_acquire);
   }
 
+  // True only after at least one full recorded bar has completed. Before
+  // that point, the previous metronome boundary predates this take.
+  bool canTrimToPreviousBar() const noexcept {
+    return reportedCanTrimToPreviousBar_.load(std::memory_order_acquire);
+  }
+
   // Message-thread-safe waveform snapshot. The audio thread writes only the
   // atomic peak envelope, never the loop sample vectors read by playback.
   // Output is resampled to numPoints so the view can choose its own width.
@@ -245,6 +251,7 @@ private:
     writePosition_ = 0;
     playPosition_ = 0;
     recordingBarStartPosition_ = 0;
+    reportedCanTrimToPreviousBar_.store(false, std::memory_order_release);
     loopToneLocked_ = false;
     reportedLoopToneLocked_.store(false, std::memory_order_release);
     reportedLoopLength_.store(0, std::memory_order_release);
@@ -284,6 +291,7 @@ private:
         loopToneLocked_ = lockToneEnabled_.load(std::memory_order_acquire);
         reportedLoopToneLocked_.store(loopToneLocked_, std::memory_order_release);
         recordingBarStartPosition_ = 0;
+        reportedCanTrimToPreviousBar_.store(false, std::memory_order_release);
         for (auto& peak : waveformPeaks_)
           peak.store(0.0f, std::memory_order_relaxed);
         reportedRecordingLength_.store(0, std::memory_order_release);
@@ -378,8 +386,11 @@ private:
       cursor = offset;
 
       if (event.isDownbeat && !event.isCountIn) {
-        if (audioState_ == State::Recording)
+        if (audioState_ == State::Recording) {
           recordingBarStartPosition_ = writePosition_;
+          reportedCanTrimToPreviousBar_.store(
+              recordingBarStartPosition_ > 0, std::memory_order_release);
+        }
         applyPendingCommand();
       }
     }
@@ -468,6 +479,7 @@ private:
   std::atomic<int> pendingCommand_{kNoCommand};
   std::atomic<bool> lockToneEnabled_{false};
   std::atomic<bool> reportedLoopToneLocked_{false};
+  std::atomic<bool> reportedCanTrimToPreviousBar_{false};
   std::atomic<int> reportedState_{static_cast<int>(State::Empty)};
   std::atomic<std::size_t> reportedLoopLength_{0};
   std::atomic<std::size_t> reportedRecordingLength_{0};

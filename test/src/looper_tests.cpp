@@ -202,6 +202,33 @@ TEST(LooperEngineTest, PlaybackCanStopImmediatelyWithoutAnotherBeat) {
   EXPECT_FLOAT_EQ(stopped[0], 0.37f);
 }
 
+TEST(LooperEngineTest, PreviousBarTrimIsUnavailableUntilOneFullBarIsRecorded) {
+  LooperEngine looper;
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  EXPECT_FALSE(looper.canTrimToPreviousBar());
+
+  looper.requestRecord();
+  std::array<float, 4> firstBar{{0.1f, 0.2f, 0.3f, 0.4f}};
+  looper.process(firstBar.data(), nullptr, static_cast<int>(firstBar.size()),
+                 downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+  EXPECT_FALSE(looper.canTrimToPreviousBar());
+
+  // The next non-count-in downbeat confirms the first full bar is complete.
+  std::array<float, 1> nextBar{{0.5f}};
+  looper.process(nextBar.data(), nullptr, static_cast<int>(nextBar.size()),
+                 downbeat.data(), 1);
+  EXPECT_TRUE(looper.canTrimToPreviousBar());
+
+  looper.requestStopAtPreviousBar();
+  std::array<float, 1> tail{{0.6f}};
+  looper.process(tail.data(), nullptr, static_cast<int>(tail.size()), nullptr, 0);
+  EXPECT_EQ(looper.getState(), State::Playing);
+  EXPECT_EQ(looper.getLoopLengthSamples(), 4u);
+}
+
 TEST(LooperEngineTest, PreviousBarStopTrimsTheCurrentPartialBar) {
   LooperEngine looper;
   looper.prepare(48000.0, 1.0);

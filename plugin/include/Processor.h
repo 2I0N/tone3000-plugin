@@ -668,6 +668,9 @@ public:
   void setLooperLockTone(bool enabled) noexcept { looper.setLockTone(enabled); }
   bool getLooperLockTone() const noexcept { return looper.getLockTone(); }
   bool isLooperLoopToneLocked() const noexcept { return looper.isLoopToneLocked(); }
+  bool canTrimLooperToPreviousBar() const noexcept {
+    return looper.canTrimToPreviousBar();
+  }
   void setLooperFeedback(float feedback) noexcept { looper.setFeedback(feedback); }
   LooperEngine::State getLooperState() const noexcept { return looper.getState(); }
   bool hasLooperLoop() const noexcept { return looper.hasLoop(); }

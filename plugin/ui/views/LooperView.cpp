@@ -150,7 +150,8 @@ void LooperView::stopRecording() {
 
   // Use the nearest bar boundary. When trimming back to the previous one,
   // realign the transport to the loop's new start at the same sample.
-  if (backend_.getMetronomeBarPhase() <= 0.5f) {
+  if (backend_.getMetronomeBarPhase() <= 0.5f &&
+      backend_.canTrimLooperToPreviousBar()) {
     backend_.resetLooperTransportBarPhase();
     backend_.requestLooperStopAtPreviousBar();
   } else {

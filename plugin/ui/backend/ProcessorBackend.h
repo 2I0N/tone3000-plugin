@@ -150,6 +150,7 @@ public:
   void setLooperLockTone(bool enabled) override;
   bool getLooperLockTone() override;
   bool isLooperLoopToneLocked() override;
+  bool canTrimLooperToPreviousBar() override;
   int getLooperState() override;
   bool hasLooperLoop() override;
   std::size_t getLooperLoopLengthSamples() override;

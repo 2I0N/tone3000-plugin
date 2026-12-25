@@ -340,6 +340,7 @@ void ProcessorBackend::requestLooperOverdub() { processor_.requestLooperOverdub(
 void ProcessorBackend::setLooperLockTone(bool enabled) { processor_.setLooperLockTone(enabled); }
 bool ProcessorBackend::getLooperLockTone() { return processor_.getLooperLockTone(); }
 bool ProcessorBackend::isLooperLoopToneLocked() { return processor_.isLooperLoopToneLocked(); }
+bool ProcessorBackend::canTrimLooperToPreviousBar() { return processor_.canTrimLooperToPreviousBar(); }
 int ProcessorBackend::getLooperState() { return static_cast<int>(processor_.getLooperState()); }
 bool ProcessorBackend::hasLooperLoop() { return processor_.hasLooperLoop(); }
 std::size_t ProcessorBackend::getLooperLoopLengthSamples() { return processor_.getLooperLoopLengthSamples(); }
