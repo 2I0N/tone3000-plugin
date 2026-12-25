@@ -537,7 +537,7 @@ SettingsScreen* PluginRoot::settingsInFront() const {
 DragScroller* PluginRoot::frontScroller() {
   if (frontModal() != nullptr) return nullptr;  // behind a scrim: nothing moves
   if (settings_ != nullptr) return &settings_->scroller();
-  if (tunerShown() || signInShown()) return nullptr;  // neither screen scrolls
+  if (tunerShown() || looperShown() || signInShown()) return nullptr;  // takeover screens do not scroll
   if (browserShown()) return &browser_->scroller();
   return &main_.chainScreen().scroller();
 }
