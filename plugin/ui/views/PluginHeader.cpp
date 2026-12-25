@@ -327,6 +327,7 @@ PluginHeader::PluginHeader(Services& services)
 
 PluginHeader::~PluginHeader() {
   metronomePanel_.close();
+  looperPanel_.close();
   services_.session.removeListener(this);
   services_.chain.removeListener(this);
 }
