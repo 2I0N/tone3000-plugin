@@ -26,10 +26,12 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   if (chainBranch.active) {
     snapshot.setProperty("branched", true, nullptr);
     snapshot.setProperty("branchSide", chainSideName(chainBranch.home), nullptr);
+    snapshot.setProperty("branchStereoSplit", chainBranch.stereoSplit, nullptr);
   }
   if (chainMerge.active) {
     snapshot.setProperty("merged", true, nullptr);
     snapshot.setProperty("mergeSide", chainSideName(chainMerge.home), nullptr);
+    snapshot.setProperty("mergeLevelDb", chainMerge.levelDb, nullptr);
   }
   for (const ChainSide side : kChainSides) {
     if ((side == ChainSide::Head && !chainBranch.active) ||
@@ -273,8 +275,15 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
     return snapshot.getProperty(property).toString() == "right" ? ChainSide::Right
                                                                 : ChainSide::Left;
   };
-  chainBranch = {static_cast<bool>(snapshot.getProperty("branched", false)), homeOf("branchSide")};
-  chainMerge = {static_cast<bool>(snapshot.getProperty("merged", false)), homeOf("mergeSide")};
+  chainBranch.active = static_cast<bool>(snapshot.getProperty("branched", false));
+  chainBranch.home = homeOf("branchSide");
+  chainBranch.stereoSplit = static_cast<bool>(
+      snapshot.getProperty("branchStereoSplit", false));
+  chainMerge.active = static_cast<bool>(snapshot.getProperty("merged", false));
+  chainMerge.home = homeOf("mergeSide");
+  chainMerge.levelDb = juce::jlimit(
+      kMinMergeLevelDb, kMaxMergeLevelDb,
+      static_cast<float>(snapshot.getProperty("mergeLevelDb", 0.0)));
   // Before any block loads: the placement sets the voice count they build.
   spreadPre.store(static_cast<bool>(snapshot.getProperty("spreadPre", false)));
 

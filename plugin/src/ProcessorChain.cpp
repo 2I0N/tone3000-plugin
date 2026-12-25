@@ -1714,8 +1714,11 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
 }
 
 bool TONE3000Processor::setChainBranchStereoSplit(bool stereo) {
-  if (!chainBranch.active || chainBranch.stereoSplit == stereo)
-    return false;
+  {
+    juce::ScopedLock lock(chainMutex);
+    if (!chainBranch.active || chainBranch.stereoSplit == stereo)
+      return false;
+  }
 
   ChainEditFade editFade(*this);
   juce::ScopedLock lock(chainMutex);
