@@ -59,10 +59,11 @@ public:
   }
 
   void setSelected(bool selected) {
-    if (selected_ == selected) return;
-    selected_ = selected;
+    if (selected_ != selected) {
+      selected_ = selected;
+      repaint();
+    }
     setDescription(selected_ ? "Selected" : "Not selected");
-    repaint();
   }
 
   void paintButton(juce::Graphics& g, bool highlighted, bool down) override {
@@ -175,6 +176,7 @@ void MetronomePopover::syncRunning() {
   startStop_.setLabel(running ? "STOP" : "START");
   startStop_.setTitle(running ? "Stop metronome" : "Start metronome");
   startStop_.setHelpText(running ? "Stop the metronome click." : "Start the metronome click.");
+  resized();
   if (onRunningChanged) onRunningChanged(running);
 }
 
