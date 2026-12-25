@@ -36,6 +36,7 @@ PluginRoot::PluginRoot(Services& services)
   setDescription("With a control focused, period and comma move to the next and previous group of controls.");
 
   header_.onToggleTuner = [this](bool show) { setTunerShown(show); };
+  header_.onOpenLooper = [this] { setLooperShown(!looperShown()); };
   header_.onStereoToggle = [this](bool stereo) {
     closeTunerThen([&] { services_.chain.setStereoMode(stereo); });
   };
@@ -588,6 +589,10 @@ bool PluginRoot::closeFrontScreen() {
     closeSettings();  // returns focus to settingsOpener_
     return true;
   }
+  if (looperShown()) {
+    setLooperShown(false);  // returns focus to the toolbar
+    return true;
+  }
   if (tunerShown()) {
     setTunerShown(false);  // returns focus to the tuner button
     return true;
@@ -632,6 +637,8 @@ void PluginRoot::handleBannerAction(BannerAction action) {
 
 // Takeovers
 void PluginRoot::setTunerShown(bool shown) {
+  if (shown && looperShown())
+    setLooperShown(false);
   if (shown == tunerShown()) return;
   // A MIDI toggle can arrive while the DAW owns focus. Move focus only
   // within an active editor, and on close only if the tuner held it.
@@ -651,6 +658,39 @@ void PluginRoot::setTunerShown(bool shown) {
   if (!moveFocus) return;
   if (shown) tuner_->grabKeyboardFocus();
   else header_.focusTunerButton();
+}
+
+void PluginRoot::setLooperShown(bool shown) {
+  if (shown && tunerShown())
+    setTunerShown(false);
+  if (shown == looperShown()) return;
+
+  const bool moveFocus = frontModal() == nullptr && getPeer() != nullptr &&
+      getPeer()->isFocused() &&
+      (shown ? hasKeyboardFocus(true) : looper_->hasKeyboardFocus(true));
+
+  if (shown) {
+    // The toolbar remains visible above the takeover. Abandon an in-flight
+    // browser selection so the looper always opens over the normal shell.
+    if (browserShown()) {
+      services_.loadFlow.clearPendingTargets();
+      setBrowserShown(false);
+    }
+    looper_ = std::make_unique<LooperView>(services_.backend);
+    looper_->onClose = [this] { setLooperShown(false); };
+    addAndMakeVisible(*looper_);
+    overlay_.toFront(false);
+  } else {
+    looper_.reset();
+  }
+
+  syncTakeovers();
+  header_.setLooperShown(shown);
+  resized();
+
+  if (!moveFocus) return;
+  if (shown) looper_->grabKeyboardFocus();
+  else header_.grabKeyboardFocus();
 }
 
 // The MIDI-mapped tuner control.
@@ -704,12 +744,14 @@ void PluginRoot::setBrowserShown(bool shown) {
 // What a takeover covers is hidden, not left painting underneath: the meters
 // tick at 30 Hz and would otherwise repaint for nothing.
 void PluginRoot::syncTakeovers() {
-  const bool tuner = tunerShown(), browser = browserShown(), signIn = signInShown();
+  const bool tuner = tunerShown(), looper = looperShown();
+  const bool browser = browserShown(), signIn = signInShown();
   const bool column = browser || signIn;  // something covers the whole column
-  main_.setVisible(!tuner && !column);
-  faceplate_.setVisible(tuner || !column);
-  if (browser_) browser_->setVisible(!tuner && !signIn);
-  if (signIn_) signIn_->setVisible(!tuner);
+  main_.setVisible(!tuner && !looper && !column);
+  faceplate_.setVisible(tuner || looper || !column);
+  if (browser_) browser_->setVisible(!tuner && !looper && !signIn);
+  if (signIn_) signIn_->setVisible(!tuner && !looper);
+  if (looper_) looper_->setVisible(!tuner);
 }
 
 void PluginRoot::closeTunerThen(const std::function<void()>& fn) {
@@ -718,6 +760,7 @@ void PluginRoot::closeTunerThen(const std::function<void()>& fn) {
 }
 
 void PluginRoot::showChainThen(const std::function<void()>& fn) {
+  setLooperShown(false);
   setTunerShown(false);
   if (browserShown()) {
     services_.loadFlow.clearPendingTargets();
@@ -793,6 +836,7 @@ void PluginRoot::resized() {
   faceplate_.setBounds(column.removeFromBottom(Faceplate::kHeight));
   main_.setBounds(column);
   if (tuner_) tuner_->setBounds(column);
+  if (looper_) looper_->setBounds(column);
 
   // The toast floats above the faceplate, measured from the overlay's bottom;
   // over the tone browser or the sign-in screen (no faceplate) it floats the
