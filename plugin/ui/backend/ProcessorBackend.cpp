@@ -302,6 +302,7 @@ void ProcessorBackend::cancelAutoOffset() { processor_.cancelAutoOffset(); }
 juce::var ProcessorBackend::pollAutoOffset() { return processor_.pollAutoOffset(); }
 
 void ProcessorBackend::startMetronome() { processor_.startMetronome(); }
+void ProcessorBackend::startMetronomeForLooperRecord() { processor_.startMetronomeForLooperRecord(); }
 void ProcessorBackend::stopMetronome() { processor_.stopMetronome(); }
 bool ProcessorBackend::isMetronomeRunning() { return processor_.isMetronomeRunning(); }
 void ProcessorBackend::setMetronomeTempo(double bpm) { processor_.setMetronomeTempo(bpm); }
