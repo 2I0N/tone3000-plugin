@@ -2393,6 +2393,14 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
     return head + std::max(main, parallel) + tail;
   };
 
+  // Plugin latency is reported in base-rate samples, whereas these rings
+  // process the oversampled chain buffers. Convert before comparing/applying
+  // the per-lane and final Left/Right compensation.
+  const int oversampleFactor = juce::jmax(1, chainOversampleFactor.load());
+  const auto toChainSamples = [oversampleFactor](int baseRateSamples) {
+    return juce::jlimit(0, kMaxVst3CompDelaySamples, baseRateSamples) *
+           oversampleFactor;
+  };
   const auto setPairDelays = [](int mainLatency, int parallelLatency,
                                 LaneDelayLine& mainDelay,
                                 LaneDelayLine& parallelDelay) {
@@ -2403,8 +2411,10 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   if (chainBranch.active) {
     const int main = laneLatencyBase(lane(ChainSide::Left));
     const int parallel = laneLatencyBase(lane(ChainSide::Parallel));
-    setPairDelays(main, parallel, vst3CompDelayL, vst3CompDelayR);
-    setPairDelays(main, parallel, vst3CompDelayMonoL, vst3CompDelayMonoR);
+    setPairDelays(toChainSamples(main), toChainSamples(parallel),
+                  vst3CompDelayL, vst3CompDelayR);
+    setPairDelays(toChainSamples(main), toChainSamples(parallel),
+                  vst3CompDelayMonoL, vst3CompDelayMonoR);
   } else {
     vst3CompDelayL.setDelay(0);
     vst3CompDelayR.setDelay(0);
@@ -2415,9 +2425,9 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   if (chainBranchRight.active) {
     const int mainRight = laneLatencyBase(lane(ChainSide::Right));
     const int parallelRight = laneLatencyBase(lane(ChainSide::ParallelRight));
-    setPairDelays(mainRight, parallelRight,
+    setPairDelays(toChainSamples(mainRight), toChainSamples(parallelRight),
                   vst3CompDelayMainRight, vst3CompDelayParallelRight);
-    setPairDelays(mainRight, parallelRight,
+    setPairDelays(toChainSamples(mainRight), toChainSamples(parallelRight),
                   vst3CompDelayMainRight2, vst3CompDelayParallelRight2);
   } else {
     vst3CompDelayMainRight.setDelay(0);
@@ -2430,8 +2440,8 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   const int leftLatency = routeLatency(ChainSide::Left);
   const int rightLatency = routeLatency(ChainSide::Right);
   if (stereo) {
-    vst3CompDelayOther.setDelay(juce::jmax(0, rightLatency - leftLatency));
-    vst3CompDelaySelected.setDelay(juce::jmax(0, leftLatency - rightLatency));
+    vst3CompDelayOther.setDelay(toChainSamples(juce::jmax(0, rightLatency - leftLatency)));
+    vst3CompDelaySelected.setDelay(toChainSamples(juce::jmax(0, leftLatency - rightLatency)));
   } else {
     vst3CompDelayOther.setDelay(0);
     vst3CompDelaySelected.setDelay(0);

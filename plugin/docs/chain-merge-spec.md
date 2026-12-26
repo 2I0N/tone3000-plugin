@@ -129,6 +129,12 @@ and the faster channel is delayed to match the slower channel. The host-facing
 latency report includes each channel's Head, slower Main/Parallel path and
 optional Tail; it reports the larger complete channel latency in stereo mode.
 
+VST3 reports latency in base-rate samples. Before applying it, the processor
+converts the offset to chain-domain samples using the active oversampling
+factor; the preallocated two-second delay capacity is scaled in the same way.
+The host-facing latency report remains in host-rate samples and is not
+multiplied by the chain oversampling factor.
+
 This compensation uses VST3-reported latency. It does not infer delays baked
 into NAM models, IR captures, or arbitrary third-party effects.
 

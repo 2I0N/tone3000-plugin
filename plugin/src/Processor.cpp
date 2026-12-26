@@ -1801,12 +1801,17 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   }
 
   mergeProbeTailScratch.setSize(2, frames, false, false, true);
+  // VST3 reports latency at the 48 kHz base-rate island. These delay rings
+  // run in the oversampled chain domain, so capacity must scale with the
+  // active factor to preserve the same two-second compensation range.
+  const int chainRateDelayCapacity =
+      kMaxVst3CompDelaySamples * juce::jmax(1, chainOversampleFactor.load());
   for (auto* delay : {&vst3CompDelayL, &vst3CompDelayR,
                       &vst3CompDelayMonoL, &vst3CompDelayMonoR,
                       &vst3CompDelayMainRight, &vst3CompDelayParallelRight,
                       &vst3CompDelayMainRight2, &vst3CompDelayParallelRight2,
                       &vst3CompDelayOther, &vst3CompDelaySelected})
-    delay->prepare(kMaxVst3CompDelaySamples);
+    delay->prepare(chainRateDelayCapacity);
   refreshVst3LatencyCompensation();
 }
 
