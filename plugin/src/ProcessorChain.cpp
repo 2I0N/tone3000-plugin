@@ -22,6 +22,10 @@ bool TONE3000Processor::laneLive(ChainSide side) const {
 }
 
 ChainSide TONE3000Processor::activeEditSide() const {
+  // A Right-origin branch may remain the selected mono rig after stereo is
+  // switched off. Prefer it over the default Left pending-add lane.
+  if (!stereoEnabled.load() && chainBranchRight.active && !chainBranch.active)
+    return ChainSide::Right;
   if (laneLive(pendingAddSide))
     return pendingAddSide;
   if (chainBranchRight.active && !chainBranch.active)
@@ -1590,7 +1594,11 @@ juce::var TONE3000Processor::getMeterLevels() const {
     // the routing state. Hold time is a few property writes, so contention
     // with the audio thread is negligible even at per-frame polling rates.
     juce::ScopedLock lock(chainMutex);
-    root->setProperty("correlation", mergeMixing() ? mergeMixer.correlation()
+    const ChainSide correlationHome = routeHomeOf(activeEditSide());
+    const float branchCorrelation =
+        correlationHome == ChainSide::Right ? mergeMixerRight.correlation()
+                                             : mergeMixer.correlation();
+    root->setProperty("correlation", mergeMixing() ? branchCorrelation
                                      : !stereoEnabled.load() ? spreadCorrelation.value()
                                                              : stereoOffset.correlation());
     for (const auto& chain : lanes) {

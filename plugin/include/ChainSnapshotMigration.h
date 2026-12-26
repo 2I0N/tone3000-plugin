@@ -28,11 +28,56 @@ inline juce::ValueTree migrated(const juce::ValueTree& snapshot) {
   static const juce::Identifier branchAfter("branchAfterBlockId");
   static const juce::Identifier branchSide("branchSide");
 
-  const bool alreadyParallel = snapshot.getChildWithName(parallelLane).isValid() ||
-      snapshot.getChildWithName("ParallelRightChainBlocks").isValid();
+  const bool leftParallel = snapshot.getChildWithName(parallelLane).isValid();
+  const bool rightParallel = snapshot.getChildWithName("ParallelRightChainBlocks").isValid();
   const bool hasLegacyTap = snapshot.hasProperty(branchAfter);
   const bool hasOldBranch = static_cast<bool>(snapshot.getProperty("branched", false));
   const bool hasOldMerge = static_cast<bool>(snapshot.getProperty("merged", false));
+
+  // The first channel-local routing release only had one Parallel lane. A
+  // Right-origin graph used the same generic Head/Parallel/Tail children
+  // plus branchSide="right". Move those children and metadata into the
+  // independent Right graph rather than mistaking it for a new Left graph.
+  if (leftParallel && hasOldBranch &&
+      snapshot.getProperty(branchSide).toString() == "right" &&
+      !rightParallel && !static_cast<bool>(snapshot.getProperty("branchedRight", false))) {
+    juce::ValueTree out = snapshot.createCopy();
+    const auto moveLane = [&](const juce::Identifier& from, const juce::Identifier& to) {
+      auto child = out.getChildWithName(from);
+      if (child.isValid()) {
+        child.setType(to, nullptr);
+      }
+    };
+    moveLane(headLane, "HeadRightChainBlocks");
+    moveLane(parallelLane, "ParallelRightChainBlocks");
+    moveLane(tailLane, "TailRightChainBlocks");
+
+    out.setProperty("branchedRight", true, nullptr);
+    out.setProperty("branchRightSplitBalance",
+                    out.getProperty("branchSplitBalance", 0.5), nullptr);
+    out.setProperty("branchRightMergeBalance",
+                    out.getProperty("branchMergeBalance", 0.5), nullptr);
+    out.setProperty("branchRightPhaseOffsetMs",
+                    out.getProperty("branchPhaseOffsetMs", 0.0), nullptr);
+    out.setProperty("branchRightPhaseInverted",
+                    out.getProperty("branchPhaseInverted", false), nullptr);
+    out.setProperty("branchRightPhaseAligned",
+                    out.getProperty("branchPhaseAligned", false), nullptr);
+    if (hasOldMerge) {
+      out.setProperty("mergedRight", true, nullptr);
+      out.setProperty("mergeRightFromParallel",
+                      out.getProperty("mergeFromParallel", false), nullptr);
+    }
+    for (const auto* key : {"branched", "branchSide", "branchSplitBalance",
+                            "branchMergeBalance", "branchPhaseOffsetMs",
+                            "branchPhaseInverted", "branchPhaseAligned",
+                            "merged", "mergeSide", "mergeFromParallel",
+                            "mergeLevelDb"})
+      out.removeProperty(key, nullptr);
+    return out;
+  }
+
+  const bool alreadyParallel = leftParallel || rightParallel;
   if (alreadyParallel || (!hasLegacyTap && !hasOldBranch && !hasOldMerge))
     return snapshot;
 

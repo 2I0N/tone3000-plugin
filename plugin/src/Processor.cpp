@@ -2336,7 +2336,7 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // losing the mode mid-run cancels (the atomic flip is audio-thread safe).
   // #########################
   if (autoOffset.state() != AutoOffset::State::Idle &&
-      !stereoEnabled.load() && !chainBranch.active)
+      !stereoEnabled.load() && !chainBranch.active && !chainBranchRight.active)
     autoOffset.cancel();
   rtMergeProbeBypass = autoOffset.renderProbeInput(buffer.getWritePointer(0), numSamples);
   if (rtMergeProbeBypass && numChannels > 1)
