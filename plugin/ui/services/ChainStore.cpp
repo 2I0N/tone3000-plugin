@@ -204,9 +204,9 @@ bool ChainStore::setBranch(ChainSide side, const std::string& afterBlockId) {
                "Could not split here. Select a channel with no existing parallel split.");
 }
 
-bool ChainStore::clearBranch() {
-  return route([&] { return backend_.clearChainBranch(); },
-               "Branch removed. The shared effects went back to their chain.", "Could not remove branch.");
+bool ChainStore::clearBranch(ChainSide home) {
+  return route([&] { return backend_.clearChainBranch(toString(home)); },
+               "Branch removed. Its effects went back to the source chain.", "Could not remove branch.");
 }
 
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
@@ -215,16 +215,16 @@ bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
                "Could not merge here. Choose a point on one of the two parallel paths.");
 }
 
-bool ChainStore::clearMerge() {
-  return route([&] { return backend_.clearChainMerge(); },
-               "Merge removed. The shared effects went back to their chain.", "Could not remove merge.");
+bool ChainStore::clearMerge(ChainSide home) {
+  return route([&] { return backend_.clearChainMerge(toString(home)); },
+               "Merge removed. Its effects went back to the parallel route.", "Could not remove merge.");
 }
 
-void ChainStore::setBranchBalance(double balance) {
-  backend_.setChainBranchBalance(static_cast<float>(balance));
+void ChainStore::setBranchBalance(double balance, ChainSide home) {
+  backend_.setChainBranchBalance(static_cast<float>(balance), toString(home));
 }
-void ChainStore::setMergeBalance(double balance) {
-  backend_.setChainMergeBalance(static_cast<float>(balance));
+void ChainStore::setMergeBalance(double balance, ChainSide home) {
+  backend_.setChainMergeBalance(static_cast<float>(balance), toString(home));
 }
 
 void ChainStore::setBlockParam(const std::string& blockId, const juce::String& param, double value) {

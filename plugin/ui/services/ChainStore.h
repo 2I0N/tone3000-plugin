@@ -70,11 +70,11 @@ public:
   void setActiveSide(ChainSide side);
   bool swapChains();
   bool setBranch(ChainSide side, const std::string& afterBlockId);
-  bool clearBranch();
+  bool clearBranch(ChainSide home);
   bool setMerge(ChainSide side, const std::string& afterBlockId);
-  bool clearMerge();
-  void setBranchBalance(double balance);
-  void setMergeBalance(double balance);
+  bool clearMerge(ChainSide home);
+  void setBranchBalance(double balance, ChainSide home);
+  void setMergeBalance(double balance, ChainSide home);
   // Fire-and-forget (safe at drag rates); no resync.
   void setBlockParam(const std::string& blockId, const juce::String& param, double value);
   void setBlockParam(const std::string& blockId, const juce::String& param, bool value) {
