@@ -1743,9 +1743,10 @@ int TONE3000Processor::lastNamIndex(const Lane& l) {
 bool TONE3000Processor::namFollows(ChainSide side) const {
   switch (side) {
     case ChainSide::Head:
+      // Head feeds the two parallel paths only. The untouched stereo
+      // channel is independent and must not affect its NAM level hand-off.
       return laneHasNam(lane(chainBranch.home)) ||
              laneHasNam(lane(ChainSide::Parallel)) ||
-             (stereoEnabled.load() && laneHasNam(lane(otherSide(chainBranch.home)))) ||
              mergeTailHasNam();
     case ChainSide::Left:
     case ChainSide::Right:

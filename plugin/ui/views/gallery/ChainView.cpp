@@ -321,7 +321,8 @@ std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) c
   const auto& state = services_.chain.state();
   if (state.branch)
     home = chainSideFromString(juce::String(state.branch->home));
-  if (side == ChainSide::Tail) return home;
+  if (side == ChainSide::Tail)
+    return state.merge && state.merge->fromParallel ? ChainSide::Parallel : home;
   if (state.branch && (side == home || side == ChainSide::Parallel))
     return ChainSide::Head;
   if (!state.branch && isChain(side) && live(ChainSide::Head))

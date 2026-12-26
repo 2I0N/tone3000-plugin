@@ -149,7 +149,9 @@ void GalleryLane::setItems(const std::vector<ChainItem>& items, int tileSize) {
 
 void GalleryLane::setRouting(bool stereo, bool canBranch, bool canMerge) {
   canBranch_ = canBranch && isChain(side_);
-  canMerge_ = canMerge && isChain(side_);
+  // A parallel path cannot itself be split into another route yet, but it
+  // can be the source of the shared Tail when the two paths rejoin.
+  canMerge_ = canMerge && (isChain(side_) || side_ == ChainSide::Parallel);
   const auto title = laneName(side_, stereo);
   if (getTitle() != title) setTitle(title);
   syncRoutingGaps();
