@@ -1556,9 +1556,9 @@ juce::var TONE3000Processor::getMeterLevels() const {
     // the routing state. Hold time is a few property writes, so contention
     // with the audio thread is negligible even at per-frame polling rates.
     juce::ScopedLock lock(chainMutex);
-    root->setProperty("correlation", !stereoEnabled.load()    ? spreadCorrelation.value()
-                                     : mergeMixing() ? mergeMixer.correlation()
-                                                            : stereoOffset.correlation());
+    root->setProperty("correlation", mergeMixing() ? mergeMixer.correlation()
+                                     : !stereoEnabled.load() ? spreadCorrelation.value()
+                                                             : stereoOffset.correlation());
     for (const auto& chain : lanes) {
       for (const auto& block : chain) {
         if (block->type == ChainBlockType::INSERT)
@@ -1830,6 +1830,15 @@ bool TONE3000Processor::clearChainBranch() {
   if (!chainBranch.active || chainMerge.active)
     return false;
   pushChainHistory();
+  // Mono mode has one canonical chain (Left). If this split originated on
+  // Right before stereo was disabled, swap source lanes before flattening so
+  // the selected route remains the mono chain and the other chain is retained.
+  if (!stereoEnabled.load() && chainBranch.home == ChainSide::Right) {
+    std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
+    chainBranch.home = ChainSide::Left;
+    chainMerge.home = ChainSide::Left;
+    pendingAddSide = ChainSide::Left;
+  }
   chainBranch.active = false;
   alignLaneLengths();
   refreshVst3LatencyCompensation();

@@ -109,6 +109,26 @@ TEST(ChainParallelTest, RightOriginSplitRemainsTheActiveMonoChainWhenStereoIsDis
   EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+", "+", "+"}));
 }
 
+TEST(ChainParallelTest, ClearingARightOriginSplitInMonoKeepsTheSelectedRouteAudible) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"blk-left"}, {"blk-right", "blk-right-tail"});
+  ASSERT_TRUE(proc.setChainBranch("right", "blk-right"));
+
+  proc.setStereoMode(false);
+  ASSERT_TRUE(proc.clearChainBranch());
+
+  auto state = proc.getChainState(-1);
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_EQ(laneOf(state, "chain"),
+            (LaneIds{"blk-right", "blk-right-tail", "+", "+", "+"}));
+
+  proc.setStereoMode(true);
+  state = proc.getChainState(-1);
+  EXPECT_EQ(laneOf(state, "chain"),
+            (LaneIds{"blk-right", "blk-right-tail", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-left", "+", "+", "+", "+"}));
+}
+
 TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
   ChainTestProcessor proc;
   seedMonoChain(proc, {"blk-a"});
