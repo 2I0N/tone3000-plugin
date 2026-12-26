@@ -211,11 +211,6 @@ ChainView::ChainView(Services& services)
   }
   // A removed routing leaves the focus on the dot of the gap it was at: the
   // one after the block that was last ahead of the point.
-  const auto lastTone = [this](ChainSide side) {
-    const auto& items = native_.of(side);
-    const auto at = std::find_if(items.rbegin(), items.rend(), [](const ChainItem& i) { return i.isTone(); });
-    return at == items.rend() ? std::string() : at->blockId;
-  };
   branchPoint_.dot = std::make_unique<JunctionControl>("Parallel split balance. Drag left to favor the main path, right to favor the parallel path.");
   branchPoint_.dot->onChange = [this](float value) { services_.chain.setBranchBalance(value); };
   branchPoint_.dot->onClear = [this] {
@@ -323,20 +318,33 @@ void ChainView::applyLanes() {
 }
 
 std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) const {
-  if (side == ChainSide::tail) return home;
-  if (isChain(side) && live(ChainSide::head)) return ChainSide::head;
+  const auto& state = services_.chain.state();
+  if (state.branch)
+    home = chainSideFromString(juce::String(state.branch->home));
+  if (side == ChainSide::Tail) return home;
+  if (state.branch && (side == home || side == ChainSide::Parallel))
+    return ChainSide::Head;
+  if (!state.branch && isChain(side) && live(ChainSide::Head))
+    return ChainSide::Head;
   return std::nullopt;
 }
 
 std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) const {
-  if (side == ChainSide::head) return home;
-  if (isChain(side) && live(ChainSide::tail)) return ChainSide::tail;
+  const auto& state = services_.chain.state();
+  if (state.branch)
+    home = chainSideFromString(juce::String(state.branch->home));
+  if (side == ChainSide::Head) return home;
+  if (state.branch && state.merge && (side == home || side == ChainSide::Parallel))
+    return ChainSide::Tail;
+  if (!state.branch && isChain(side) && live(ChainSide::Tail))
+    return ChainSide::Tail;
   return std::nullopt;
 }
 
-// Routing is made and removed in stereo mode, and there is one branch and
-// one merge: a chain's gaps offer what the rig does not have yet, and a
-// routing that is set shows the dot that removes it.
+// Routing junctions expose balance controls on hover. Branching is available
+// in both mono and stereo mode; stereo keeps the untouched source channel
+// independent, while the selected source receives a second Parallel lane.
+
 void ChainView::applyRouting(bool interactive) {
   const auto& state = services_.chain.state();
   const bool branched = state.branch.has_value();
@@ -528,13 +536,15 @@ void ChainView::layoutColumn() {
           homeY, homeY, parallelY);
     x += junction;
 
-    lane(home).setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
-    parallel.setTopLeftPosition(x, juce::roundToInt(parallelY - tile / 2.0f));
+    const int laneStartX = x;
+    lane(home).setTopLeftPosition(laneStartX, juce::roundToInt(homeY - tile / 2.0f));
+    parallel.setTopLeftPosition(laneStartX, juce::roundToInt(parallelY - tile / 2.0f));
     if (stereo())
-      lane(other).setTopLeftPosition(x, juce::roundToInt(otherY - tile / 2.0f));
+      lane(other).setTopLeftPosition(laneStartX, juce::roundToInt(otherY - tile / 2.0f));
 
-    const int homeEnd = x + lane(home).getWidth();
-    const int parallelEnd = x + parallel.getWidth();
+    const int homeEnd = laneStartX + lane(home).getWidth();
+    const int parallelEnd = laneStartX + parallel.getWidth();
+    const int otherEnd = stereo() ? laneStartX + lane(other).getWidth() : 0;
     const int joinStart = std::max(homeEnd, parallelEnd);
     place(mergePoint_, joinStart + junction / 2, joinStart + junction,
           homeEnd, parallelEnd, homeY, homeY, parallelY);
@@ -545,8 +555,7 @@ void ChainView::layoutColumn() {
       x += tail.getWidth();
     }
     if (stereo())
-      x = std::max(x, x - (merged ? tail.getWidth() : 0) +
-                           std::max(lane(other).getWidth(), 0));
+      x = std::max(x, otherEnd);
   }
 
   column_->setSize(std::max(scroller_->getWidth(), x + gallery::kEdgeFadeWidth), height);
@@ -688,36 +697,51 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const auto pointer = overlay.getLocalPoint(e.eventComponent, e.getPosition());
   ghost_->setTopLeftPosition(pointer - grabOffset_);
 
-  // Target by the dragged tile's centre: ahead of the branch point it is
-  // over the head, past the merge point over the tail, between them over
-  // the chain whose band it is in. Then the slot under it, landing after
-  // the hovered tile once the centre has passed the hovered tile's centre.
   const auto centre = column_->getLocalPoint(&overlay, ghost_->getBounds().getCentre());
-  const int tile = tileSize();
-  ChainSide side = ChainSide::left;
-  if (branchPoint_.x && centre.x < *branchPoint_.x) {
-    side = ChainSide::head;
-  } else if (mergePoint_.x && centre.x >= *mergePoint_.x) {
-    side = ChainSide::tail;
+  const int tileSizePx = tileSize();
+  const auto& state = services_.chain.state();
+  ChainSide side = ChainSide::Left;
+
+  if (state.branch) {
+    const ChainSide home = chainSideFromString(juce::String(state.branch->home));
+    const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
+    if (branchPoint_.x && centre.x < *branchPoint_.x) {
+      side = ChainSide::Head;
+    } else if (state.merge && mergePoint_.x && centre.x >= *mergePoint_.x) {
+      side = ChainSide::Tail;
+    } else {
+      std::vector<ChainSide> candidates{home, ChainSide::Parallel};
+      if (state.stereoEnabled) candidates.push_back(other);
+      side = *std::min_element(candidates.begin(), candidates.end(),
+                               [&](ChainSide a, ChainSide b) {
+        const float ay = static_cast<float>(lane(a).getY() + tileSizePx / 2);
+        const float by = static_cast<float>(lane(b).getY() + tileSizePx / 2);
+        return std::abs(centre.y - ay) < std::abs(centre.y - by);
+      });
+    }
   } else if (stereo()) {
-    const int seam = lane(ChainSide::left).getBottom() + gallery::kLaneGap / 2;
-    side = centre.y < seam ? ChainSide::left : ChainSide::right;
+    const int seam = lane(ChainSide::Left).getBottom() + gallery::kLaneGap / 2;
+    side = centre.y < seam ? ChainSide::Left : ChainSide::Right;
   }
+
   auto& target = lane(side);
   const int count = static_cast<int>(target.items().size());
   if (count == 0) {
-    moveActiveTo(side, 0);  // a lane the drag itself emptied
+    moveActiveTo(side, 0);
     return;
   }
+
   const int localX = centre.x - target.getX();
-  const int slot = juce::jlimit(0, count - 1, juce::roundToInt(std::floor(localX / static_cast<float>(tile + gallery::kTileGap))));
+  const int slot = juce::jlimit(0, count - 1,
+      juce::roundToInt(std::floor(localX / static_cast<float>(tileSizePx + gallery::kTileGap))));
   const auto from = lanes_.sideOf(activeId_);
   if (from && *from == side) {
     moveActiveTo(side, slot);
   } else {
-    const int hoveredCentre = target.getX() + gallery::tileX(slot, tile) + tile / 2;
+    const int hoveredCentre = target.getX() + gallery::tileX(slot, tileSizePx) + tileSizePx / 2;
     const bool landAfter = centre.x > hoveredCentre;
-    moveActiveTo(side, localX >= gallery::laneWidth(count, tile) ? count : slot + (landAfter ? 1 : 0));
+    moveActiveTo(side, localX >= gallery::laneWidth(count, tileSizePx)
+                           ? count : slot + (landAfter ? 1 : 0));
   }
 }
 
@@ -795,37 +819,66 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
     help::announce("Move complete");
     return true;
   }
+
   const auto side = lanes_.sideOf(activeId_);
   if (!side) return false;
   const int index = lane(*side).indexOf(activeId_);
-  const bool left = key == juce::KeyPress::leftKey, up = key == juce::KeyPress::upKey;
+  const bool left = key == juce::KeyPress::leftKey;
+  const bool right = key == juce::KeyPress::rightKey;
+  const bool up = key == juce::KeyPress::upKey;
+  const bool down = key == juce::KeyPress::downKey;
   const int count = static_cast<int>(lanes_.of(*side).size());
-  // Into a lane at its near end: its start coming from a lane ahead of it,
-  // its end otherwise.
+  const auto& state = services_.chain.state();
+  const ChainSide home = state.branch
+                             ? chainSideFromString(juce::String(state.branch->home))
+                             : (originSide_ == ChainSide::Parallel ? ChainSide::Left : originSide_);
+
   const auto enter = [&](ChainSide to, bool atStart) {
     moveActiveTo(to, atStart ? 0 : static_cast<int>(lanes_.of(to).size()));
   };
-  // Where two chains are next: the one the block came from.
-  const auto home = isChain(originSide_) ? originSide_ : ChainSide::left;
-  if (left || key == juce::KeyPress::rightKey) {
+
+  if (left || right) {
     const auto next = left ? laneBefore(*side, home) : laneAfter(*side, home);
     if (next && index == (left ? 0 : count - 1)) enter(*next, !left);
     else moveActiveTo(*side, index + (left ? -1 : 1));
-  } else if (up || key == juce::KeyPress::downKey) {
-    if (!stereo()) return false;
-    const auto chain = up ? ChainSide::left : ChainSide::right;
-    if (!isChain(*side)) enter(chain, *side == ChainSide::head);
-    else if (*side != chain) moveActiveTo(chain, index);
+  } else if (up || down) {
+    std::vector<ChainSide> rows;
+    if (state.branch) {
+      const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
+      rows = {home, ChainSide::Parallel};
+      if (state.stereoEnabled) rows.push_back(other);
+    } else if (state.stereoEnabled) {
+      rows = {ChainSide::Left, ChainSide::Right};
+    }
+    std::sort(rows.begin(), rows.end(), [&](ChainSide a, ChainSide b) {
+      return lane(a).getY() < lane(b).getY();
+    });
+    if (rows.size() < 2) return false;
+
+    const auto current = std::find(rows.begin(), rows.end(), *side);
+    if (current == rows.end()) {
+      // A shared prefix/suffix enters the selected main path at the nearest end.
+      const ChainSide target = rows[up ? 0 : rows.size() - 1];
+      enter(target, *side == ChainSide::Head || up);
+    } else {
+      const int row = static_cast<int>(current - rows.begin());
+      const int nextRow = row + (up ? -1 : 1);
+      if (nextRow < 0 || nextRow >= static_cast<int>(rows.size()))
+        return false;
+      moveActiveTo(rows[static_cast<size_t>(nextRow)], index);
+    }
   } else {
     return false;
   }
-  // The travelling tile stays in view, as it would under a finger.
+
   if (const auto now = lanes_.sideOf(activeId_))
     if (auto* moved = lane(*now).tileFor(activeId_)) {
       scroller_->reveal(*moved, gallery::kEdgeFadeWidth);
-      // A lane is only worth naming while there is more than one.
-      const auto where = services_.chain.state().severalLanes() ? lane(*now).getTitle().toLowerCase() + ", " : juce::String();
-      help::announce(moved->getTitle() + ", " + where + "position " + juce::String(lane(*now).indexOf(activeId_) + 1));
+      const auto where = services_.chain.state().severalLanes()
+                             ? lane(*now).getTitle().toLowerCase() + ", "
+                             : juce::String();
+      help::announce(moved->getTitle() + ", " + where +
+                     "position " + juce::String(lane(*now).indexOf(activeId_) + 1));
     }
   return true;
 }
@@ -834,6 +887,12 @@ bool ChainView::keyPressed(const juce::KeyPress& key) {
   if (dragging_ && key == juce::KeyPress::escapeKey) {
     finishSort();
     return true;
+  }
+  if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) {
+    if (mergePoint_.dot->hasKeyboardFocus(false) && services_.chain.state().merge)
+      return services_.chain.clearMerge();
+    if (branchPoint_.dot->hasKeyboardFocus(false))
+      return services_.chain.clearBranch();
   }
   return false;
 }

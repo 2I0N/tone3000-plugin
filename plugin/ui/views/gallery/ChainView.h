@@ -78,10 +78,9 @@ private:
     std::optional<ChainSide> sideOf(const std::string& id) const;
     const ChainItem* find(ChainSide side, const std::string& id) const;
   };
-  // A branch or merge point: the dot that removes it (GalleryLane::
-  // makeJunction) and, while that routing is set, where the rails meet, in
-  // column coordinates: `x`, the shared lane's edge on the middle line and
-  // each chain's edge on its row.
+  // A split/merge junction: hover reveals a draggable balance control;
+  // double-click/right-click (or Delete while focused) removes the routing.
+  // The row coordinates and edges define the three connected rail segments.
   struct Junction {
     std::unique_ptr<JunctionControl> dot;
     std::optional<int> x;
@@ -100,7 +99,7 @@ private:
   GalleryLane& lane(ChainSide side) { return *laneViews_[static_cast<size_t>(side)]; }
   bool live(ChainSide side) const { return services_.chain.state().live(side); }
   // The lane before / after `side` in signal order that a tile stepping off
-  // its end lands in (`home`: the chain to pick where there are two).
+  // its end lands in (`home`: the selected source channel).
   std::optional<ChainSide> laneBefore(ChainSide side, ChainSide home) const;
   std::optional<ChainSide> laneAfter(ChainSide side, ChainSide home) const;
   // Routing junctions expose balance controls on hover; none while sorting.
