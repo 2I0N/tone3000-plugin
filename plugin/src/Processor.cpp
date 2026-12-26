@@ -2783,7 +2783,9 @@ void TONE3000Processor::startAutoOffset() {
   bool hasPair = false;
   {
     juce::ScopedLock lock(chainMutex);
-    const ChainSide requested = routeHomeOf(pendingAddSide);
+    const ChainSide requested = stereoEnabled.load()
+                                    ? routeHomeOf(pendingAddSide)
+                                    : routeHomeOf(activeEditSide());
     if (branchFor(requested).active)
       autoOffsetTargetHome = requested;
     else if (chainBranch.active)

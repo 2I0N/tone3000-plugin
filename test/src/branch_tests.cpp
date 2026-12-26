@@ -158,6 +158,20 @@ TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
 }
 
 
+TEST(ChainParallelTest, MonoModeSelectsLeftWhenBothStereoRoutesWereSplit) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"left-prefix", "left-main"}, {"right-prefix", "right-main"});
+  ASSERT_TRUE(proc.setChainBranch("left", "left-prefix"));
+  ASSERT_TRUE(proc.setChainBranch("right", "right-prefix"));
+  proc.setActiveEditChain("right");
+
+  proc.setStereoMode(false);
+  const auto state = proc.getChainState(-1);
+  EXPECT_EQ(state["activeSide"].toString(), "left");
+  EXPECT_TRUE(state["branch"].isObject());
+  EXPECT_TRUE(state["branchRight"].isObject());
+}
+
 TEST(ChainParallelTest, BothStereoChannelsCanSplitMergeAndPersistIndependently) {
   ChainTestProcessor proc;
   seedStereoChains(proc, {"left-prefix", "left-main"}, {"right-prefix", "right-main"});

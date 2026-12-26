@@ -22,14 +22,14 @@ bool TONE3000Processor::laneLive(ChainSide side) const {
 }
 
 ChainSide TONE3000Processor::activeEditSide() const {
-  // A Right-origin branch may remain the selected mono rig after stereo is
-  // switched off. Prefer it over the default Left pending-add lane.
-  if (!stereoEnabled.load() && chainBranchRight.active && !chainBranch.active)
-    return ChainSide::Right;
+  // Mono mode runs one graph. Prefer a Right-origin route only when it is
+  // the sole active split; when both stereo routes existed before the mode
+  // change, Left is the deterministic mono fallback used by the audio path.
+  if (!stereoEnabled.load())
+    return chainBranchRight.active && !chainBranch.active ? ChainSide::Right
+                                                           : ChainSide::Left;
   if (laneLive(pendingAddSide))
     return pendingAddSide;
-  if (chainBranchRight.active && !chainBranch.active)
-    return ChainSide::Right;
   return ChainSide::Left;
 }
 
