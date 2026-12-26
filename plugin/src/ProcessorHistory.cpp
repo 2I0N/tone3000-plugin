@@ -34,12 +34,27 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   }
   if (chainMerge.active) {
     snapshot.setProperty("merged", true, nullptr);
-    snapshot.setProperty("mergeSide", chainSideName(chainMerge.home), nullptr);
+    snapshot.setProperty("mergeSide", "left", nullptr);
     snapshot.setProperty("mergeFromParallel", chainMerge.mergeFromParallel, nullptr);
+  }
+  if (chainBranchRight.active) {
+    snapshot.setProperty("branchedRight", true, nullptr);
+    snapshot.setProperty("branchRightSplitBalance", chainBranchRight.splitBalance, nullptr);
+    snapshot.setProperty("branchRightMergeBalance", chainBranchRight.mergeBalance, nullptr);
+    snapshot.setProperty("branchRightPhaseOffsetMs", chainBranchRight.phaseOffsetMs, nullptr);
+    snapshot.setProperty("branchRightPhaseInverted", chainBranchRight.phaseInverted, nullptr);
+    snapshot.setProperty("branchRightPhaseAligned", chainBranchRight.phaseAligned, nullptr);
+  }
+  if (chainMergeRight.active) {
+    snapshot.setProperty("mergedRight", true, nullptr);
+    snapshot.setProperty("mergeRightFromParallel", chainMergeRight.mergeFromParallel, nullptr);
   }
   for (const ChainSide side : kChainSides) {
     if (((side == ChainSide::Head || side == ChainSide::Parallel) && !chainBranch.active) ||
-        (side == ChainSide::Tail && !chainMerge.active))
+        (side == ChainSide::Tail && !chainMerge.active) ||
+        ((side == ChainSide::HeadRight || side == ChainSide::ParallelRight) &&
+         !chainBranchRight.active) ||
+        (side == ChainSide::TailRight && !chainMergeRight.active))
       continue;
     juce::ValueTree tree(chainSideTreeName(side));
     serializeChainToTree(lane(side), tree, includeModelData);
@@ -289,8 +304,25 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   chainBranch.phaseInverted = static_cast<bool>(snapshot.getProperty("branchPhaseInverted", false));
   chainBranch.phaseAligned = static_cast<bool>(snapshot.getProperty("branchPhaseAligned", false));
   chainMerge.active = static_cast<bool>(snapshot.getProperty("merged", false));
-  chainMerge.home = chainBranch.home;
+  chainMerge.home = ChainSide::Left;
   chainMerge.mergeFromParallel = static_cast<bool>(snapshot.getProperty("mergeFromParallel", false));
+
+  chainBranchRight.active = static_cast<bool>(snapshot.getProperty("branchedRight", false));
+  chainBranchRight.home = ChainSide::Right;
+  chainBranchRight.splitBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchRightSplitBalance", 0.5)));
+  chainBranchRight.mergeBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchRightMergeBalance", 0.5)));
+  chainBranchRight.phaseOffsetMs = static_cast<float>(
+      snapshot.getProperty("branchRightPhaseOffsetMs", 0.0));
+  chainBranchRight.phaseInverted = static_cast<bool>(
+      snapshot.getProperty("branchRightPhaseInverted", false));
+  chainBranchRight.phaseAligned = static_cast<bool>(
+      snapshot.getProperty("branchRightPhaseAligned", false));
+  chainMergeRight.active = static_cast<bool>(snapshot.getProperty("mergedRight", false));
+  chainMergeRight.home = ChainSide::Right;
+  chainMergeRight.mergeFromParallel = static_cast<bool>(
+      snapshot.getProperty("mergeRightFromParallel", false));
   // Before any block loads: the placement sets the voice count they build.
   spreadPre.store(static_cast<bool>(snapshot.getProperty("spreadPre", false)));
 

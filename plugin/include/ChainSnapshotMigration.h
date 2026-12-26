@@ -28,7 +28,8 @@ inline juce::ValueTree migrated(const juce::ValueTree& snapshot) {
   static const juce::Identifier branchAfter("branchAfterBlockId");
   static const juce::Identifier branchSide("branchSide");
 
-  const bool alreadyParallel = snapshot.getChildWithName(parallelLane).isValid();
+  const bool alreadyParallel = snapshot.getChildWithName(parallelLane).isValid() ||
+      snapshot.getChildWithName("ParallelRightChainBlocks").isValid();
   const bool hasLegacyTap = snapshot.hasProperty(branchAfter);
   const bool hasOldBranch = static_cast<bool>(snapshot.getProperty("branched", false));
   const bool hasOldMerge = static_cast<bool>(snapshot.getProperty("merged", false));
