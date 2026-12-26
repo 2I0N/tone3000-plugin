@@ -321,12 +321,12 @@ std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) c
   const auto& state = services_.chain.state();
   if (state.branch)
     home = chainSideFromString(juce::String(state.branch->home));
-  if (side == ChainSide::Tail)
-    return state.merge && state.merge->fromParallel ? ChainSide::Parallel : home;
-  if (state.branch && (side == home || side == ChainSide::Parallel))
-    return ChainSide::Head;
-  if (!state.branch && isChain(side) && live(ChainSide::Head))
-    return ChainSide::Head;
+  if (side == ChainSide::tail)
+    return state.merge && state.merge->fromParallel ? ChainSide::parallel : home;
+  if (state.branch && (side == home || side == ChainSide::parallel))
+    return ChainSide::head;
+  if (!state.branch && isChain(side) && live(ChainSide::head))
+    return ChainSide::head;
   return std::nullopt;
 }
 
@@ -334,11 +334,11 @@ std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) co
   const auto& state = services_.chain.state();
   if (state.branch)
     home = chainSideFromString(juce::String(state.branch->home));
-  if (side == ChainSide::Head) return home;
-  if (state.branch && state.merge && (side == home || side == ChainSide::Parallel))
-    return ChainSide::Tail;
-  if (!state.branch && isChain(side) && live(ChainSide::Tail))
-    return ChainSide::Tail;
+  if (side == ChainSide::head) return home;
+  if (state.branch && state.merge && (side == home || side == ChainSide::parallel))
+    return ChainSide::tail;
+  if (!state.branch && isChain(side) && live(ChainSide::tail))
+    return ChainSide::tail;
   return std::nullopt;
 }
 
@@ -352,13 +352,13 @@ void ChainView::applyRouting(bool interactive) {
   const bool merged = state.merge.has_value();
   const ChainSide home = branched
                              ? chainSideFromString(juce::String(state.branch->home))
-                             : (stereo() ? ChainSide::Left : ChainSide::Left);
+                             : (stereo() ? ChainSide::left : ChainSide::left);
 
   for (const auto side : kChainSides) {
     const bool canBranch = interactive && !branched &&
-                           (side == ChainSide::Left || (stereo() && side == ChainSide::Right));
+                           (side == ChainSide::left || (stereo() && side == ChainSide::right));
     const bool canMerge = interactive && branched && !merged &&
-                          (side == home || side == ChainSide::Parallel);
+                          (side == home || side == ChainSide::parallel);
     lane(side).setRouting(stereo(), canBranch, canMerge);
   }
 
@@ -461,8 +461,8 @@ void ChainView::layoutColumn() {
 
   const ChainSide home = branched
                              ? chainSideFromString(juce::String(state.branch->home))
-                             : ChainSide::Left;
-  const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
+                             : ChainSide::left;
+  const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
   const bool threeRows = branched && twoSourceRows;
   const bool twoRows = branched || twoSourceRows;
   const int rowCount = threeRows ? 3 : (twoRows ? 2 : 1);
@@ -479,8 +479,8 @@ void ChainView::layoutColumn() {
     // The chosen channel stays on the middle row. Parallel sits immediately
     // above/below it; the untouched stereo channel occupies the outer row.
     homeY = rowY(1);
-    parallelY = home == ChainSide::Left ? rowY(0) : rowY(2);
-    otherY = home == ChainSide::Left ? rowY(2) : rowY(0);
+    parallelY = home == ChainSide::left ? rowY(0) : rowY(2);
+    otherY = home == ChainSide::left ? rowY(2) : rowY(0);
   } else if (branched && !threeRows) {
     homeY = rowY(0);
     parallelY = rowY(1);
@@ -491,11 +491,11 @@ void ChainView::layoutColumn() {
     homeY = rowY(0);
   }
 
-  auto& head = lane(ChainSide::Head);
-  auto& left = lane(ChainSide::Left);
-  auto& right = lane(ChainSide::Right);
-  auto& parallel = lane(ChainSide::Parallel);
-  auto& tail = lane(ChainSide::Tail);
+  auto& head = lane(ChainSide::head);
+  auto& left = lane(ChainSide::left);
+  auto& right = lane(ChainSide::right);
+  auto& parallel = lane(ChainSide::parallel);
+  auto& tail = lane(ChainSide::tail);
 
   const auto place = [&](Junction& point, int x, int sharedEdge, int mainEdge,
                          int parallelEdge, float sharedY, float mainY, float parallelRowY) {
@@ -562,7 +562,7 @@ void ChainView::layoutColumn() {
   column_->setSize(std::max(scroller_->getWidth(), x + gallery::kEdgeFadeWidth), height);
   column_->repaint();
 
-  if (restorePending_ && scroller_->getWidth() > 0 && !lanes_.of(ChainSide::Left).empty()) {
+  if (restorePending_ && scroller_->getWidth() > 0 && !lanes_.of(ChainSide::left).empty()) {
     restorePending_ = false;
     const int saved = services_.prefs.session[UiPrefs::kChainScroll].getIntValue();
     if (saved > 0) scroller_->setViewPosition(saved, 0);
@@ -701,17 +701,17 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const auto centre = column_->getLocalPoint(&overlay, ghost_->getBounds().getCentre());
   const int tileSizePx = tileSize();
   const auto& state = services_.chain.state();
-  ChainSide side = ChainSide::Left;
+  ChainSide side = ChainSide::left;
 
   if (state.branch) {
     const ChainSide home = chainSideFromString(juce::String(state.branch->home));
-    const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
+    const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
     if (branchPoint_.x && centre.x < *branchPoint_.x) {
-      side = ChainSide::Head;
+      side = ChainSide::head;
     } else if (state.merge && mergePoint_.x && centre.x >= *mergePoint_.x) {
-      side = ChainSide::Tail;
+      side = ChainSide::tail;
     } else {
-      std::vector<ChainSide> candidates{home, ChainSide::Parallel};
+      std::vector<ChainSide> candidates{home, ChainSide::parallel};
       if (state.stereoEnabled) candidates.push_back(other);
       side = *std::min_element(candidates.begin(), candidates.end(),
                                [&](ChainSide a, ChainSide b) {
@@ -721,8 +721,8 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
       });
     }
   } else if (stereo()) {
-    const int seam = lane(ChainSide::Left).getBottom() + gallery::kLaneGap / 2;
-    side = centre.y < seam ? ChainSide::Left : ChainSide::Right;
+    const int seam = lane(ChainSide::left).getBottom() + gallery::kLaneGap / 2;
+    side = centre.y < seam ? ChainSide::left : ChainSide::right;
   }
 
   auto& target = lane(side);
@@ -832,7 +832,7 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
   const auto& state = services_.chain.state();
   const ChainSide home = state.branch
                              ? chainSideFromString(juce::String(state.branch->home))
-                             : (originSide_ == ChainSide::Parallel ? ChainSide::Left : originSide_);
+                             : (originSide_ == ChainSide::parallel ? ChainSide::left : originSide_);
 
   const auto enter = [&](ChainSide to, bool atStart) {
     moveActiveTo(to, atStart ? 0 : static_cast<int>(lanes_.of(to).size()));
@@ -845,11 +845,11 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
   } else if (up || down) {
     std::vector<ChainSide> rows;
     if (state.branch) {
-      const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
-      rows = {home, ChainSide::Parallel};
+      const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
+      rows = {home, ChainSide::parallel};
       if (state.stereoEnabled) rows.push_back(other);
     } else if (state.stereoEnabled) {
-      rows = {ChainSide::Left, ChainSide::Right};
+      rows = {ChainSide::left, ChainSide::right};
     }
     std::sort(rows.begin(), rows.end(), [&](ChainSide a, ChainSide b) {
       return lane(a).getY() < lane(b).getY();
@@ -860,7 +860,7 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
     if (current == rows.end()) {
       // A shared prefix/suffix enters the selected main path at the nearest end.
       const ChainSide target = rows[up ? 0 : rows.size() - 1];
-      enter(target, *side == ChainSide::Head || up);
+      enter(target, *side == ChainSide::head || up);
     } else {
       const int row = static_cast<int>(current - rows.begin());
       const int nextRow = row + (up ? -1 : 1);
