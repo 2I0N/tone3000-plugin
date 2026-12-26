@@ -422,11 +422,11 @@ public:
   // any following effects in Tail), or at the chain output when no explicit
   // Tail is present. Structural edits are fade-spliced.
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
-  bool clearChainBranch();
+  bool clearChainBranch(const juce::String& side = {});
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
-  bool clearChainMerge();
-  bool setChainBranchBalance(float balance);
-  bool setChainMergeBalance(float balance);
+  bool clearChainMerge(const juce::String& side = {});
+  bool setChainBranchBalance(float balance, const juce::String& side = "left");
+  bool setChainMergeBalance(float balance, const juce::String& side = "left");
 
   // How a stereo source feeds the chain(s). Interfaces usually expose stereo
   // pairs (line 1+2) even when only one jack is plugged in, and a DAW's
@@ -1289,11 +1289,27 @@ private:
     bool phaseAligned{false};
     bool mergeFromParallel{false};
   };
-  SharedLane chainBranch;  // lane(Head)
-  SharedLane chainMerge;   // lane(Tail)
-  // MergeMixer sums the two paths of the selected channel in branch mode.
-  bool mergeMixing() const { return chainBranch.active; }
-  // A parallel split is channel-local and does not change the source input mode.
+  // Left and Right each own a complete prefix / Main+Parallel / suffix graph.
+  // The original names remain the Left route for snapshot compatibility.
+  SharedLane chainBranch;
+  SharedLane chainMerge;
+  SharedLane chainBranchRight{false, ChainSide::Right};
+  SharedLane chainMergeRight{false, ChainSide::Right};
+  SharedLane& branchFor(ChainSide home) {
+    return home == ChainSide::Right ? chainBranchRight : chainBranch;
+  }
+  const SharedLane& branchFor(ChainSide home) const {
+    return home == ChainSide::Right ? chainBranchRight : chainBranch;
+  }
+  SharedLane& mergeFor(ChainSide home) {
+    return home == ChainSide::Right ? chainMergeRight : chainMerge;
+  }
+  const SharedLane& mergeFor(ChainSide home) const {
+    return home == ChainSide::Right ? chainMergeRight : chainMerge;
+  }
+  bool anyChainBranchActive() const { return chainBranch.active || chainBranchRight.active; }
+  bool anyChainMergeActive() const { return chainMerge.active || chainMergeRight.active; }
+  bool mergeMixing() const { return anyChainBranchActive(); }
 
   // NAM level context, shared by the audio loop and getChainState. Call
   // with chainMutex held.
@@ -1308,8 +1324,10 @@ private:
   int midChainLimit(ChainSide side) const {
     return namFollows(side) ? static_cast<int>(lane(side).size()) : lastNamIndex(lane(side));
   }
-  // A loaded, enabled NAM in Tail follows the selected Main and Parallel paths.
-  bool mergeTailHasNam() const { return laneHasNam(lane(ChainSide::Tail)); }
+  // A loaded NAM in either route's Tail follows that route's Main and Parallel.
+  bool mergeTailHasNam(ChainSide home) const {
+    return laneHasNam(lane(routeTailSide(home)));
+  }
 
   // The merge point's DSP, at the chain rate. `mergeMixerSnapPending` makes
   // the audio thread jump the mixer straight to the live parameters on its
@@ -1318,13 +1336,20 @@ private:
   // mixer starts from the parameters each time it comes into use (which
   // always happens under silence). Guarded by chainMutex.
   MergeMixer mergeMixer;
-  MergeMixer branchMergeMixerRight;
+  MergeMixer branchMergeMixerRight;  // second internal channel of a mono Left route
+  MergeMixer mergeMixerRight;
+  MergeMixer branchMergeMixerRightRight;
   bool mergeMixerSnapPending{true};
-  MergeMixerParams mergeMixerParams(bool stereoBus) const;
-  // Preallocated second-path stereo buffer and smoothed split trims.
+  bool mergeMixerRightSnapPending{true};
+  MergeMixerParams mergeMixerParams(ChainSide home, bool stereoBus) const;
+  // Independent preallocated parallel buffers and split trims for each route.
   juce::AudioBuffer<float> parallelScratch;
+  juce::AudioBuffer<float> parallelScratchRight;
   juce::LinearSmoothedValue<float> branchInputGainA{1.0f};
   juce::LinearSmoothedValue<float> branchInputGainB{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainARight{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainBRight{1.0f};
+  void processParallelRoute(ChainSide home, float* selected, int channels, int numFrames);
   // Size everything that lives in the chain domain for its current rate and
   // block size. Caller holds chainMutex.
   void prepareChainDomainBuffers();
@@ -1905,9 +1930,10 @@ private:
   // applies the mute stage, and writes the result to the parameters; see
   // the public startAutoOffset/pollAutoOffset above).
   AutoOffset autoOffset;
+  ChainSide autoOffsetTargetHome{ChainSide::Left};
 
-  // Chain-domain latency compensation for parallel stereo lanes (Left vs Right)
-  // when one lane hosts a higher-latency VST3 effect than the other.
+  // Chain-domain latency compensation for each route's Main/Parallel pair,
+  // plus final Left/Right output alignment.
   struct LaneDelayLine {
     juce::AudioBuffer<float> buffer;
     int writePos = 0;
@@ -1945,12 +1971,11 @@ private:
   static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
   LaneDelayLine vst3CompDelayL;
   LaneDelayLine vst3CompDelayR;
-  // Additional delay rings for the second channel when a mono chain
-  // processes a stereo-capable effect path before/after the parallel split.
   LaneDelayLine vst3CompDelayMonoL;
   LaneDelayLine vst3CompDelayMonoR;
-  // The unselected stereo channel and the post-merge selected output can
-  // need a common delay so both output channels have equal total latency.
+  LaneDelayLine vst3CompDelayMainRight;
+  LaneDelayLine vst3CompDelayParallelRight;
+  // Final output-channel matching after each route has been independently summed.
   LaneDelayLine vst3CompDelayOther;
   LaneDelayLine vst3CompDelaySelected;
 
