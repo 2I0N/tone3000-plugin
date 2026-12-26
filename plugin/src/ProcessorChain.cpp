@@ -1537,7 +1537,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     merge->setProperty("fromParallel", mergeFromParallelRight);
     state->setProperty("mergeRight", juce::var(merge.get()));
   }
-  state->setProperty("activeSide", activeSide);
+  state->setProperty("activeSide", juce::String(activeSide));
   // True when a real stereo source feeds the plugin (stereo host bus or a
   // stereo standalone input device); drives the faceplate input-mode button
   // and the dual input meters.
