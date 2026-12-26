@@ -1,311 +1,215 @@
-# Chain routing: branch and merge
+# Channel-local parallel routing
 
-How the two chains of a stereo rig share blocks. Code: `Processor.h`
-(routing API and state), `ProcessorChain.cpp` (gestures, lane shaping),
-`Processor.cpp` (`processChainStage`), `MergeMixer.h`,
-`ChainSnapshotMigration.h`, `plugin/ui/views/gallery/ChainView.*`.
+This document describes the current chain graph. The old shared-stereo branch
+and merge model has been removed. The current model splits one selected source
+channel into two parallel processing paths and sums those paths back into that
+same channel.
 
-## 1. Model
+Implementation:
+- `ChainBlock.h`: five lane identifiers and lane tree names.
+- `Processor.h`: routing state, audio buffers and latency lines.
+- `ProcessorChain.cpp`: routing edits, state projection and VST3 latency.
+- `Processor.cpp`: real-time split, processing and merge.
+- `MergeMixer.h`: parallel-path balance, fractional delay and polarity.
+- `ChainSnapshotMigration.h`: old snapshot migration.
+- `ui/model/ChainState.*` and `ui/views/gallery/ChainView.*`: gallery model
+  and routing UI.
 
-The rig is four lanes of blocks, in signal order:
+## 1. Signal graph
 
+There is one active parallel split at a time. It belongs to one source
+channel: Left or Right in stereo mode, or the mono chain in mono mode.
+
+```text
+                      ┌── Main (Left or Right) ──┐
+Head ── selected input┤                           ├── Merge ── Tail (optional)
+                      └── Parallel ──────────────┘
+
+Unselected stereo channel:  independent Left / Right chain ────────────────┘
 ```
-Head ──┬── Left ──┬── Tail
-       └── Right ─┘
-```
 
-| Lane | Holds | Live when |
+The unselected stereo channel does not feed either parallel path and is not
+summed into the merge. It remains an ordinary independent output channel.
+
+| Lane | Holds | Active when |
 |---|---|---|
-| `Head` | blocks shared ahead of the chains: they run once and feed both | branched |
-| `Left` | the Left chain | always |
-| `Right` | the Right chain | stereo mode |
-| `Tail` | blocks shared after the chains: both chains run through them | merged |
+| `Head` | Prefix before the selected channel's split | A split exists |
+| `Left` | Left source chain, or the main path when Left is selected | Always, except while a mono Right-origin split is active |
+| `Right` | Right source chain, or the main path when Right is selected | Stereo mode, or a Right-origin split |
+| `Parallel` | The second processing path for the selected channel | A split exists |
+| `Tail` | Effects after the two paths have been summed | An explicit merge point exists |
 
-A **branch** makes the Head live. A **merge** makes the Tail live. The
-branch point and the merge point are the boundaries between lanes. They are
-not blocks and belong to no chain, so every block and every empty slot is in
-exactly one lane, a move is "out of this lane, into that lane at that
-index", and no edit moves or removes a routing.
+`Head` runs once on the selected signal. Its output is copied to Main and
+Parallel. Those paths are processed independently, then summed. Without an
+explicit merge point, that sum occurs at the chain output. An explicit merge
+moves the remaining suffix from one path into `Tail`, which processes the
+summed signal.
 
-State (`chainMutex`):
+In mono mode the host chain normally runs the whole buffer, not necessarily a
+single physical sample channel: stereo-capable blocks such as a stereo IR can
+create two internal channels. The split preserves both internal channels and
+mixes their Main/Parallel pairs independently. In stereo mode only the
+selected Left or Right channel is split; the other channel remains its own
+one-channel path.
 
-```cpp
-struct SharedLane {
-  bool active{false};
-  ChainSide home{ChainSide::Left};  // the chain its blocks came from and return to
-  bool stereoSplit{false};          // Head only: process both input channels independently
-  float levelDb{0.0f};              // Tail only: post-matrix output gain
-};
-SharedLane chainBranch;  // lane(Head)
-SharedLane chainMerge;   // lane(Tail)
-```
+### Junction balances
 
-`home` affects neither routing nor sound.
+There are two independent controls:
 
-### Rules
+- **Split balance** changes the input level feeding Main versus Parallel.
+  Centre leaves both paths at unity. Moving the control attenuates one path
+  and compensates the other.
+- **Merge balance** is a linear Main/Parallel crossfade. Centre is
+  `0.5 × Main + 0.5 × Parallel`. Identical correlated paths therefore remain
+  at unity instead of gaining 3 dB.
 
-1. There is at most one branch and one merge. Neither moves: to put one
-   somewhere else, remove it and make it again.
-2. Routing is made and removed in stereo mode.
-3. Not active ⇒ that shared lane is empty.
-4. Mono mode plays the Left path through the same rig: Head → Left → Tail.
-   Only the Right chain drops out.
-5. Mono split (the default) has one source channel: the input mode is forced
-   to Left or Right while the branch is active. Stereo split preserves the
-   left and right source channels through the Head; the user must select
-   Stereo in Input Mode to feed both channels. Mono NAM models still produce
-   a mono output.
-6. `swapChains` swaps Left and Right. The shared lanes stay; their `home`
-   flips with the chains.
+The merge balance is deliberately not a constant-power pan law. It is a
+crossfade between two versions of the same selected channel, not a stereo
+placement control.
 
-### Lane shape
+## 2. Editing rules
 
-`alignLaneLengths` runs after every structural change.
+There is at most one split and one explicit merge.
 
-- The last lane of the rig carries the baseline of free slots
-  (`normalizeLaneInserts`, counted against the columns ahead of it): the
-  Tail when merged, the chains otherwise.
-- The lanes ahead of it (the Head; the chains of a merged rig) hold exactly
-  what the user put in them and at least one slot. An empty one is a dry
-  path. Nothing is added to or trimmed from them.
-- A shared lane found without its routing returns its blocks to `home` (the
-  Head to the front, the Tail to the end). A Head holding no tone block
-  returns nothing.
+- `setChainBranch(side, afterBlockId)` moves the selected source's prefix,
+  through the chosen slot, into `Head`. The remaining source lane is Main
+  and a new `Parallel` lane is created.
+- `setChainMerge(side, afterBlockId)` places an explicit join on either the
+  Main or Parallel path. The other path must have no tone blocks beyond the
+  corresponding column. The suffix after the join moves into `Tail`.
+- `clearChainMerge()` returns `Tail` to the path from which it was taken.
+- `clearChainBranch()` flattens the graph into one serial chain. It retains
+  all effects by placing Head first, followed by Main and then Parallel.
+  An explicit merge must be removed first.
+- `setChainBranchBalance()` and `setChainMergeBalance()` update their
+  respective junctions and are undoable/coalesced during a drag.
+- `setChainBranchStereoSplit()` and `setChainMergeLevelDb()` remain only as
+  legacy API shims; they do not enable the rejected routing modes or output
+  level control.
 
-## 2. API
+Structural edits use the existing `ChainEditFade` mute-splice. All lane
+changes are performed under `chainMutex`; the audio thread uses preallocated
+buffers and delay rings.
 
-```cpp
-bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
-bool clearChainBranch();
-bool setChainBranchStereoSplit(bool stereo);
-bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
-bool clearChainMerge();
-bool setChainMergeLevelDb(float levelDb);  // -24 to +12 dB
-bool moveBlockToChain(const std::string& blockId, const juce::String& side, int index);
-```
+### Lane shaping
 
-| Call | Effect | Rejected when |
-|---|---|---|
-| `setChainBranch` | The blocks of chain `side` up to and including the slot become the Head. | mono mode, already branched, not a slot of the Left or Right chain |
-| `setChainMerge` | The blocks of chain `side` after the slot become the Tail. Both chains drop their trailing empty slots. | mono mode, already merged, not a slot of the Left or Right chain |
-| `clearChainBranch` / `clearChainMerge` | The shared blocks return to `home`. | mono mode, not set |
-| `moveBlockToChain` | Moves a block into `"left"`, `"right"`, `"head"` or `"tail"` at `index`. Works in mono mode between the lanes it plays. | source or target lane not live; an empty slot on an unrouted rig |
+`alignLaneLengths()` maintains the five-slot minimum used by the gallery.
+The selected Main and Parallel lanes are aligned relative to the number of
+columns in Head; the unselected stereo lane keeps its independent baseline.
+An empty parallel lane is a dry path. Empty slots are never treated as tone
+blocks when validating an explicit merge.
 
-Each is a `ChainEditFade` mute-splice and one undo step.
+Swapping stereo chains also swaps the selected source channel in the routing.
+If a Right-origin split is switched to mono and then removed, the selected
+route is promoted to the mono Left chain and the old Left chain is retained
+on the dormant Right lane.
 
-## 3. Audio
+## 3. Audio, latency and phase
 
-`processChainStage`, per callback, at the chain rate:
+### Real-time processing order
 
-| Step | Stereo mode | Mono mode |
-|---|---|---|
-| Head | Mono split: on channel 0, then copied to channel 1; Stereo split: both channels independently | on the whole buffer |
-| Chains | Left on channel 0 ∥ Right on channel 1 (`processChainPair`, forked across cores when both have work) | Left on the whole buffer |
-| Merge | `MergeMixer` mixes both chains onto the bus | none |
-| Tail | on the bus (`rtChainChannels` wide) | on the whole buffer |
+1. Copy the input into the output buffers.
+2. Process Head on the selected channel.
+3. Duplicate the Head output into Main and Parallel.
+4. Apply the smoothed split balance.
+5. Process Main and Parallel independently.
+6. In stereo mode, process the unselected channel through its own chain.
+7. Compensate VST3-reported latency between Main and Parallel.
+8. During Auto Align, capture the raw branch pair before phase correction and
+   the merge, and keep the output muted for the measurement.
+9. Apply fractional timing/polarity correction and merge balance.
+10. Process Tail, if an explicit merge point exists.
+11. In stereo mode, compensate the complete selected path against the
+    untouched channel.
 
-An empty or inactive lane is a no-op, so every topology is this one
-sequence. With no routing the output is bit-identical to two independent
-chains.
+The parallel scratch buffers, Main/Parallel delay rings, mono internal
+channel delay rings, and final stereo-channel delay rings are prepared outside
+the audio callback. Processing does not allocate or acquire a new lock.
 
-**NAM level context.** A NAM followed by another NAM hands off at
-calibrated level instead of loudness-normalizing. "Followed" spans lanes:
-the Head is followed by the chains and the Tail, each chain by the Tail
-(`namFollows`). `getChainState` uses the same context for `irImage`.
+### VST3 latency compensation
 
-**MIDI stomps.** A block-power mapping addresses the Nth tone block of one
-side's signal path: the Head, that chain, the Tail. The MIDI map labels a
-mapping from the same path (`ChainState::pathBlocks`).
+The processor sums reported latency for enabled, loaded VST3 blocks on each
+route. It delays the faster Main/Parallel route to match the slower one before
+the two signals are summed. In mono mode, each internal channel pair has its
+own delay state.
 
-### Merge mixer
+In stereo mode, the complete selected-channel route is compared with the
+unselected channel. The faster complete output path is delayed so that the
+stereo output remains time-aligned. The host-facing latency report includes
+Head + the slower parallel route + Tail, compared with the unselected channel.
 
-`MergeMixer` runs in place on the two chain channels:
+This compensation uses VST3-reported latency. It does not infer delays baked
+into NAM models, IR captures, or arbitrary third-party effects.
 
-1. **Align**: the corrective fractional delay of the `align*` parameters, by
-   a `StereoOffset` at the chain rate. Wobble, crossover and diffuse are
-   held off: they are width effects for a finished stereo pair, and the Tail
-   may still sum the chains.
-2. **Mix**: the 2×2 matrix of `imageMatrixGains` on four 20 ms smoothers.
-3. **Output level**: a separate 20 ms smoothed gain after the matrix and
-   before the Tail; 0 dB is the default, with a -24 to +12 dB range.
+### Residual phase alignment
 
-| Bus | When | Law |
-|---|---|---|
-| Stereo | stereo rig and no loaded, enabled NAM in the Tail | balance × constant-power pan; solo and polarity per chain |
-| Mono | a NAM in the Tail, or a mono rig | `½ · balance · solo · polarity` per chain on both channels; pans inert |
+The existing Auto Align measurement uses GCC-PHAT to estimate relative
+fractional-sample offset and polarity inversion. When a parallel split is
+active, the result is stored with that route and applied at its merge. It does
+not overwrite the global Left/Right stereo alignment parameters.
 
-The merge joins the chains, not the channels: the bus stays as wide as what
-follows can use. A NAM is mono by nature, so it gets the sum of both
-chains. IRs are not: on a stereo bus a mono IR convolves each side and a
-stereo IR runs in true stereo.
+This corrects a constant residual time offset and polarity difference. It
+cannot remove arbitrary frequency-dependent phase rotations created by
+different effects in the two paths. Those are properties of the effects, not
+a single timing error.
 
-- At the default pans the stereo matrix is the identity, exactly, and
-  `½(x + x) == x` exactly. A branch merged straight back equals the mono
-  chain bit for bit.
-- A merge with an empty Tail sounds exactly like the unmerged rig (with the
-  Align deck sections off: the mixer holds them off, the image stage runs
-  them).
-- The bus changes width when a Tail NAM is added, removed, bypassed or
-  finishes loading; the gains glide.
+## 4. State and migration
 
-Behind a merge the post-chain image stage is the identity: Align, balance,
-pan, solo and polarity have acted at the mixer. Auto balance listens at the
-mixer input. During an auto-align probe the mixer is skipped so the capture
-sees the two chains, and the Tail runs on silence so reverbs ring out.
+The current snapshot writes:
+- `branched`, `branchSide`, split/merge balances and phase-correction state
+  when a split exists.
+- `merged`, `mergeSide`, and `mergeFromParallel` when an explicit merge
+  exists.
+- `HeadChainBlocks` and `ParallelChainBlocks` while a split exists.
+- `TailChainBlocks` while an explicit merge exists.
+- `ChainBlocks` and `RightChainBlocks` for their source channels.
 
-A routing adds no latency.
+`getChainState()` exposes `chainHead`, `chainParallel`, optional
+`chainTail`, `branch.home`, `branch.splitBalance`,
+`branch.mergeBalance`, and phase-correction fields. The UI model uses the
+same five lane names.
 
-## 4. Persistence
+### Legacy migration
 
-`captureChainSnapshot` (presets, DAW state and undo share it):
+Snapshots from the discarded shared-stereo design use Head/Left/Right/Tail
+without a `ParallelChainBlocks` lane. They are not valid current parallel
+graphs. Migration preserves every stored effect by returning Head to the old
+source chain and appending Tail to the chain that owned the old merge suffix,
+then removes the obsolete routing boundaries. This changes that legacy
+routing's topology, but does not silently discard blocks.
 
-```
-ChainSnapshot  stereoEnabled
-               branched, branchSide, branchStereoSplit   only when branched
-               merged,   mergeSide, mergeLevelDb          only when merged
-  HeadChainBlocks                     only when branched
-  ChainBlocks                         the Left chain
-  RightChainBlocks
-  TailChainBlocks                     only when merged
-```
+The oldest tap-based branch format is also recognized. Its prefix through the
+tapped block is reconstructed and then flattened back into its source chain.
+New snapshots containing `ParallelChainBlocks` pass through unchanged.
 
-`getChainState`:
+## 5. Gallery UI
 
-```
-chain, chainRight          the chains (chainRight in stereo mode)
-chainHead, branch: {stereoSplit}   only when branched
-chainTail, merge: {mono, levelDb}   only when merged; mono = the bus is summed
-activeSide                 "left" | "right" | "head" | "tail"
-```
+- The gallery shows a shared Head row, the selected Main row and Parallel
+  row, and (in stereo mode) the untouched channel on its own row.
+- The selected channel is Left or Right according to `branch.home`.
+- The split and merge points are rendered at the rail junctions.
+- Each junction rests as a small white circle. Hovering reveals a compact
+  horizontal control; dragging its white marker changes the corresponding
+  balance directly. There are no gear buttons or settings popovers.
+- The merge control remains visible at the implicit end-of-chain sum even
+  before an explicit Tail is created. Gap controls on Main and Parallel allow
+  adding an explicit merge earlier in the path.
+- Right-click or double-click removes the corresponding route when one is
+  explicitly removable. Delete/Backspace works when the junction has
+  keyboard focus.
+- Pointer dragging chooses the nearest visible processing row. Keyboard
+  Up/Down moves between the visible rows; Left/Right moves through the
+  signal path. The unchanged stereo channel stays a separate row.
 
-### Migration
+## 6. Tests
 
-Snapshots written before the Head lane existed store a branch as a tap:
-`branchSide` (the tapped "trunk" chain) and `branchAfterBlockId` (the tapped
-tone block; empty when unbranched).
+- `test/src/branch_tests.cpp`: mono split, either stereo source, block moves
+  into Parallel, Right-origin mono transition, balances, undo/redo and state
+  round-trip.
+- `test/src/merge_tests.cpp`: valid/invalid join points, merge removal,
+  suffix restoration, and old snapshot migration.
+- `test/src/merge_mixer_tests.cpp`: the parallel crossfade keeps identical
+  signals at unity at all balance positions.
 
-`chain_snapshot::migrated` converts them. It is applied wherever a snapshot
-enters the processor (`restoreChainSnapshot`, `planStagedEngines`), so
-conversion is lazy and in memory: one preset at the moment it is loaded.
-Files on disk keep their old shape until the user saves them again. A
-snapshot in the current shape passes through uncopied. The shipped factory
-presets are kept in the current shape by `PresetTool migrate`, which applies
-the same conversion; `factory_preset_tests.cpp` pins it.
-
-| Legacy snapshot | Restores as |
-|---|---|
-| tap on a tone block of the trunk | branched; the trunk's blocks up to the tap are the Head; `branchSide` is the trunk |
-| no tap, or a tap that is not a tone block of the trunk | unbranched |
-| mono snapshot, dormant branch on the Left chain | branched (mono plays Head → Left: the same blocks as before) |
-| mono snapshot, dormant branch on the Right chain | unbranched (mono never played those blocks) |
-
-A migrated rig plays what the legacy build played, with one exception: a NAM
-in the Head takes the calibrated hand-off when a NAM follows in *either*
-chain, where the legacy build looked only at the tapped chain.
-
-## 5. UI
-
-### Layout
-
-`ChainView` lays the lanes out left to right in signal order. The chains
-are the rows (two in stereo, one in mono). A shared lane sits on the middle
-line between the rows. At a branch or merge point the rails meet: one from
-the shared lane on the middle line, one from each chain on its row, joined
-by a vertical line (`ChainView::Junction`, the same drawing for both points).
-The gap at a branch or merge point is twice the gap between two blocks
-(`gallery::kJunctionGap`).
-
-Each lane draws its own rail: a plus circle per slot and the lines between
-them, behind the tiles, where it shows through a slot vacated mid-drag or a
-tile dimmed mid-move. Where a branch or merge point meets a lane's end the
-rail runs on to that edge (`GalleryLane::setRailEnds`), so the signal path
-is unbroken whatever sits in the end slot. Empty-slot tiles draw the same
-rail over themselves; `GalleryLane::railAt` is the one rule for both. A
-lane a drag has emptied shows one bare slot, so it keeps its place.
-
-### Gestures
-
-- **Routing menu.** In stereo mode every gap between a tone block of the
-  Left or Right chain and the next slot of that chain has a dot. It opens a
-  menu of two glyphs, **Branch here** and **Merge here**. A routing the rig
-  already has is not offered; a gap with nothing to offer has no dot. The
-  hint bar and the accessible names carry the words. The dots stay put
-  across state updates that leave their gaps alone, so an open menu and the
-  keyboard focus survive them.
-- **Junction dots.** The dot on the branch point removes the branch, the
-  dot on the merge point removes the merge. One click.
-- **Routing settings.** The small settings control beside the branch opens
-  Mono / Stereo split mode. The settings control beside the merge opens its
-  post-mix output-level knob. Each popover also offers Remove.
-- **Drag.** The target lane is picked by the dragged tile's centre: ahead of
-  the branch point the Head, past the merge point the Tail, between them
-  the chain whose row it is in.
-- **Keyboard.** Left and Right step off a lane's end into the next lane in
-  signal order. Where there are two, it is the chain the block was picked
-  up in (the Left chain for a block picked up in a shared lane). Up and Down
-  cross between the chains, and leave a shared lane for the Left or the
-  Right chain.
-- **Focus.** Tab walks the rig in signal order: Head, branch point, Left,
-  Right, merge point, Tail. A routing made from the keyboard leaves the
-  focus on the dot that removes it; removing it leaves the focus on the
-  routing dot of the gap it was at.
-
-Routing dots are hidden while a drag is in flight and in mono mode.
-
-### The rest of the plate
-
-| Control | Merged, stereo bus | Merged, mono bus |
-|---|---|---|
-| Pans | live | dimmed behind the MONO chip |
-| Solo, Ø, Balance | live, act at the merge | live, act at the merge |
-| Align | delay and auto-align live; deck sections dimmed | same |
-| Output meter | two bars | one bar, unless a stereo IR in the Tail widens it again |
-
-Accessible names (`laneName`): lanes "Left chain", "Right chain" ("Chain"
-in mono mode), "Shared chain before the branch", "Shared chain after the
-merge"; dots "Routing after <title>", "Remove branch", "Remove merge".
-Announcements name the lane whenever more than one is live, mono mode
-included.
-
-## 6. Edge cases
-
-| Case | Behaviour |
-|---|---|
-| Empty Head or Tail | One empty slot. Sounds like the unrouted rig. |
-| A chain emptied on a merged rig | Keeps one empty slot: a dry path into the merge. |
-| Branch here after a chain's last block | That chain is a dry path beside the other. |
-| A merged chain's last block | The merge point follows it, not a slot: no routing dot. To branch there, branch at an earlier gap and move the blocks into the Head. |
-| Only IRs in the Tail | Stereo bus; each chain keeps its side. |
-| NAM in the Tail added, removed, bypassed, loading | The bus glides between stereo and the sum; `merge.mono` follows. |
-| Chains swapped | The chains trade places; shared lanes and routing stay. |
-| Stereo mode off | Head → Left → Tail keeps playing; routing dots are hidden. |
-| Mono host bus or mono output device | Merge bus is mono. |
-
-## 7. Extending
-
-- **A new shared position** is a new `ChainSide` (with its names in
-  `ChainBlock.h`), a `SharedLane`, a step in `processChainStage` and a
-  section in `ChainView::layoutColumn`, and the same value in the UI's
-  `ChainSide` (`ChainState.h`). Loops over `kChainSides` on both sides
-  (snapshots, restore, the chain state, the views) pick it up everywhere
-  else.
-- **Routing parameters** (a split mode, a merge level) belong on
-  `SharedLane` and in the `branch` / `merge` objects of the chain state,
-  which are objects for that reason.
-- **A snapshot format change** adds a case to `chain_snapshot::migrated`
-  and a test in `chain_snapshot_migration_tests.cpp`.
-
-## 8. Tests
-
-- `test/src/chain_snapshot_migration_tests.cpp`: the legacy conversion on
-  bare trees, and the restore, save and reload path through the processor.
-- `test/src/branch_tests.cpp`: Mono / Stereo split signal behaviour, undo,
-  and state persistence.
-- `test/src/merge_tests.cpp` and `merge_mixer_tests.cpp`: merge-level undo,
-  state persistence, matrix placement and smooth gain changes.
-- `test/src/merge_tests.cpp`, `merge_mixer_tests.cpp`, `branch_tests.cpp`,
-  `multicore_tests.cpp`: audio identity and equivalence (branch + merge
-  equals the mono chain bit for bit, fork equals serial), mixer laws,
-  click-free edits.
-- `RoutingTests` in the UI testbed self-tests: the menu, both points, focus,
-  keyboard moves across lanes, and the mock backend against the rules above.
+The changes have not yet been compiled or run in the Windows build. Run the
+existing Ninja build and CTest suite before treating the refactor as ready.
