@@ -668,7 +668,8 @@ void ChainView::moveActiveTo(ChainSide side, int index) {
     if (clamped == oldIndex) return;
     arrayMove(source, oldIndex, clamped);
   } else {
-    const bool routed = live(ChainSide::head) || live(ChainSide::tail);
+    const bool routed = live(ChainSide::head) || live(ChainSide::tail) ||
+                        live(ChainSide::headRight) || live(ChainSide::tailRight);
     if (!live(side) || (source[static_cast<size_t>(oldIndex)].isInsert && !routed)) return;
     ChainItem item = source[static_cast<size_t>(oldIndex)];
     source.erase(source.begin() + oldIndex);
@@ -692,28 +693,31 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const auto centre = column_->getLocalPoint(&overlay, ghost_->getBounds().getCentre());
   const int tileSizePx = tileSize();
   const auto& state = services_.chain.state();
-  ChainSide side = ChainSide::left;
+  const bool showRight = stereo() || state.branchRight.has_value() || state.mergeRight.has_value();
+  ChainSide home = ChainSide::left;
+  if (showRight) {
+    const auto& bottomLeftLane = lane(state.branch ? ChainSide::parallel : ChainSide::left);
+    const int seam = bottomLeftLane.getBottom() + gallery::kLaneGap / 2;
+    if (centre.y > seam)
+      home = ChainSide::right;
+  }
 
-  if (state.branch) {
-    const ChainSide home = chainSideFromString(juce::String(state.branch->home));
-    const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
-    if (branchPoint_.x && centre.x < *branchPoint_.x) {
-      side = ChainSide::head;
-    } else if (state.merge && mergePoint_.x && centre.x >= *mergePoint_.x) {
-      side = ChainSide::tail;
+  const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
+  const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
+  ChainSide side = home;
+  if (branch) {
+    if (branchPoint(home).x && centre.x < *branchPoint(home).x) {
+      side = routeHeadSide(home);
+    } else if (merge && mergePoint(home).x && centre.x >= *mergePoint(home).x) {
+      side = routeTailSide(home);
     } else {
-      std::vector<ChainSide> candidates{home, ChainSide::parallel};
-      if (state.stereoEnabled) candidates.push_back(other);
-      side = *std::min_element(candidates.begin(), candidates.end(),
-                               [&](ChainSide a, ChainSide b) {
-        const float ay = static_cast<float>(lane(a).getY() + tileSizePx / 2);
-        const float by = static_cast<float>(lane(b).getY() + tileSizePx / 2);
-        return std::abs(centre.y - ay) < std::abs(centre.y - by);
-      });
+      const std::array<ChainSide, 2> candidates{home, routeParallelSide(home)};
+      const float mainY = static_cast<float>(lane(candidates[0]).getY() + tileSizePx / 2);
+      const float parallelY = static_cast<float>(lane(candidates[1]).getY() + tileSizePx / 2);
+      side = std::abs(centre.y - mainY) <= std::abs(centre.y - parallelY)
+                 ? candidates[0]
+                 : candidates[1];
     }
-  } else if (stereo()) {
-    const int seam = lane(ChainSide::left).getBottom() + gallery::kLaneGap / 2;
-    side = centre.y < seam ? ChainSide::left : ChainSide::right;
   }
 
   auto& target = lane(side);
@@ -724,17 +728,8 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   }
 
   const int localX = centre.x - target.getX();
-  const int slot = juce::jlimit(0, count - 1,
-      juce::roundToInt(std::floor(localX / static_cast<float>(tileSizePx + gallery::kTileGap))));
-  const auto from = lanes_.sideOf(activeId_);
-  if (from && *from == side) {
-    moveActiveTo(side, slot);
-  } else {
-    const int hoveredCentre = target.getX() + gallery::tileX(slot, tileSizePx) + tileSizePx / 2;
-    const bool landAfter = centre.x > hoveredCentre;
-    moveActiveTo(side, localX >= gallery::laneWidth(count, tileSizePx)
-                           ? count : slot + (landAfter ? 1 : 0));
-  }
+  const int index = juce::jlimit(0, count - 1, (localX + tileSizePx / 2) / (tileSizePx + gallery::kTileGap));
+  moveActiveTo(side, index);
 }
 
 void ChainView::tileDragEnd(const juce::MouseEvent&) {
@@ -881,10 +876,14 @@ bool ChainView::keyPressed(const juce::KeyPress& key) {
     return true;
   }
   if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) {
-    if (mergePoint_.dot->hasKeyboardFocus(false) && services_.chain.state().merge)
-      return services_.chain.clearMerge();
-    if (branchPoint_.dot->hasKeyboardFocus(false))
-      return services_.chain.clearBranch();
+    for (const auto home : {ChainSide::left, ChainSide::right}) {
+      const auto& state = services_.chain.state();
+      if (mergePoint(home).dot->hasKeyboardFocus(false) &&
+          (home == ChainSide::right ? state.mergeRight.has_value() : state.merge.has_value()))
+        return services_.chain.clearMerge(home);
+      if (branchPoint(home).dot->hasKeyboardFocus(false))
+        return services_.chain.clearBranch(home);
+    }
   }
   return false;
 }

@@ -1357,7 +1357,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
       copyLane(ChainSide::ParallelRight, parallelRight);
     }
     copyLane(ChainSide::Left, left);
-    if (stereo)
+    if (stereo || branchedRight)
       copyLane(ChainSide::Right, right);
     if (merged)
       copyLane(ChainSide::Tail, tail);
