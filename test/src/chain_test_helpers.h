@@ -158,8 +158,8 @@ inline void seedStereoChains(ChainTestProcessor& proc, const std::vector<juce::S
   proc.restoreFromTree(state);
 }
 
-// A lane of the UI-facing chain state ("chainHead", "chain", "chainRight",
-// "chainTail") as block ids, empty slots written "+": {"blk-a", "+"}.
+// A lane of the UI-facing chain state (including the independent Right
+// Head/Parallel/Tail lanes) as block ids, empty slots written "+".
 using LaneIds = std::vector<std::string>;
 inline LaneIds laneOf(const juce::var& state, const char* key) {
   LaneIds out;
@@ -180,7 +180,8 @@ inline bool waitForChainLoaded(TONE3000Processor& proc, int timeoutMs = 20000) {
   while (juce::Time::getMillisecondCounter() < deadline) {
     const juce::var state = proc.getChainState(-1);
     bool allLoaded = true;
-    for (const char* key : {"chain", "chainRight", "chainHead", "chainParallel", "chainTail"}) {
+    for (const char* key : {"chain", "chainRight", "chainHead", "chainParallel", "chainTail",
+                            "chainHeadRight", "chainParallelRight", "chainTailRight"}) {
       const auto* lane = state[key].getArray();
       if (lane == nullptr)
         continue;

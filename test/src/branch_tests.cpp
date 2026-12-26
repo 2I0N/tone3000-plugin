@@ -23,6 +23,59 @@ void seedMonoChain(ChainTestProcessor& proc, const std::vector<juce::String>& id
 
 }  // namespace
 
+TEST(ChainParallelTest, BothStereoParallelRoutesProcessAndRecombineIndependently) {
+  ChainTestProcessor baseline;
+  ChainTestProcessor parallel;
+
+  // Each reference channel is Head -> one IR. The parallel rig has the same
+  // Head, then identical IRs on Main and Parallel; a centred crossfade must
+  // reconstruct the reference signal on each channel independently.
+  seedStereoChains(baseline, {"base-left-head", "base-left-main"},
+                   {"base-right-head", "base-right-main"});
+  seedStereoChains(parallel, {"test-left-head", "test-left-main", "test-left-parallel"},
+                   {"test-right-head", "test-right-main", "test-right-parallel"});
+  ASSERT_TRUE(waitForChainLoaded(baseline));
+  ASSERT_TRUE(waitForChainLoaded(parallel));
+
+  ASSERT_TRUE(parallel.setChainBranch("left", "test-left-head"));
+  ASSERT_TRUE(parallel.setChainBranch("right", "test-right-head"));
+  ASSERT_TRUE(parallel.moveBlockToChain("test-left-parallel", "parallel", 0));
+  ASSERT_TRUE(parallel.moveBlockToChain("test-right-parallel", "parallelRight", 0));
+  ASSERT_TRUE(parallel.setChainMerge("left", "test-left-main"));
+  ASSERT_TRUE(parallel.setChainMerge("right", "test-right-main"));
+
+  baseline.setPlayConfigDetails(2, 2, kFs, 512);
+  parallel.setPlayConfigDetails(2, 2, kFs, 512);
+  baseline.prepareToPlay(kFs, 512);
+  parallel.prepareToPlay(kFs, 512);
+  ASSERT_TRUE(waitForChainLoaded(baseline));
+  ASSERT_TRUE(waitForChainLoaded(parallel));
+
+  const auto inputLeft = makeNoise(192 * 512, 901, 0.20f);
+  const auto inputRight = makeNoise(192 * 512, 902, 0.20f);
+  const auto [referenceLeft, referenceRight] =
+      processStereoLR(baseline, inputLeft, inputRight);
+  const auto [parallelLeft, parallelRight] =
+      processStereoLR(parallel, inputLeft, inputRight);
+
+  float maxLeftDiff = 0.0f, maxRightDiff = 0.0f;
+  float leftPeak = 0.0f, rightPeak = 0.0f;
+  constexpr size_t kSettleSamples = 48000;
+  for (size_t i = kSettleSamples; i < inputLeft.size(); ++i) {
+    maxLeftDiff = std::max(maxLeftDiff, std::abs(parallelLeft[i] - referenceLeft[i]));
+    maxRightDiff = std::max(maxRightDiff, std::abs(parallelRight[i] - referenceRight[i]));
+    leftPeak = std::max(leftPeak, std::abs(parallelLeft[i]));
+    rightPeak = std::max(rightPeak, std::abs(parallelRight[i]));
+  }
+
+  EXPECT_GT(leftPeak, 1.0e-3f);
+  EXPECT_GT(rightPeak, 1.0e-3f);
+  EXPECT_LT(maxLeftDiff, 3.0e-4f)
+      << "Left Main/Parallel failed to recombine to the reference channel";
+  EXPECT_LT(maxRightDiff, 3.0e-4f)
+      << "Right Main/Parallel failed to recombine to the reference channel";
+}
+
 TEST(ChainParallelTest, CanSplitAMonoChainAndClearWithoutDroppingEffects) {
   ChainTestProcessor proc;
   seedMonoChain(proc, {"blk-a", "blk-b"});
