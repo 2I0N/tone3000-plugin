@@ -180,6 +180,7 @@ TEST(ChainParallelTest, BothStereoChannelsCanSplitMergeAndPersistIndependently) 
   ASSERT_TRUE(proc.setChainBranch("right", "right-prefix"));
 
   auto state = proc.getChainState(-1);
+  EXPECT_EQ(state["activeSide"].toString(), "right");
   ASSERT_TRUE(state["branch"].isObject());
   ASSERT_TRUE(state["branchRight"].isObject());
   EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"left-prefix"}));
