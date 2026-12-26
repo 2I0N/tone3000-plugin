@@ -791,13 +791,8 @@ void TONE3000Processor::setInputMode(InputMode mode) {
   // pick.
   const bool revoice = (mode == InputMode::DualMono) != (getInputMode() == InputMode::DualMono);
   const auto apply = [&] {
-    if (isStereoFeed(mode) && branchNeedsMonoInput()) {
-      // The UI hides the options; this guards MIDI/stale callers. Mono mode
-      // takes any feed; entering stereo mode re-enforces the pick
-      // (enforceBranchInputMode).
-      DBG("setInputMode: stereo feed unavailable while the chain is branched");
-      return false;
-    }
+    // A channel-local parallel split does not constrain the host input mode:
+    // the selected source channel is split after the input stage.
     inputMode.store(static_cast<int>(mode));
     return true;
   };
