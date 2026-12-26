@@ -2398,8 +2398,7 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   // the per-lane and final Left/Right compensation.
   const int oversampleFactor = juce::jmax(1, chainOversampleFactor.load());
   const auto toChainSamples = [oversampleFactor](int baseRateSamples) {
-    return juce::jlimit(0, kMaxVst3CompDelaySamples, baseRateSamples) *
-           oversampleFactor;
+    return vst3LatencyToChainSamples(baseRateSamples, oversampleFactor);
   };
   const auto setPairDelays = [](int mainLatency, int parallelLatency,
                                 LaneDelayLine& mainDelay,

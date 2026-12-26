@@ -1805,7 +1805,7 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   // run in the oversampled chain domain, so capacity must scale with the
   // active factor to preserve the same two-second compensation range.
   const int chainRateDelayCapacity =
-      kMaxVst3CompDelaySamples * juce::jmax(1, chainOversampleFactor.load());
+      vst3LatencyRingCapacity(chainOversampleFactor.load());
   for (auto* delay : {&vst3CompDelayL, &vst3CompDelayR,
                       &vst3CompDelayMonoL, &vst3CompDelayMonoR,
                       &vst3CompDelayMainRight, &vst3CompDelayParallelRight,

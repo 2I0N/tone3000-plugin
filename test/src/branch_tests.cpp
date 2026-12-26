@@ -24,6 +24,32 @@ void seedMonoChain(ChainTestProcessor& proc, const std::vector<juce::String>& id
 
 }  // namespace
 
+TEST(ChainLatencyCompensationTest, ConvertsBaseRateLatencyIntoChainRateSamples) {
+  for (const int factor : {1, 2, 4, 8}) {
+    EXPECT_EQ(TONE3000Processor::vst3LatencyRingCapacity(factor), 96000 * factor);
+    EXPECT_EQ(TONE3000Processor::vst3LatencyToChainSamples(0, factor), 0);
+    EXPECT_EQ(TONE3000Processor::vst3LatencyToChainSamples(37, factor), 37 * factor);
+    EXPECT_EQ(TONE3000Processor::vst3LatencyToChainSamples(96000, factor), 96000 * factor);
+    EXPECT_EQ(TONE3000Processor::vst3LatencyToChainSamples(120000, factor), 96000 * factor);
+  }
+
+  // The delay ring receives oversampled frames. A two-base-sample VST3
+  // offset at 2x therefore delays four chain samples, not two.
+  TONE3000Processor::LaneDelayLine delay;
+  delay.prepare(16);
+  delay.setDelay(TONE3000Processor::vst3LatencyToChainSamples(2, 2));
+  float samples[] = {1, 2, 3, 4, 5, 6, 7, 8};
+  delay.process(samples, 8);
+  EXPECT_FLOAT_EQ(samples[0], 0.0f);
+  EXPECT_FLOAT_EQ(samples[1], 0.0f);
+  EXPECT_FLOAT_EQ(samples[2], 0.0f);
+  EXPECT_FLOAT_EQ(samples[3], 0.0f);
+  EXPECT_FLOAT_EQ(samples[4], 1.0f);
+  EXPECT_FLOAT_EQ(samples[5], 2.0f);
+  EXPECT_FLOAT_EQ(samples[6], 3.0f);
+  EXPECT_FLOAT_EQ(samples[7], 4.0f);
+}
+
 TEST(ChainParallelTest, BothStereoParallelRoutesProcessAndRecombineIndependently) {
   ChainTestProcessor baseline;
   ChainTestProcessor parallel;

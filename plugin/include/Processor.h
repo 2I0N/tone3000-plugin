@@ -1970,6 +1970,15 @@ private:
     }
   };
   static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
+  static int vst3LatencyToChainSamples(int baseRateSamples, int factor) noexcept {
+    const int safeLatency = juce::jlimit(0, kMaxVst3CompDelaySamples, baseRateSamples);
+    const int safeFactor = juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+    return safeLatency * safeFactor;
+  }
+  static int vst3LatencyRingCapacity(int factor) noexcept {
+    return kMaxVst3CompDelaySamples *
+           juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+  }
   LaneDelayLine vst3CompDelayL;
   LaneDelayLine vst3CompDelayR;
   LaneDelayLine vst3CompDelayMonoL;
