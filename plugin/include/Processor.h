@@ -1345,9 +1345,10 @@ private:
   // mixer starts from the parameters each time it comes into use (which
   // always happens under silence). Guarded by chainMutex.
   MergeMixer mergeMixer;
+  MergeMixer branchMergeMixerRight;
   bool mergeMixerSnapPending{true};
   MergeMixerParams mergeMixerParams(bool stereoBus) const;
-  // Preallocated second-path buffer and smoothed split trims.
+  // Preallocated second-path stereo buffer and smoothed split trims.
   juce::AudioBuffer<float> parallelScratch;
   juce::LinearSmoothedValue<float> branchInputGainA{1.0f};
   juce::LinearSmoothedValue<float> branchInputGainB{1.0f};
@@ -1971,6 +1972,10 @@ private:
   static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
   LaneDelayLine vst3CompDelayL;
   LaneDelayLine vst3CompDelayR;
+  // Additional delay rings for the second channel when a mono chain
+  // processes a stereo-capable effect path before/after the parallel split.
+  LaneDelayLine vst3CompDelayMonoL;
+  LaneDelayLine vst3CompDelayMonoR;
 
   // Hosted VST3 manager (message thread).
   std::unique_ptr<t3k::vst3::HostManager> vst3Host_;

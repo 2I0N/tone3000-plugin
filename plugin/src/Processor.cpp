@@ -1765,8 +1765,9 @@ void TONE3000Processor::prepareChainDomainBuffers() {
     scratch.clear();
   }
   mergeMixer.prepare(chainSampleRate(), frames);
+  branchMergeMixerRight.prepare(chainSampleRate(), frames);
   mergeMixerSnapPending = true;
-  parallelScratch.setSize(1, frames, false, false, true);
+  parallelScratch.setSize(2, frames, false, false, true);
   parallelScratch.clear();
   branchInputGainA.reset(chainSampleRate(), 0.02);
   branchInputGainB.reset(chainSampleRate(), 0.02);
@@ -1775,6 +1776,8 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   mergeProbeTailScratch.setSize(2, frames, false, false, true);
   vst3CompDelayL.prepare(kMaxVst3CompDelaySamples);
   vst3CompDelayR.prepare(kMaxVst3CompDelaySamples);
+  vst3CompDelayMonoL.prepare(kMaxVst3CompDelaySamples);
+  vst3CompDelayMonoR.prepare(kMaxVst3CompDelaySamples);
   refreshVst3LatencyCompensation();
 }
 
@@ -1828,56 +1831,71 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
 
   if (chainBranch.active) {
     const ChainSide home = chainBranch.home;
-    const int selected = rtStereoChains && home == ChainSide::Right ? 1 : 0;
-    const int other = 1 - selected;
-    float* mainPtr[] = {outputs[selected]};
-    float* parallelPtr[] = {parallelScratch.getWritePointer(0)};
-    juce::AudioBuffer<float> mainBuffer(mainPtr, 1, numFrames);
-    juce::AudioBuffer<float> parallelBuffer(parallelPtr, 1, numFrames);
+    const bool stereoPair = rtStereoChains;
+    const int selected = stereoPair && home == ChainSide::Right ? 1 : 0;
+    const int branchChannels = stereoPair ? 1 : juce::jlimit(1, 2, rtChainChannels);
 
-    // Process the common prefix, then duplicate only the selected source.
+    float* mainPointers[2] = {outputs[selected], outputs[1]};
+    float* parallelPointers[2] = {parallelScratch.getWritePointer(0),
+                                  parallelScratch.getWritePointer(1)};
+    juce::AudioBuffer<float> mainBuffer(mainPointers, branchChannels, numFrames);
+    juce::AudioBuffer<float> parallelBuffer(parallelPointers, branchChannels, numFrames);
+
+    // In mono chain mode the selected signal may still be stereo internally
+    // (for example after a stereo IR). Keep both channels through Head,
+    // duplicate both into Parallel, and merge each channel pair independently.
     processLane(ChainSide::Head, mainBuffer);
-    std::memcpy(parallelPtr[0], outputs[selected],
-                sizeof(float) * static_cast<size_t>(numFrames));
+    for (int ch = 0; ch < branchChannels; ++ch)
+      std::memcpy(parallelPointers[ch], mainPointers[ch],
+                  sizeof(float) * static_cast<size_t>(numFrames));
 
     // Split balance controls the level entering each path. At centre both
-    // paths are unity; merge balance performs the normalized 50/50 sum.
+    // paths remain at unity; gain moves are smoothed over 20 ms.
     const float split = juce::jlimit(0.0f, 1.0f, chainBranch.splitBalance);
     const float gainA = juce::Decibels::decibelsToGain((0.5f - split) * 24.0f);
     const float gainB = juce::Decibels::decibelsToGain((split - 0.5f) * 24.0f);
     branchInputGainA.setTargetValue(gainA);
     branchInputGainB.setTargetValue(gainB);
     if (branchInputGainA.isSmoothing() || branchInputGainB.isSmoothing() ||
-        std::abs(branchInputGainA.getCurrentValue() - 1.0f) > 1.0e-5f ||
-        std::abs(branchInputGainB.getCurrentValue() - 1.0f) > 1.0e-5f) {
+        std::abs(branchInputGainA.getCurrentValue() - gainA) > 1.0e-5f ||
+        std::abs(branchInputGainB.getCurrentValue() - gainB) > 1.0e-5f) {
       for (int i = 0; i < numFrames; ++i) {
-        outputs[selected][i] *= branchInputGainA.getNextValue();
-        parallelPtr[0][i] *= branchInputGainB.getNextValue();
+        const float trimA = branchInputGainA.getNextValue();
+        const float trimB = branchInputGainB.getNextValue();
+        for (int ch = 0; ch < branchChannels; ++ch) {
+          mainPointers[ch][i] *= trimA;
+          parallelPointers[ch][i] *= trimB;
+        }
       }
     }
 
     processLane(home, mainBuffer);
     processLane(ChainSide::Parallel, parallelBuffer);
 
-    // The channel not selected for splitting remains an independent chain.
-    if (rtStereoChains) {
-      float* otherPtr[] = {outputs[other]};
-      juce::AudioBuffer<float> otherBuffer(otherPtr, 1, numFrames);
+    // The unselected stereo channel remains an ordinary independent chain.
+    if (stereoPair) {
+      float* otherPointers[] = {outputs[1 - selected]};
+      juce::AudioBuffer<float> otherBuffer(otherPointers, 1, numFrames);
       processLane(otherSide(home), otherBuffer);
     }
 
-    // Match reported VST3 latency of the two branches before summing.
-    vst3CompDelayL.process(outputs[selected], numFrames);
-    vst3CompDelayR.process(parallelPtr[0], numFrames);
+    // Match VST3-reported latency between the two paths. In mono mode there
+    // can be two active internal channels, so each needs its own ring state.
+    vst3CompDelayL.process(mainPointers[0], numFrames);
+    vst3CompDelayR.process(parallelPointers[0], numFrames);
+    if (branchChannels > 1) {
+      vst3CompDelayMonoL.process(mainPointers[1], numFrames);
+      vst3CompDelayMonoR.process(parallelPointers[1], numFrames);
+    }
 
     if (rtMergeProbeBypass) {
-      // Capture raw branch outputs before time alignment, polarity and
-      // balance corrections. The whole host output is muted during probing.
-      autoOffset.captureChainOutputs(outputs[selected], parallelPtr[0], numFrames);
+      // AutoOffset compares channel 0 after reported VST3 compensation; it
+      // measures residual NAM/model/effect offset before phase correction.
+      autoOffset.captureChainOutputs(mainPointers[0], parallelPointers[0], numFrames);
       if (chainMerge.active) {
         mergeProbeTailScratch.clear();
-        float* silentPtr[] = {mergeProbeTailScratch.getWritePointer(selected)};
-        juce::AudioBuffer<float> silentBuffer(silentPtr, 1, numFrames);
+        juce::AudioBuffer<float> silentBuffer(
+            mergeProbeTailScratch.getArrayOfWritePointers(), branchChannels, numFrames);
         processLane(ChainSide::Tail, silentBuffer);
       }
       mergeMixerSnapPending = true;
@@ -1887,26 +1905,25 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
     const auto params = mergeMixerParams(false);
     if (mergeMixerSnapPending) {
       mergeMixer.snapTo(params);
+      branchMergeMixerRight.snapTo(params);
       mergeMixerSnapPending = false;
     }
-    // MergeMixer folds to 0.5*A + 0.5*B at centre, preserving unity for
-    // identical correlated branches instead of adding 3 dB.
-    mergeMixer.process(outputs[selected], parallelPtr[0], numFrames, params);
 
-    if (!rtStereoChains) {
-      // Mirror the mono sum to the host's second channel. A stereo IR in
-      // Tail can still render its normal two-channel response.
-      if (rtChainChannels > 1)
-        std::memcpy(outputs[1], outputs[0],
-                    sizeof(float) * static_cast<size_t>(numFrames));
-      if (chainMerge.active) {
-        juce::AudioBuffer<float> tailBuffer(outputs, rtChainChannels, numFrames);
+    // Each channel gets an independent A/B mix. The centre law is 0.5*A +
+    // 0.5*B, so identical correlated paths retain unity instead of +3 dB.
+    mergeMixer.process(mainPointers[0], parallelPointers[0], numFrames, params);
+    if (branchChannels > 1)
+      branchMergeMixerRight.process(mainPointers[1], parallelPointers[1], numFrames, params);
+
+    if (chainMerge.active) {
+      if (stereoPair) {
+        float* tailPointers[] = {mainPointers[0]};
+        juce::AudioBuffer<float> tailBuffer(tailPointers, 1, numFrames);
+        processLane(ChainSide::Tail, tailBuffer);
+      } else {
+        juce::AudioBuffer<float> tailBuffer(outputs, branchChannels, numFrames);
         processLane(ChainSide::Tail, tailBuffer);
       }
-    } else if (chainMerge.active) {
-      float* selectedPtr[] = {outputs[selected]};
-      juce::AudioBuffer<float> tailBuffer(selectedPtr, 1, numFrames);
-      processLane(ChainSide::Tail, tailBuffer);
     }
     return;
   }

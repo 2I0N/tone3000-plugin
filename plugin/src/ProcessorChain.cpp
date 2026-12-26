@@ -1759,11 +1759,25 @@ bool TONE3000Processor::setChainMerge(const juce::String& side,
   if (after < 0)
     return false;
 
+  // A merge is a real graph join: both branch paths must have reached this
+  // column. The opposite path may have empty insert slots after this point,
+  // but cannot carry effects that would be stranded beyond the join.
+  const ChainSide otherPathSide =
+      *sourceSide == chainBranch.home ? ChainSide::Parallel : chainBranch.home;
+  Lane& otherPath = lane(otherPathSide);
+  if (after + 1 < static_cast<int>(otherPath.size())) {
+    for (auto it = otherPath.begin() + after + 1; it != otherPath.end(); ++it)
+      if (!isInsertBlock(*it))
+        return false;
+  }
+
   pushChainHistory();
   Lane& tail = lane(ChainSide::Tail);
   auto cut = source.begin() + after + 1;
   tail.assign(std::make_move_iterator(cut), std::make_move_iterator(source.end()));
   source.erase(cut, source.end());
+  if (after + 1 < static_cast<int>(otherPath.size()))
+    otherPath.erase(otherPath.begin() + after + 1, otherPath.end());
 
   chainMerge.active = true;
   chainMerge.home = chainBranch.home;
@@ -2304,19 +2318,20 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   if (chainBranch.active) {
     const int mainPath = laneLatencyBase(lane(chainBranch.home));
     const int parallelPath = laneLatencyBase(lane(ChainSide::Parallel));
-    if (mainPath > parallelPath) {
-      vst3CompDelayL.setDelay(0);
-      vst3CompDelayR.setDelay(mainPath - parallelPath);
-    } else {
-      vst3CompDelayL.setDelay(parallelPath - mainPath);
-      vst3CompDelayR.setDelay(0);
-    }
-    const int pairLatency = std::max(mainPath, parallelPath) + tail;
+    const int mainDelay = parallelPath > mainPath ? parallelPath - mainPath : 0;
+    const int parallelDelay = mainPath > parallelPath ? mainPath - parallelPath : 0;
+    vst3CompDelayL.setDelay(mainDelay);
+    vst3CompDelayR.setDelay(parallelDelay);
+    vst3CompDelayMonoL.setDelay(stereoEnabled.load() ? 0 : mainDelay);
+    vst3CompDelayMonoR.setDelay(stereoEnabled.load() ? 0 : parallelDelay);
+    const int pairLatency = head + std::max(mainPath, parallelPath) + tail;
     const int untouchedLatency = stereoEnabled.load()
                                      ? laneLatencyBase(lane(otherSide(chainBranch.home)))
                                      : 0;
-    totalBase = head + std::max(pairLatency, untouchedLatency);
+    totalBase = std::max(pairLatency, untouchedLatency);
   } else {
+    vst3CompDelayMonoL.setDelay(0);
+    vst3CompDelayMonoR.setDelay(0);
     const int left = laneLatencyBase(lane(ChainSide::Left));
     const int right = stereoEnabled.load() ? laneLatencyBase(lane(ChainSide::Right)) : 0;
     if (left > right) {
