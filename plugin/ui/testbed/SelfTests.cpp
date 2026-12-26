@@ -2536,10 +2536,10 @@ struct RoutingTests : juce::UnitTest {
       expect(!monoChipShown(live.root()), "a channel-local merge does not collapse the stereo bus");
 
       auto* splitControl = drive::find(live.root(), [](juce::Component& component) {
-        return component.getTitle().startsWith("Parallel split balance") && component.isShowing();
+        return component.getTitle().containsIgnoreCase("parallel split balance") && component.isShowing();
       });
       auto* mergeControl = drive::find(live.root(), [](juce::Component& component) {
-        return component.getTitle().startsWith("Parallel merge balance") && component.isShowing();
+        return component.getTitle().containsIgnoreCase("parallel merge balance") && component.isShowing();
       });
       expect(splitControl != nullptr, "split junction exposes its hover balance control");
       expect(mergeControl != nullptr, "merge junction exposes its hover balance control");
@@ -2658,7 +2658,7 @@ struct RoutingTests : juce::UnitTest {
       expect(!monoChipShown(live.root()), "joining Main and Parallel leaves the stereo output intact");
 
       auto* mergeControl = drive::find(live.root(), [](juce::Component& component) {
-        return component.getTitle().startsWith("Parallel merge balance") && component.isShowing();
+        return component.getTitle().containsIgnoreCase("parallel merge balance") && component.isShowing();
       });
       expect(mergeControl != nullptr, "the explicit merge point has a balance handle");
       if (mergeControl != nullptr) {
@@ -2670,7 +2670,7 @@ struct RoutingTests : juce::UnitTest {
       // Clearing the branch flattens Head + Main + Parallel into the selected
       // source chain without dropping the moved effect.
       auto* splitControl = drive::find(live.root(), [](juce::Component& component) {
-        return component.getTitle().startsWith("Parallel split balance") && component.isShowing();
+        return component.getTitle().containsIgnoreCase("parallel split balance") && component.isShowing();
       });
       expect(splitControl != nullptr);
       if (splitControl != nullptr) {
