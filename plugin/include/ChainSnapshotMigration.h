@@ -2,73 +2,84 @@
 #include <juce_data_structures/juce_data_structures.h>
 
 /**
- * Chain snapshots (presets, DAW state, undo entries) written by builds
- * older than the current routing model, brought to the current shape.
+ * Chain snapshots (presets, DAW state, undo entries) written by earlier
+ * routing builds, brought to the current channel-local parallel model.
  *
- * Migration is lazy and in memory: a snapshot is converted when it is
- * restored, and nothing on disk changes until the user saves again. A
- * snapshot already in the current shape is returned as is (no copy).
+ * The current format includes ParallelChainBlocks whenever a parallel split
+ * is active. Earlier builds instead stored a shared Head and Tail around
+ * Left/Right stereo lanes. Those lanes represented a split of the stereo
+ * channels, not two paths processing the same selected channel, so they
+ * cannot be interpreted as a valid current parallel graph.
  *
- * Current shape (see TONE3000Processor::captureChainSnapshot):
+ * Migration preserves every old block but removes that unsupported topology:
+ *   - Head is prepended to the source chain.
+ *   - Tail is appended to the channel that owned the old merge suffix.
+ *   - Old branch/merge flags are removed.
  *
- *   ChainSnapshot  stereoEnabled
- *                  branched, branchSide, branchStereoSplit   only when branched
- *                  merged,   mergeSide, mergeLevelDb          only when merged
- *     HeadChainBlocks                     only when branched
- *     ChainBlocks                         the Left chain
- *     RightChainBlocks
- *     TailChainBlocks                     only when merged
- *
- * Legacy branch (marked by a `branchAfterBlockId` property, which those
- * builds always wrote): the branch was a tap on a tone block of one "trunk"
- * chain (`branchSide`), whose blocks up to the tap fed the other chain too.
- * Those blocks are what the Head lane holds, so they move there and the rig
- * plays the same:
- *
- *   L: [A]─┬─[B]      branchSide left          Head: [A]   L: [B]
- *          └─[X]      branchAfterBlockId A                 R: [X]
- *
- *  - No tap, or a tap that is not a tone block of its trunk: unbranched,
- *    as those builds played it.
- *  - Mono snapshot whose dormant branch tapped the Right chain: unbranched.
- *    Mono mode never played the Right chain, and it does play the Head.
+ * This changes the old routing's signal topology, but avoids silently losing
+ * its effects or loading a false parallel route. New snapshots are unchanged.
  */
 namespace chain_snapshot {
 
 inline juce::ValueTree migrated(const juce::ValueTree& snapshot) {
-  static const juce::Identifier legacyTap("branchAfterBlockId"), branchSide("branchSide");
-  if (!snapshot.hasProperty(legacyTap))
+  static const juce::Identifier parallelLane("ParallelChainBlocks");
+  static const juce::Identifier headLane("HeadChainBlocks");
+  static const juce::Identifier tailLane("TailChainBlocks");
+  static const juce::Identifier branchAfter("branchAfterBlockId");
+  static const juce::Identifier branchSide("branchSide");
+
+  const bool hasParallelLane = snapshot.getChildWithName(parallelLane).isValid();
+  const bool legacyBranch = static_cast<bool>(snapshot.getProperty("branched", false));
+  const bool legacyMerge = static_cast<bool>(snapshot.getProperty("merged", false));
+  const bool legacyTap = snapshot.hasProperty(branchAfter);
+
+  if (hasParallelLane || (!legacyBranch && !legacyMerge && !legacyTap))
     return snapshot;
 
   juce::ValueTree out = snapshot.createCopy();
-  const juce::String tapId = out.getProperty(legacyTap).toString();
-  const bool trunkRight = out.getProperty(branchSide).toString() == "right";
-  out.removeProperty(legacyTap, nullptr);
-  out.removeProperty(branchSide, nullptr);
-
   const bool stereo = static_cast<bool>(out.getProperty("stereoEnabled", false));
-  if (tapId.isEmpty() || (!stereo && trunkRight))
-    return out;
+  const juce::String oldBranchSide = out.getProperty(branchSide, "left").toString();
+  const juce::String oldMergeSide = out.getProperty("mergeSide", oldBranchSide).toString();
 
-  juce::ValueTree trunk = out.getChildWithName(trunkRight ? "RightChainBlocks" : "ChainBlocks");
-  int tapIndex = -1;
-  for (int i = 0; i < trunk.getNumChildren(); ++i) {
-    const auto block = trunk.getChild(i);
-    if (block.getProperty("id").toString() == tapId && block.getProperty("type").toString() != "insert")
-      tapIndex = i;
-  }
-  if (tapIndex < 0)
-    return out;
+  auto chainFor = [&](const juce::String& side) {
+    return out.getChildWithName(side == "right" ? "RightChainBlocks" : "ChainBlocks");
+  };
 
-  juce::ValueTree head("HeadChainBlocks");
-  for (int i = 0; i <= tapIndex; ++i) {
-    juce::ValueTree block = trunk.getChild(0);
-    trunk.removeChild(0, nullptr);
-    head.appendChild(block, nullptr);
+  // In the old processor, mono mode always played Left even if a stale
+  // dormant branch referenced Right. Stereo mode can preserve the selected
+  // source lane exactly.
+  const juce::String restoredSource = stereo && oldBranchSide == "right" ? "right" : "left";
+  juce::ValueTree source = chainFor(restoredSource);
+
+  if (legacyBranch) {
+    juce::ValueTree head = out.getChildWithName(headLane);
+    if (source.isValid() && head.isValid()) {
+      for (int i = head.getNumChildren() - 1; i >= 0; --i)
+        source.addChild(head.getChild(i).createCopy(), 0, nullptr);
+    }
+    if (head.isValid())
+      out.removeChild(head, nullptr);
   }
-  out.addChild(head, 0, nullptr);
-  out.setProperty("branched", true, nullptr);
-  out.setProperty(branchSide, trunkRight ? "right" : "left", nullptr);
+
+  if (legacyMerge) {
+    const juce::String restoredMerge = !stereo ? "left" : oldMergeSide;
+    juce::ValueTree mergeTarget = chainFor(restoredMerge);
+    juce::ValueTree tail = out.getChildWithName(tailLane);
+    if (mergeTarget.isValid() && tail.isValid()) {
+      for (int i = 0; i < tail.getNumChildren(); ++i)
+        mergeTarget.addChild(tail.getChild(i).createCopy(), -1, nullptr);
+    }
+    if (tail.isValid())
+      out.removeChild(tail, nullptr);
+  }
+
+  out.removeProperty("branched", nullptr);
+  out.removeProperty("branchStereoSplit", nullptr);
+  out.removeProperty(branchSide, nullptr);
+  out.removeProperty("merged", nullptr);
+  out.removeProperty("mergeSide", nullptr);
+  out.removeProperty("mergeLevelDb", nullptr);
+  out.removeProperty(branchAfter, nullptr);
   return out;
 }
 

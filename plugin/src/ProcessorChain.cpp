@@ -13,13 +13,17 @@ bool TONE3000Processor::laneLive(ChainSide side) const {
     case ChainSide::Head:
     case ChainSide::Parallel: return chainBranch.active;
     case ChainSide::Tail: return chainMerge.active;
-    case ChainSide::Left: break;
+    case ChainSide::Left:
+      return !(chainBranch.active && !stereoEnabled.load() &&
+               chainBranch.home == ChainSide::Right);
   }
   return true;
 }
 
 ChainSide TONE3000Processor::activeEditSide() const {
-  return laneLive(pendingAddSide) ? pendingAddSide : ChainSide::Left;
+  if (laneLive(pendingAddSide))
+    return pendingAddSide;
+  return chainBranch.active ? chainBranch.home : ChainSide::Left;
 }
 
 // The lane loadTone inserts into: the one the UI armed before launching the
@@ -1258,9 +1262,9 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
 
     auto copyLane = [&](ChainSide side, std::vector<BlockRow>& out) {
       const Lane& l = lane(side);
-      const bool onChain = (stereo && side != ChainSide::Tail) ||
-                           (chainBranch.active &&
-                            (side == chainBranch.home || side == ChainSide::Parallel));
+      const bool onChain = chainBranch.active
+                               ? stereo
+                               : (stereo && side != ChainSide::Tail);
       // The same NAM level context the audio loop uses (processLane).
       const int lastNamIndex = midChainLimit(side);
 
@@ -1354,7 +1358,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     presetId = activePresetId;
     presetName = activePresetName;
     if (merged)
-      mergeMono = !stereo || !stereoOut || mergeTailHasNam();
+      mergeMono = !chainBranch.active && (!stereo || !stereoOut || mergeTailHasNam());
     activeSide = chainSideName(activeEditSide());
   }
 
@@ -1595,7 +1599,7 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   stereoEnabled.store(enabled);
 
   if (!enabled)
-    pendingAddSide = ChainSide::Left;
+    pendingAddSide = chainBranch.active ? chainBranch.home : ChainSide::Left;
 
   // The routing and the shared lanes stay as they are: mono mode plays the
   // Left path through the same rig. The tail's baseline counts the chains
