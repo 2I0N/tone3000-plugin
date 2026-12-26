@@ -56,14 +56,21 @@ TEST(ChainParallelTest, SplittingEitherStereoChannelLeavesTheOtherLaneUntouched)
                                     splitRight ? "right-a" : "left-a"));
 
     const auto state = proc.getChainState(-1);
-    ASSERT_TRUE(state["branch"].isObject());
-    EXPECT_EQ(state["branch"]["home"].toString(), splitRight ? "right" : "left");
-    EXPECT_EQ(laneOf(state, "chainHead"),
-              (LaneIds{splitRight ? "right-a" : "left-a"}));
-    EXPECT_EQ(laneOf(state, "chain"), splitRight ? leftBefore : LaneIds({"left-b", "+", "+", "+"}));
-    EXPECT_EQ(laneOf(state, "chainRight"),
-              splitRight ? LaneIds({"right-b", "+", "+", "+"}) : rightBefore);
-    EXPECT_TRUE(state["chainParallel"].isArray());
+    if (splitRight) {
+      ASSERT_TRUE(state["branchRight"].isObject());
+      EXPECT_EQ(state["branchRight"]["home"].toString(), "right");
+      EXPECT_EQ(laneOf(state, "chainHeadRight"), (LaneIds{"right-a"}));
+      EXPECT_EQ(laneOf(state, "chain"), leftBefore);
+      EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"right-b", "+", "+", "+"}));
+      EXPECT_TRUE(state["chainParallelRight"].isArray());
+    } else {
+      ASSERT_TRUE(state["branch"].isObject());
+      EXPECT_EQ(state["branch"]["home"].toString(), "left");
+      EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"left-a"}));
+      EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"left-b", "+", "+", "+"}));
+      EXPECT_EQ(laneOf(state, "chainRight"), rightBefore);
+      EXPECT_TRUE(state["chainParallel"].isArray());
+    }
   }
 }
 
@@ -96,10 +103,10 @@ TEST(ChainParallelTest, RightOriginSplitRemainsTheActiveMonoChainWhenStereoIsDis
 
   proc.setStereoMode(false);
   auto state = proc.getChainState(-1);
-  ASSERT_TRUE(state["branch"].isObject());
-  EXPECT_EQ(state["branch"]["home"].toString(), "right");
+  ASSERT_TRUE(state["branchRight"].isObject());
+  EXPECT_EQ(state["branchRight"]["home"].toString(), "right");
   EXPECT_EQ(state["activeSide"].toString(), "right");
-  EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"blk-right"}));
+  EXPECT_EQ(laneOf(state, "chainHeadRight"), (LaneIds{"blk-right"}));
   EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+", "+", "+"}));
 
   proc.setStereoMode(true);
@@ -118,7 +125,7 @@ TEST(ChainParallelTest, ClearingARightOriginSplitInMonoKeepsTheSelectedRouteAudi
   ASSERT_TRUE(proc.clearChainBranch());
 
   auto state = proc.getChainState(-1);
-  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_FALSE(state["branchRight"].isObject());
   EXPECT_EQ(laneOf(state, "chain"),
             (LaneIds{"blk-right", "blk-right-tail", "+", "+", "+"}));
 
@@ -148,6 +155,64 @@ TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
   ASSERT_TRUE(proc.redoChain());
   state = proc.getChainState(-1);
   EXPECT_NEAR(static_cast<double>(state["branch"]["mergeBalance"]), 0.80, 1e-6);
+}
+
+
+TEST(ChainParallelTest, BothStereoChannelsCanSplitMergeAndPersistIndependently) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"left-prefix", "left-main"}, {"right-prefix", "right-main"});
+
+  ASSERT_TRUE(proc.setChainBranch("left", "left-prefix"));
+  ASSERT_TRUE(proc.setChainBranch("right", "right-prefix"));
+
+  auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["branch"].isObject());
+  ASSERT_TRUE(state["branchRight"].isObject());
+  EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"left-prefix"}));
+  EXPECT_EQ(laneOf(state, "chainHeadRight"), (LaneIds{"right-prefix"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"left-main", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"right-main", "+", "+", "+"}));
+  EXPECT_TRUE(state["chainParallel"].isArray());
+  EXPECT_TRUE(state["chainParallelRight"].isArray());
+
+  ASSERT_TRUE(proc.setChainMerge("left", "left-main"));
+  ASSERT_TRUE(proc.setChainMerge("right", "right-main"));
+  ASSERT_TRUE(proc.setChainBranchBalance(0.20f, "left"));
+  ASSERT_TRUE(proc.setChainBranchBalance(0.80f, "right"));
+  ASSERT_TRUE(proc.setChainMergeBalance(0.30f, "left"));
+  ASSERT_TRUE(proc.setChainMergeBalance(0.70f, "right"));
+
+  state = proc.getChainState(-1);
+  ASSERT_TRUE(state["merge"].isObject());
+  ASSERT_TRUE(state["mergeRight"].isObject());
+  EXPECT_NEAR(static_cast<double>(state["branch"]["splitBalance"]), 0.20, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["splitBalance"]), 0.80, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branch"]["mergeBalance"]), 0.30, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["mergeBalance"]), 0.70, 1e-6);
+  EXPECT_TRUE(state["chainTail"].isArray());
+  EXPECT_TRUE(state["chainTailRight"].isArray());
+
+  juce::MemoryBlock saved;
+  proc.getStateInformation(saved);
+  ChainTestProcessor restored;
+  restored.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
+  state = restored.getChainState(-1);
+  ASSERT_TRUE(state["branch"].isObject());
+  ASSERT_TRUE(state["branchRight"].isObject());
+  ASSERT_TRUE(state["merge"].isObject());
+  ASSERT_TRUE(state["mergeRight"].isObject());
+  EXPECT_NEAR(static_cast<double>(state["branch"]["splitBalance"]), 0.20, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["splitBalance"]), 0.80, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branch"]["mergeBalance"]), 0.30, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["mergeBalance"]), 0.70, 1e-6);
+
+  ASSERT_TRUE(restored.clearChainMerge("right"));
+  ASSERT_TRUE(restored.clearChainBranch("right"));
+  state = restored.getChainState(-1);
+  EXPECT_TRUE(state["branch"].isObject());
+  EXPECT_TRUE(state["merge"].isObject());
+  EXPECT_FALSE(state["branchRight"].isObject());
+  EXPECT_FALSE(state["mergeRight"].isObject());
 }
 
 TEST(ChainParallelTest, ParallelLaneAndBalancesSurviveAStateRoundTrip) {

@@ -1934,9 +1934,14 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
 
   if (!rtStereoChains) {
     juce::AudioBuffer<float> monoBuffer(outputs, rtChainChannels, numFrames);
-    processParallelRoute(ChainSide::Left, monoBuffer, numFrames);
+    // A Right-origin parallel route remains the selected mono rig when
+    // stereo mode is disabled. Left wins deterministically only when both
+    // route graphs were active before the mode switch.
+    const ChainSide monoHome =
+        chainBranchRight.active && !chainBranch.active ? ChainSide::Right : ChainSide::Left;
+    processParallelRoute(monoHome, monoBuffer, numFrames);
     mergeMixerSnapPending = !chainBranch.active;
-    mergeMixerRightSnapPending = true;
+    mergeMixerRightSnapPending = !chainBranchRight.active;
     return;
   }
 

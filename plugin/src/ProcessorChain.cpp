@@ -1712,11 +1712,11 @@ void TONE3000Processor::alignLaneLengths() {
     }
   };
 
+  // Keep the dormant Right graph structurally valid too. This matters when
+  // a Right-origin route is flattened while mono, then stereo is enabled
+  // again and the original Left chain must still be available.
   normalizeRoute(ChainSide::Left);
-  if (stereoEnabled.load() || chainBranchRight.active || chainMergeRight.active)
-    normalizeRoute(ChainSide::Right);
-  else
-    normalizeLaneInserts(lane(ChainSide::Right));
+  normalizeRoute(ChainSide::Right);
 }
 
 // Add a split after the selected channel's slot. Left and Right are separate
@@ -1858,15 +1858,29 @@ bool TONE3000Processor::clearChainBranch(const juce::String& side) {
     return false;
   pushChainHistory();
   branch.active = false;
+
+  // If Right is the selected mono rig, promote its complete path into the
+  // ordinary Left lane before removing the split. Keep the former Left
+  // channel on Right so a later stereo switch restores both channels.
+  const bool promoteRightMonoRoute =
+      home == ChainSide::Right && !stereoEnabled.load() && !chainBranch.active;
+  if (promoteRightMonoRoute) {
+    std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
+    std::swap(lane(ChainSide::Head), lane(ChainSide::HeadRight));
+    std::swap(lane(ChainSide::Parallel), lane(ChainSide::ParallelRight));
+    std::swap(lane(ChainSide::Tail), lane(ChainSide::TailRight));
+    pendingAddSide = ChainSide::Left;
+  } else if (pendingAddSide == routeParallelSide(home) ||
+             pendingAddSide == routeHeadSide(home) ||
+             pendingAddSide == routeTailSide(home)) {
+    pendingAddSide = home;
+  }
+
   alignLaneLengths();
   refreshVst3LatencyCompensation();
-  if (home == ChainSide::Right)
-    mergeMixerRightSnapPending = true;
-  else
-    mergeMixerSnapPending = true;
+  mergeMixerSnapPending = true;
+  mergeMixerRightSnapPending = true;
   triggerAsyncUpdate();
-  if (pendingAddSide == routeParallelSide(home))
-    pendingAddSide = home;
   bumpChainRevision();
   return true;
 }
@@ -2404,9 +2418,10 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
     vst3CompDelayParallelRight.setDelay(0);
   }
 
+  const bool stereo = stereoEnabled.load();
   const int leftLatency = routeLatency(ChainSide::Left);
-  const int rightLatency = stereoEnabled.load() ? routeLatency(ChainSide::Right) : 0;
-  if (stereoEnabled.load()) {
+  const int rightLatency = routeLatency(ChainSide::Right);
+  if (stereo) {
     vst3CompDelayOther.setDelay(juce::jmax(0, rightLatency - leftLatency));
     vst3CompDelaySelected.setDelay(juce::jmax(0, leftLatency - rightLatency));
   } else {
@@ -2414,7 +2429,10 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
     vst3CompDelaySelected.setDelay(0);
   }
 
-  const int totalBase = std::max(leftLatency, rightLatency);
+  const ChainSide monoHome =
+      chainBranchRight.active && !chainBranch.active ? ChainSide::Right : ChainSide::Left;
+  const int totalBase = stereo ? std::max(leftLatency, rightLatency)
+                               : routeLatency(monoHome);
   const double ratio = hostSampleRate > 0.0
                            ? hostSampleRate / kChainBaseSampleRate
                            : 1.0;
