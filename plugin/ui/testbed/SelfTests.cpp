@@ -2566,8 +2566,8 @@ struct RoutingTests : juce::UnitTest {
       LiveScenario live(*this, "main-stereo");
       expect(live.ok);
       if (!live.ok) return;
-      const auto& chain = live.root().services().chain;
-      const auto rightItems = chain.state().lane(ChainSide::right);
+      auto& chain = live.root().services().chain;
+      const auto& rightItems = chain.state().lane(ChainSide::right);
       expect(!rightItems.empty(), "the stereo fixture has a Right path");
       if (rightItems.empty()) return;
       const juce::String rightFirstTitle = rightItems.front().tone.title;
