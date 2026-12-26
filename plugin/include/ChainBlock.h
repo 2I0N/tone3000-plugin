@@ -34,18 +34,15 @@ inline ChainBlockType chainBlockTypeFromString(const juce::String& s) {
   return ChainBlockType::IR;
 }
 
-// The lanes of the chain, in signal order: Head, then Left and Right side by
-// side, then Tail. Left and Right are the two chains of stereo mode (Left
-// alone is the chain in mono mode). Head and Tail are the shared lanes of a
-// stereo rig: Head holds the blocks ahead of a branch, which run once and
-// feed both chains; Tail holds the blocks after a merge, which both chains
-// run through once they have joined. A shared lane holds blocks only while
-// its routing is set.
-enum class ChainSide { Head, Left, Right, Tail };
+// Head holds the selected channel's shared prefix. Left and Right remain
+// independent source channels in stereo mode. Parallel is the second
+// processing path for the selected channel; Tail holds its shared suffix.
+enum class ChainSide { Head, Left, Right, Tail, Parallel };
 
-constexpr int kNumLanes = 4;
+constexpr int kNumLanes = 5;
 inline constexpr ChainSide kChainSides[kNumLanes] = {ChainSide::Head, ChainSide::Left,
-                                                     ChainSide::Right, ChainSide::Tail};
+                                                     ChainSide::Right, ChainSide::Tail,
+                                                     ChainSide::Parallel};
 inline int laneIndex(ChainSide side) { return static_cast<int>(side); }
 // The other of the two parallel chains (Left / Right only).
 inline ChainSide otherSide(ChainSide side) {
@@ -56,6 +53,7 @@ inline const char* chainSideName(ChainSide side) {
     case ChainSide::Head: return "head";
     case ChainSide::Tail: return "tail";
     case ChainSide::Right: return "right";
+    case ChainSide::Parallel: return "parallel";
     case ChainSide::Left: break;
   }
   return "left";
@@ -73,6 +71,7 @@ inline const char* chainSideTreeName(ChainSide side) {
     case ChainSide::Head: return "HeadChainBlocks";
     case ChainSide::Tail: return "TailChainBlocks";
     case ChainSide::Right: return "RightChainBlocks";
+    case ChainSide::Parallel: return "ParallelChainBlocks";
     case ChainSide::Left: break;
   }
   return "ChainBlocks";

@@ -1701,6 +1701,22 @@ void TONE3000Processor::processLane(ChainSide side, juce::AudioBuffer<float>& bu
 // the image stage reads for two unmerged chains. The Align deck sections
 // are deliberately not passed (see MergeMixer.h).
 MergeMixerParams TONE3000Processor::mergeMixerParams(bool stereoBus) const {
+  if (chainBranch.active) {
+    const float alignNorm = juce::jlimit(
+        0.0f, 1.0f,
+        0.5f + chainBranch.phaseOffsetMs / (2.0f * StereoOffsetParams::kMaxOffsetMs));
+    return {.balance = chainBranch.mergeBalance,
+            .outputGainDb = 0.0f,
+            .panLeft = 0.0f,
+            .panRight = 1.0f,
+            .soloLeft = false,
+            .soloRight = false,
+            .invertLeft = false,
+            .invertRight = chainBranch.phaseInverted,
+            .alignEnabled = chainBranch.phaseAligned,
+            .alignOffset = alignNorm,
+            .stereoBus = false};
+  }
   return {.balance = cacheOutputBalance,
           .outputGainDb = chainMerge.levelDb,
           .panLeft = cacheChainPanLeft,
@@ -1726,10 +1742,13 @@ int TONE3000Processor::lastNamIndex(const Lane& l) {
 bool TONE3000Processor::namFollows(ChainSide side) const {
   switch (side) {
     case ChainSide::Head:
-      return laneHasNam(lane(ChainSide::Left)) ||
-             (stereoEnabled.load() && laneHasNam(lane(ChainSide::Right))) || mergeTailHasNam();
+      return laneHasNam(lane(chainBranch.home)) ||
+             laneHasNam(lane(ChainSide::Parallel)) ||
+             (stereoEnabled.load() && laneHasNam(lane(otherSide(chainBranch.home)))) ||
+             mergeTailHasNam();
     case ChainSide::Left:
     case ChainSide::Right:
+    case ChainSide::Parallel:
       return mergeTailHasNam();
     case ChainSide::Tail:
       break;
@@ -1747,6 +1766,12 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   }
   mergeMixer.prepare(chainSampleRate(), frames);
   mergeMixerSnapPending = true;
+  parallelScratch.setSize(1, frames, false, false, true);
+  parallelScratch.clear();
+  branchInputGainA.reset(chainSampleRate(), 0.02);
+  branchInputGainB.reset(chainSampleRate(), 0.02);
+  branchInputGainA.setCurrentAndTargetValue(1.0f);
+  branchInputGainB.setCurrentAndTargetValue(1.0f);
   mergeProbeTailScratch.setSize(2, frames, false, false, true);
   vst3CompDelayL.prepare(kMaxVst3CompDelaySamples);
   vst3CompDelayR.prepare(kMaxVst3CompDelaySamples);
@@ -1797,90 +1822,111 @@ void TONE3000Processor::processOversampledChainStage(float** inputs, float** out
 // processOversampledChainStage. Called with chainMutex held (processBlock
 // takes it). An empty lane is a no-op, so every topology is this sequence.
 void TONE3000Processor::processChainStage(float** inputs, float** outputs, int numFrames) {
-  // The boundary hands us distinct input/output buffers; the chain processes
-  // in place, so move the audio to the output side first. On the direct path
-  // the pointers alias and the copies are skipped.
-  for (int ch = 0; ch < 2; ++ch) {
+  for (int ch = 0; ch < 2; ++ch)
     if (outputs[ch] != inputs[ch])
       std::memcpy(outputs[ch], inputs[ch], sizeof(float) * static_cast<size_t>(numFrames));
+
+  if (chainBranch.active) {
+    const ChainSide home = chainBranch.home;
+    const int selected = home == ChainSide::Right ? 1 : 0;
+    const int other = 1 - selected;
+    float* mainPtr[] = {outputs[selected]};
+    float* parallelPtr[] = {parallelScratch.getWritePointer(0)};
+    juce::AudioBuffer<float> mainBuffer(mainPtr, 1, numFrames);
+    juce::AudioBuffer<float> parallelBuffer(parallelPtr, 1, numFrames);
+
+    // Process the common prefix, then duplicate only the selected source.
+    processLane(ChainSide::Head, mainBuffer);
+    std::memcpy(parallelPtr[0], outputs[selected],
+                sizeof(float) * static_cast<size_t>(numFrames));
+
+    // Split balance controls the level entering each path. At centre both
+    // paths are unity; merge balance performs the normalized 50/50 sum.
+    const float split = juce::jlimit(0.0f, 1.0f, chainBranch.splitBalance);
+    const float gainA = juce::Decibels::decibelsToGain((0.5f - split) * 24.0f);
+    const float gainB = juce::Decibels::decibelsToGain((split - 0.5f) * 24.0f);
+    branchInputGainA.setTargetValue(gainA);
+    branchInputGainB.setTargetValue(gainB);
+    if (branchInputGainA.isSmoothing() || branchInputGainB.isSmoothing() ||
+        std::abs(branchInputGainA.getCurrentValue() - 1.0f) > 1.0e-5f ||
+        std::abs(branchInputGainB.getCurrentValue() - 1.0f) > 1.0e-5f) {
+      for (int i = 0; i < numFrames; ++i) {
+        outputs[selected][i] *= branchInputGainA.getNextValue();
+        parallelPtr[0][i] *= branchInputGainB.getNextValue();
+      }
+    }
+
+    processLane(home, mainBuffer);
+    processLane(ChainSide::Parallel, parallelBuffer);
+
+    // The channel not selected for splitting remains an independent chain.
+    if (rtStereoChains) {
+      float* otherPtr[] = {outputs[other]};
+      juce::AudioBuffer<float> otherBuffer(otherPtr, 1, numFrames);
+      processLane(otherSide(home), otherBuffer);
+    }
+
+    // Match reported VST3 latency of the two branches before summing.
+    vst3CompDelayL.process(outputs[selected], numFrames);
+    vst3CompDelayR.process(parallelPtr[0], numFrames);
+
+    if (rtMergeProbeBypass) {
+      // Capture raw branch outputs before time alignment, polarity and
+      // balance corrections. The whole host output is muted during probing.
+      autoOffset.captureChainOutputs(outputs[selected], parallelPtr[0], numFrames);
+      if (chainMerge.active) {
+        mergeProbeTailScratch.clear();
+        float* silentPtr[] = {mergeProbeTailScratch.getWritePointer(selected)};
+        juce::AudioBuffer<float> silentBuffer(silentPtr, 1, numFrames);
+        processLane(ChainSide::Tail, silentBuffer);
+      }
+      mergeMixerSnapPending = true;
+      return;
+    }
+
+    const auto params = mergeMixerParams(false);
+    if (mergeMixerSnapPending) {
+      mergeMixer.snapTo(params);
+      mergeMixerSnapPending = false;
+    }
+    // MergeMixer folds to 0.5*A + 0.5*B at centre, preserving unity for
+    // identical correlated branches instead of adding 3 dB.
+    mergeMixer.process(outputs[selected], parallelPtr[0], numFrames, params);
+
+    if (!rtStereoChains) {
+      // Mirror the mono sum to the host's second channel. A stereo IR in
+      // Tail can still render its normal two-channel response.
+      if (rtChainChannels > 1)
+        std::memcpy(outputs[1], outputs[0],
+                    sizeof(float) * static_cast<size_t>(numFrames));
+      if (chainMerge.active) {
+        juce::AudioBuffer<float> tailBuffer(outputs, rtChainChannels, numFrames);
+        processLane(ChainSide::Tail, tailBuffer);
+      }
+    } else if (chainMerge.active) {
+      float* selectedPtr[] = {outputs[selected]};
+      juce::AudioBuffer<float> tailBuffer(selectedPtr, 1, numFrames);
+      processLane(ChainSide::Tail, tailBuffer);
+    }
+    return;
   }
 
-  // Mono mode: the Left path through the rig, Head → Left → Tail, as one
-  // chain on the whole buffer.
+  // Unsplit rigs retain their ordinary mono or independent stereo paths.
   if (!rtStereoChains) {
     juce::AudioBuffer<float> chainBuffer(outputs, rtChainChannels, numFrames);
-    for (const ChainSide side : {ChainSide::Head, ChainSide::Left, ChainSide::Tail})
-      processLane(side, chainBuffer);
+    processLane(ChainSide::Left, chainBuffer);
     mergeMixerSnapPending = true;
     return;
   }
 
-  // Stereo mode: each channel carries one chain, processed in place.
   float* leftPtr[] = {outputs[0]};
   float* rightPtr[] = {outputs[1]};
-  juce::AudioBuffer<float> leftBuf(leftPtr, 1, numFrames);
-  juce::AudioBuffer<float> rightBuf(rightPtr, 1, numFrames);
-
-  // Head: mono split preserves the original one-channel path and duplicates
-  // its result. Stereo split runs the shared lane on both channels, allowing
-  // stereo-capable blocks before the branch to preserve channel information.
-  if (chainBranch.active) {
-    if (chainBranch.stereoSplit) {
-      float* headChannels[] = {outputs[0], outputs[1]};
-      juce::AudioBuffer<float> headBuffer(headChannels, 2, numFrames);
-      processLane(ChainSide::Head, headBuffer);
-    } else {
-      processLane(ChainSide::Head, leftBuf);
-      std::memcpy(outputs[1], outputs[0],
-                  sizeof(float) * static_cast<size_t>(numFrames));
-    }
-  }
-
-  // The two chains are independent and can fork.
-  processChainPair(leftBuf, rightBuf);
-  // Parallel stereo lane latency compensation (when Left/Right host VST3
-  // effects with different latencies).
+  juce::AudioBuffer<float> leftBuffer(leftPtr, 1, numFrames);
+  juce::AudioBuffer<float> rightBuffer(rightPtr, 1, numFrames);
+  processChainPair(leftBuffer, rightBuffer);
   vst3CompDelayL.process(outputs[0], numFrames);
   vst3CompDelayR.process(outputs[1], numFrames);
-  if (!chainMerge.active) {
-    mergeMixerSnapPending = true;
-    return;
-  }
-
-  // Merge: mix the chains onto the bus (MergeMixer), then the tail lane
-  // runs on it like a mono chain past its last NAM: two channels wide on a
-  // stereo buffer, IRs per channel or in true stereo. The bus is stereo
-  // unless a NAM in the tail or the rig makes what follows mono; then the
-  // mixer sums the chains, so the NAM hears both rather than channel 0.
-  if (rtMergeProbeBypass) {
-    // Auto-align probe in flight (output muted): the two chain signals stay
-    // on the output channels for the capture tap, and the tail runs on
-    // silence so it rings out instead of ingesting the sweep.
-    jassert(numFrames <= mergeProbeTailScratch.getNumSamples());
-    mergeProbeTailScratch.clear(0, numFrames);
-    float* silent[2] = {mergeProbeTailScratch.getWritePointer(0),
-                        mergeProbeTailScratch.getWritePointer(1)};
-    juce::AudioBuffer<float> tailBuf(silent, rtChainChannels, numFrames);
-    processLane(ChainSide::Tail, tailBuf);
-    mergeMixerSnapPending = true;
-    return;
-  }
-
-  // Auto balance listens to the two chains here, the last point where they
-  // are still separate (see runAutoBalanceStage).
-  if (autoBalanceState.load(std::memory_order_acquire) ==
-      static_cast<int>(AutoBalanceState::Listening))
-    runAutoBalanceStage(outputs[0], outputs[1], numFrames, chainSampleRate());
-
-  const auto params = mergeMixerParams(rtStereoRig && !mergeTailHasNam());
-  if (mergeMixerSnapPending) {
-    mergeMixer.snapTo(params);
-    mergeMixerSnapPending = false;
-  }
-  mergeMixer.process(outputs[0], outputs[1], numFrames, params);
-
-  juce::AudioBuffer<float> tailBuf(outputs, rtChainChannels, numFrames);
-  processLane(ChainSide::Tail, tailBuf);
+  mergeMixerSnapPending = true;
 }
 
 // The image matrix's targets for a bus image. Balance trims the two things
@@ -1949,7 +1995,9 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
   // for it like for any stereo-mode rig.
   // Placed before the chain, Spread already ran (processBlock) and what
   // arrives here is its two voices.
-  const BusImage busImage = resolveBusImage(rtStereoChains, chainMerge.active, rtTwoVoices,
+  const BusImage busImage = resolveBusImage(rtStereoChains,
+                                            chainBranch.active ? false : chainMerge.active,
+                                            rtTwoVoices,
                                             cacheSpreadEnabled && stereoRig && !rtSpreadPre);
   const bool merged = busImage == BusImage::Merged;
   const bool twoChains = busImage == BusImage::TwoChains;
@@ -1964,7 +2012,8 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
     // the chains' absolute misalignment and relative polarity, independent
     // of the current corrections (a second run measures the total, not the
     // residual). Zero work unless a probe is running.
-    autoOffset.captureChainOutputs(chL, chR, numFrames);
+    if (!chainBranch.active)
+      autoOffset.captureChainOutputs(chL, chR, numFrames);
 
     stereoOffset.setTarget(
         StereoOffsetParams::fromNormalized(cacheAlignOffset, cacheAlignWobble,
@@ -1978,7 +2027,8 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
     spread.forceIdle();
     // While the probe runs the chain stage hands over the two unsummed
     // lanes (rtMergeProbeBypass), so the capture reads what it reads above.
-    autoOffset.captureChainOutputs(chL, chR, numFrames);
+    if (!chainBranch.active)
+      autoOffset.captureChainOutputs(chL, chR, numFrames);
   } else {
     stereoOffset.forceIdle();
     if (!rtSpreadPre) {
@@ -2248,7 +2298,8 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
   // mirror in the chain-stage loop feeds the probe to the Right lane);
   // losing the mode mid-run cancels (the atomic flip is audio-thread safe).
   // #########################
-  if (autoOffset.state() != AutoOffset::State::Idle && !stereoEnabled.load())
+  if (autoOffset.state() != AutoOffset::State::Idle &&
+      !stereoEnabled.load() && !chainBranch.active)
     autoOffset.cancel();
   rtMergeProbeBypass = autoOffset.renderProbeInput(buffer.getWritePointer(0), numSamples);
   if (rtMergeProbeBypass && numChannels > 1)
@@ -2692,9 +2743,14 @@ constexpr float kAutoOffsetSilentMs = 0.05f;
 }  // namespace
 
 void TONE3000Processor::startAutoOffset() {
-  // Offline renders must never print the probe's silence into the bounce,
-  // and the measurement needs two live chains.
-  if (isNonRealtime() || !stereoEnabled.load())
+  // Offline renders must never print probe silence into a bounce. A split
+  // provides two paths even when its source rig is mono.
+  bool hasPair = false;
+  {
+    juce::ScopedLock lock(chainMutex);
+    hasPair = chainBranch.active || stereoEnabled.load();
+  }
+  if (isNonRealtime() || !hasPair)
     return;
   autoOffset.arm();
 }
@@ -2706,7 +2762,6 @@ void TONE3000Processor::cancelAutoOffset() { autoOffset.cancel(); }
 // resume(), so the parameters below are always in place before the unmute.
 juce::var TONE3000Processor::pollAutoOffset() {
   juce::DynamicObject::Ptr obj = new juce::DynamicObject();
-
   switch (autoOffset.state()) {
     case AutoOffset::State::FadeOut:
     case AutoOffset::State::Probing:
@@ -2720,8 +2775,6 @@ juce::var TONE3000Processor::pollAutoOffset() {
       if (result.peakSharpness < kAutoOffsetMinSharpness) {
         autoOffset.resume();
         obj->setProperty("state", "timeout");
-        // The metrics ride along for diagnostics (log scrapes, tests); the
-        // UI only reads the state.
         obj->setProperty("confidence", result.confidence);
         obj->setProperty("peakSharpness", result.peakSharpness);
         juce::Logger::writeToLog("[AutoOffset] Rejected: confidence " +
@@ -2730,52 +2783,57 @@ juce::var TONE3000Processor::pollAutoOffset() {
                                  " (disturbed capture or misalignment out of range)");
         break;
       }
-      // ms → knob position, the StereoOffsetParams::fromNormalized inverse:
-      // (value - 0.5) · 2 · 24 ms, positive = right chain delayed.
-      const float norm = juce::jlimit(
-          0.0f, 1.0f, 0.5f + result.offsetMs / (2.0f * StereoOffsetParams::kMaxOffsetMs));
-      if (auto* param = parameters.getParameter("alignOffset")) {
-        param->beginChangeGesture();
-        param->setValueNotifyingHost(norm);
-        param->endChangeGesture();
+      bool branchPair = false;
+      {
+        juce::ScopedLock lock(chainMutex);
+        branchPair = chainBranch.active;
+        if (branchPair) {
+          pushChainHistory();
+          chainBranch.phaseOffsetMs = result.offsetMs;
+          chainBranch.phaseInverted = result.inverted;
+          chainBranch.phaseAligned = true;
+          bumpChainRevision();
+        }
       }
-      // Power Align on when there's a real correction to hear. An
-      // effectively-zero result still rewrites the time (clearing a stale
-      // knob value) but leaves the power switch alone.
-      if (std::abs(result.offsetMs) >= kAutoOffsetSilentMs) {
-        if (auto* param = parameters.getParameter("alignEnabled")) {
+      bool polarityFlipped = false;
+      if (!branchPair) {
+        const float norm = juce::jlimit(
+            0.0f, 1.0f, 0.5f + result.offsetMs / (2.0f * StereoOffsetParams::kMaxOffsetMs));
+        if (auto* param = parameters.getParameter("alignOffset")) {
           param->beginChangeGesture();
-          param->setValueNotifyingHost(1.0f);
+          param->setValueNotifyingHost(norm);
           param->endChangeGesture();
         }
-      }
-      // Polarity: the tap sits upstream of the image matrix, so
-      // result.inverted is the chains' absolute relative polarity and the
-      // flip parameters must end up XOR-matching it. Toggling only the
-      // Right flip preserves an absolute both-chain flip the user may have
-      // set against the rest of the mix.
-      bool polarityFlipped = false;
-      auto* invLeft = parameters.getParameter("chainInvertLeft");
-      auto* invRight = parameters.getParameter("chainInvertRight");
-      if (invLeft != nullptr && invRight != nullptr) {
-        const bool invertedNow = (invLeft->getValue() > 0.5f) != (invRight->getValue() > 0.5f);
-        polarityFlipped = result.inverted != invertedNow;
-        if (polarityFlipped) {
-          invRight->beginChangeGesture();
-          invRight->setValueNotifyingHost(invRight->getValue() > 0.5f ? 0.0f : 1.0f);
-          invRight->endChangeGesture();
+        if (std::abs(result.offsetMs) >= kAutoOffsetSilentMs) {
+          if (auto* param = parameters.getParameter("alignEnabled")) {
+            param->beginChangeGesture();
+            param->setValueNotifyingHost(1.0f);
+            param->endChangeGesture();
+          }
+        }
+        auto* invLeft = parameters.getParameter("chainInvertLeft");
+        auto* invRight = parameters.getParameter("chainInvertRight");
+        if (invLeft != nullptr && invRight != nullptr) {
+          const bool invertedNow = (invLeft->getValue() > 0.5f) != (invRight->getValue() > 0.5f);
+          polarityFlipped = result.inverted != invertedNow;
+          if (polarityFlipped) {
+            invRight->beginChangeGesture();
+            invRight->setValueNotifyingHost(invRight->getValue() > 0.5f ? 0.0f : 1.0f);
+            invRight->endChangeGesture();
+          }
         }
       }
-      // Everything is applied; let the output ramp back in.
       autoOffset.resume();
       obj->setProperty("state", "done");
       obj->setProperty("matchedMs", result.offsetMs);
       obj->setProperty("polarityFlipped", polarityFlipped);
-      juce::Logger::writeToLog("[AutoOffset] Aligned chains (offset " +
-                               juce::String(result.offsetMs, 3) + " ms, confidence " +
-                               juce::String(result.confidence, 3) + ", sharpness " +
-                               juce::String(result.peakSharpness, 1) +
-                               (polarityFlipped ? ", polarity flipped)" : ")"));
+      obj->setProperty("branchPair", branchPair);
+      juce::Logger::writeToLog("[AutoOffset] Aligned " +
+                               juce::String(branchPair ? "parallel paths" : "stereo chains") +
+                               " (offset " + juce::String(result.offsetMs, 3) +
+                               " ms, confidence " + juce::String(result.confidence, 3) +
+                               ", sharpness " + juce::String(result.peakSharpness, 1) +
+                               (result.inverted ? ", polarity inverted)" : ")"));
       break;
     }
     case AutoOffset::State::RampBack:

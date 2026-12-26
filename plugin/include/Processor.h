@@ -429,22 +429,19 @@ public:
   // between lanes. They belong to no block and no chain, so nothing an edit
   // does moves or removes them.
   //
-  // setChainBranch(side, afterBlockId), "branch here": the blocks of chain
-  // `side` up to and including the slot `afterBlockId` become the Head.
-  // setChainMerge(side, afterBlockId), "merge here": the blocks of chain
-  // `side` after that slot become the Tail.
-  // There is one branch and one merge at most, and neither moves: a set
-  // call on a rig that already has that routing is rejected. The clear
-  // calls return the shared blocks to the chain they were taken from.
-  // Routing is set and cleared in stereo mode; each call is one undo step.
-  // Mono mode plays the Left path through the same rig, Head → Left → Tail,
-  // so only the Right chain drops out.
+  // Split one source channel after the selected slot. Its prefix moves to
+  // Head, then that channel feeds its main lane and the Parallel lane. Stereo
+  // mode leaves the unselected channel untouched; mono mode uses Left.
+  // An explicit merge moves the shared suffix to Tail. Without one, the two
+  // paths sum at the chain output. Structural edits are fade-spliced.
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
   bool clearChainBranch();
-  bool setChainBranchStereoSplit(bool stereo);
+  bool setChainBranchStereoSplit(bool stereo); // legacy API, unused
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
   bool clearChainMerge();
-  bool setChainMergeLevelDb(float levelDb);
+  bool setChainMergeLevelDb(float levelDb); // legacy API, unused
+  bool setChainBranchBalance(float balance);
+  bool setChainMergeBalance(float balance);
   static constexpr float kMinMergeLevelDb = -24.0f;
   static constexpr float kMaxMergeLevelDb = 12.0f;
 
@@ -1303,30 +1300,27 @@ private:
   struct SharedLane {
     bool active{false};
     ChainSide home{ChainSide::Left};
-    bool stereoSplit{false};  // Branch only: preserve both source channels.
-    float levelDb{0.0f};      // Merge only: output gain after the mix matrix.
+    bool stereoSplit{false}; // retained only for old snapshots
+    float levelDb{0.0f};     // retained only for old snapshots
+    float splitBalance{0.5f};
+    float mergeBalance{0.5f};
+    float phaseOffsetMs{0.0f};
+    bool phaseInverted{false};
+    bool phaseAligned{false};
+    bool mergeFromParallel{false};
   };
   SharedLane chainBranch;  // lane(Head)
   SharedLane chainMerge;   // lane(Tail)
-  // The chains run through the MergeMixer: merged, in stereo mode.
-  bool mergeMixing() const { return chainMerge.active && stereoEnabled.load(); }
+  // MergeMixer sums the two paths of the selected channel in branch mode.
+  bool mergeMixing() const { return chainBranch.active; }
   // The gestures behind the public calls: `laneSide` is the shared lane
   // (Head for a branch, Tail for a merge), `shared` its routing state.
   bool setSharedLane(SharedLane& shared, ChainSide laneSide, const juce::String& side,
                      const std::string& afterBlockId);
   bool clearSharedLane(SharedLane& shared, ChainSide laneSide);
-  // Mono split is the compatibility default. Stereo split processes both
-  // source channels through the shared Head before they enter Left / Right.
-  bool branchNeedsMonoInput() const {
-    return chainBranch.active && stereoEnabled.load() && !chainBranch.stereoSplit;
-  }
-  // Put the input mode on a definite channel when the rig needs one.
-  // (Presets don't carry the input mode, and mono mode takes any feed, so
-  // every way into a branched stereo rig calls this.)
-  void enforceBranchInputMode() {
-    if (branchNeedsMonoInput() && isStereoFeed(getInputMode()))
-      inputMode.store(static_cast<int>(InputMode::Left));
-  }
+  // A parallel split is channel-local and must not collapse a stereo source.
+  bool branchNeedsMonoInput() const { return false; }
+  void enforceBranchInputMode() {}
 
   // NAM level context, shared by the audio loop and getChainState. Call
   // with chainMutex held.
@@ -1353,6 +1347,10 @@ private:
   MergeMixer mergeMixer;
   bool mergeMixerSnapPending{true};
   MergeMixerParams mergeMixerParams(bool stereoBus) const;
+  // Preallocated second-path buffer and smoothed split trims.
+  juce::AudioBuffer<float> parallelScratch;
+  juce::LinearSmoothedValue<float> branchInputGainA{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainB{1.0f};
   // Size everything that lives in the chain domain for its current rate and
   // block size. Caller holds chainMutex.
   void prepareChainDomainBuffers();
