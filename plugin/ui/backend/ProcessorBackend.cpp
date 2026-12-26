@@ -105,16 +105,20 @@ bool ProcessorBackend::swapChains() { return processor_.swapChains(); }
 bool ProcessorBackend::setChainBranch(const juce::String& side, const std::string& afterBlockId) {
   return processor_.setChainBranch(side, afterBlockId);
 }
-bool ProcessorBackend::clearChainBranch() { return processor_.clearChainBranch(); }
+bool ProcessorBackend::clearChainBranch(const juce::String& side) {
+  return processor_.clearChainBranch(side);
+}
 bool ProcessorBackend::setChainMerge(const juce::String& side, const std::string& afterBlockId) {
   return processor_.setChainMerge(side, afterBlockId);
 }
-bool ProcessorBackend::clearChainMerge() { return processor_.clearChainMerge(); }
-bool ProcessorBackend::setChainBranchBalance(float balance) {
-  return processor_.setChainBranchBalance(balance);
+bool ProcessorBackend::clearChainMerge(const juce::String& side) {
+  return processor_.clearChainMerge(side);
 }
-bool ProcessorBackend::setChainMergeBalance(float balance) {
-  return processor_.setChainMergeBalance(balance);
+bool ProcessorBackend::setChainBranchBalance(float balance, const juce::String& side) {
+  return processor_.setChainBranchBalance(balance, side);
+}
+bool ProcessorBackend::setChainMergeBalance(float balance, const juce::String& side) {
+  return processor_.setChainMergeBalance(balance, side);
 }
 void ProcessorBackend::setStereoMode(bool enabled) { processor_.setStereoMode(enabled); }
 void ProcessorBackend::setSpreadPre(bool pre) { processor_.setSpreadPre(pre); }

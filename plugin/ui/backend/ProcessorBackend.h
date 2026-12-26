@@ -47,11 +47,11 @@ public:
   std::string pasteChainBlock(const juce::String& side, int index) override;
   bool swapChains() override;
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId) override;
-  bool clearChainBranch() override;
+  bool clearChainBranch(const juce::String& side) override;
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId) override;
-  bool clearChainMerge() override;
-  bool setChainBranchBalance(float balance) override;
-  bool setChainMergeBalance(float balance) override;
+  bool clearChainMerge(const juce::String& side) override;
+  bool setChainBranchBalance(float balance, const juce::String& side) override;
+  bool setChainMergeBalance(float balance, const juce::String& side) override;
   void setStereoMode(bool enabled) override;
   void setInputMode(const juce::String& mode) override;
   void setSpreadPre(bool pre) override;
