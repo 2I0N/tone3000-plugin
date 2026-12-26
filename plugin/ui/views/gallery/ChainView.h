@@ -134,7 +134,13 @@ private:
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
   std::array<Junction, 2> branchPoints_, mergePoints_;
   Junction& branchPoint(ChainSide home) { return branchPoints_[home == ChainSide::right ? 1 : 0]; }
+  const Junction& branchPoint(ChainSide home) const {
+    return branchPoints_[home == ChainSide::right ? 1 : 0];
+  }
   Junction& mergePoint(ChainSide home) { return mergePoints_[home == ChainSide::right ? 1 : 0]; }
+  const Junction& mergePoint(ChainSide home) const {
+    return mergePoints_[home == ChainSide::right ? 1 : 0];
+  }
   std::unique_ptr<Ghost> ghost_;
   juce::Point<int> grabOffset_;
 };
