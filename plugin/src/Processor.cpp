@@ -1082,13 +1082,16 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   // resolution as processImageStage (stereoOutputDetected was just updated
   // above).
   {
-    bool merged = false;
+    bool mergedBus = false;
     {
       juce::ScopedLock lock(chainMutex);
-      merged = anyChainMergeActive();
+      // A branch-local merge recombines Main and Parallel on its own
+      // channel. It does not merge the Left and Right stereo buses, so the
+      // global image matrix (balance/pan) must remain active.
+      mergedBus = anyChainMergeActive() && !anyChainBranchActive();
     }
     const bool stereoRig = stereoOutputDetected.load();
-    const auto g = imageStageGains(resolveBusImage(stereoEnabled.load(), merged, dualMonoEngaged(),
+    const auto g = imageStageGains(resolveBusImage(stereoEnabled.load(), mergedBus, dualMonoEngaged(),
                                                    cacheSpreadEnabled && stereoRig),
                                    stereoRig);
     for (auto* smoother : {&imageGainLtoL, &imageGainLtoR, &imageGainRtoL, &imageGainRtoR})
@@ -1712,9 +1715,9 @@ void TONE3000Processor::processLane(ChainSide side, juce::AudioBuffer<float>& bu
   }
 }
 
-// The merge point's controls, from the cached parameters: the same ones
-// the image stage reads for two unmerged chains. The Align deck sections
-// are deliberately not passed (see MergeMixer.h).
+// The per-channel merge point's controls. Each route owns its own balance
+// and Auto Align result; the global stereo image matrix still processes the
+// resulting Left and Right channels afterwards.
 MergeMixerParams TONE3000Processor::mergeMixerParams(ChainSide home, bool stereoBus) const {
   const SharedLane& branch = branchFor(home);
   if (branch.active) {
@@ -2044,9 +2047,11 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
   // for it like for any stereo-mode rig.
   // Placed before the chain, Spread already ran (processBlock) and what
   // arrives here is its two voices.
-  const BusImage busImage = resolveBusImage(rtStereoChains,
-                                            anyChainBranchActive() ? false : anyChainMergeActive(),
-                                            rtTwoVoices,
+  // Parallel merges are local to each channel. Even when both sides have
+  // explicit merge points, Left and Right remain separate stereo channels;
+  // the global image matrix must still apply balance and pan after them.
+  const bool mergedBus = anyChainMergeActive() && !anyChainBranchActive();
+  const BusImage busImage = resolveBusImage(rtStereoChains, mergedBus, rtTwoVoices,
                                             cacheSpreadEnabled && stereoRig && !rtSpreadPre);
   const bool merged = busImage == BusImage::Merged;
   const bool twoChains = busImage == BusImage::TwoChains;
