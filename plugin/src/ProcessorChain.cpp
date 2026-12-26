@@ -1464,7 +1464,9 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   juce::DynamicObject::Ptr state = new juce::DynamicObject();
   state->setProperty("revision", static_cast<int>(revision));
   state->setProperty("chain", serializeChain(left));
-  if (stereo)
+  // A Right-origin route can remain the active mono graph after stereo mode
+  // is disabled. Publish its Main lane so the gallery can render and edit it.
+  if (stereo || branchedRight || mergedRight)
     state->setProperty("chainRight", serializeChain(right));
   if (branched) {
     state->setProperty("chainHead", serializeChain(head));
