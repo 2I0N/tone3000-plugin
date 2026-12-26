@@ -36,6 +36,25 @@
 #include "LooperEngine.h"
 #include "Vst3Host.h"
 
+// VST3 instances run at the 48 kHz chain base rate, while the parallel
+// compensation rings run at the current oversampled chain rate. Keep this
+// conversion in one small, testable place so latency values and ring capacity
+// always use the same units.
+namespace vst3_latency_compensation {
+inline constexpr int kMaxBaseRateDelaySamples = 96000;  // 2 s at 48 kHz
+
+inline int toChainSamples(int baseRateSamples, int factor) noexcept {
+  const int safeLatency = juce::jlimit(0, kMaxBaseRateDelaySamples, baseRateSamples);
+  const int safeFactor = juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+  return safeLatency * safeFactor;
+}
+
+inline int ringCapacity(int factor) noexcept {
+  return kMaxBaseRateDelaySamples *
+         juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+}
+}  // namespace vst3_latency_compensation
+
 class TONE3000Processor;
 
 class TONE3000Processor : public juce::AudioProcessor,
@@ -1969,16 +1988,8 @@ private:
       }
     }
   };
-  static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
-  static int vst3LatencyToChainSamples(int baseRateSamples, int factor) noexcept {
-    const int safeLatency = juce::jlimit(0, kMaxVst3CompDelaySamples, baseRateSamples);
-    const int safeFactor = juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
-    return safeLatency * safeFactor;
-  }
-  static int vst3LatencyRingCapacity(int factor) noexcept {
-    return kMaxVst3CompDelaySamples *
-           juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
-  }
+  static constexpr int kMaxVst3CompDelaySamples =
+      vst3_latency_compensation::kMaxBaseRateDelaySamples;
   LaneDelayLine vst3CompDelayL;
   LaneDelayLine vst3CompDelayR;
   LaneDelayLine vst3CompDelayMonoL;
