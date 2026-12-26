@@ -2410,12 +2410,17 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
   }
 
   if (chainBranchRight.active) {
-    setPairDelays(laneLatencyBase(lane(ChainSide::Right)),
-                  laneLatencyBase(lane(ChainSide::ParallelRight)),
+    const int mainRight = laneLatencyBase(lane(ChainSide::Right));
+    const int parallelRight = laneLatencyBase(lane(ChainSide::ParallelRight));
+    setPairDelays(mainRight, parallelRight,
                   vst3CompDelayMainRight, vst3CompDelayParallelRight);
+    setPairDelays(mainRight, parallelRight,
+                  vst3CompDelayMainRight2, vst3CompDelayParallelRight2);
   } else {
     vst3CompDelayMainRight.setDelay(0);
     vst3CompDelayParallelRight.setDelay(0);
+    vst3CompDelayMainRight2.setDelay(0);
+    vst3CompDelayParallelRight2.setDelay(0);
   }
 
   const bool stereo = stereoEnabled.load();

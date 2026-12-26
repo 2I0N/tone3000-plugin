@@ -1975,6 +1975,8 @@ private:
   LaneDelayLine vst3CompDelayMonoR;
   LaneDelayLine vst3CompDelayMainRight;
   LaneDelayLine vst3CompDelayParallelRight;
+  LaneDelayLine vst3CompDelayMainRight2;
+  LaneDelayLine vst3CompDelayParallelRight2;
   // Final output-channel matching after each route has been independently summed.
   LaneDelayLine vst3CompDelayOther;
   LaneDelayLine vst3CompDelaySelected;

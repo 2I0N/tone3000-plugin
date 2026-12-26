@@ -1144,6 +1144,8 @@ void TONE3000Processor::releaseResources() {
   vst3CompDelayMonoR.reset();
   vst3CompDelayMainRight.reset();
   vst3CompDelayParallelRight.reset();
+  vst3CompDelayMainRight2.reset();
+  vst3CompDelayParallelRight2.reset();
   vst3CompDelayOther.reset();
   vst3CompDelaySelected.reset();
   {
@@ -1787,6 +1789,7 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   for (auto* delay : {&vst3CompDelayL, &vst3CompDelayR,
                       &vst3CompDelayMonoL, &vst3CompDelayMonoR,
                       &vst3CompDelayMainRight, &vst3CompDelayParallelRight,
+                      &vst3CompDelayMainRight2, &vst3CompDelayParallelRight2,
                       &vst3CompDelayOther, &vst3CompDelaySelected})
     delay->prepare(kMaxVst3CompDelaySamples);
   refreshVst3LatencyCompensation();
@@ -1884,6 +1887,10 @@ void TONE3000Processor::processParallelRoute(ChainSide home,
   if (home == ChainSide::Right) {
     vst3CompDelayMainRight.process(mainPointers[0], numFrames);
     vst3CompDelayParallelRight.process(parallelPointers[0], numFrames);
+    if (channels > 1) {
+      vst3CompDelayMainRight2.process(mainPointers[1], numFrames);
+      vst3CompDelayParallelRight2.process(parallelPointers[1], numFrames);
+    }
   } else {
     vst3CompDelayL.process(mainPointers[0], numFrames);
     vst3CompDelayR.process(parallelPointers[0], numFrames);
@@ -1912,6 +1919,8 @@ void TONE3000Processor::processParallelRoute(ChainSide home,
       mergeMixerRightSnapPending = false;
     }
     mergeMixerRight.process(mainPointers[0], parallelPointers[0], numFrames, params);
+    if (channels > 1)
+      branchMergeMixerRightRight.process(mainPointers[1], parallelPointers[1], numFrames, params);
   } else {
     if (mergeMixerSnapPending) {
       mergeMixer.snapTo(params);
