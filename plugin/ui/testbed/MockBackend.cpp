@@ -554,6 +554,26 @@ bool MockBackend::clearChainMerge(const juce::String& side) {
   return clearRouting("merge", side);
 }
 
+bool MockBackend::setChainBranchBalance(float balance, const juce::String& side) {
+  if (!std::isfinite(balance) || (side != "left" && side != "right"))
+    return false;
+  auto* branch = chain_[side == "right" ? "branchRight" : "branch"].getDynamicObject();
+  if (branch == nullptr) return false;
+  branch->setProperty("splitBalance", juce::jlimit(0.0f, 1.0f, balance));
+  bumpChain();
+  return true;
+}
+
+bool MockBackend::setChainMergeBalance(float balance, const juce::String& side) {
+  if (!std::isfinite(balance) || (side != "left" && side != "right"))
+    return false;
+  auto* branch = chain_[side == "right" ? "branchRight" : "branch"].getDynamicObject();
+  if (branch == nullptr) return false;
+  branch->setProperty("mergeBalance", juce::jlimit(0.0f, 1.0f, balance));
+  bumpChain();
+  return true;
+}
+
 bool MockBackend::setRouting(const juce::String& routing, const juce::String& side,
                                const std::string& after) {
   auto* state = chain_.getDynamicObject();

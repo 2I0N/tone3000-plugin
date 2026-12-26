@@ -112,6 +112,77 @@ TEST(ChainSnapshotMigrationTest, OldSharedStereoRoutingIsFlattenedWithoutDroppin
   EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right", "+", "+", "+", "+"}));
 }
 
+TEST(ChainParallelMergeTest, RightRouteCanMergeFromParallelAndRestoreItsOwnSuffix) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"left-a", "left-b"}, {"right-a", "right-parallel", "right-tail"});
+  ASSERT_TRUE(proc.setChainBranch("left", "left-a"));
+  ASSERT_TRUE(proc.setChainBranch("right", "right-a"));
+  ASSERT_TRUE(proc.moveBlockToChain("right-parallel", "parallelRight", 0));
+  ASSERT_TRUE(proc.moveBlockToChain("right-tail", "parallelRight", 1));
+
+  ASSERT_TRUE(proc.setChainMerge("parallelRight", "right-parallel"));
+  auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["mergeRight"].isObject());
+  EXPECT_TRUE(static_cast<bool>(state["mergeRight"]["fromParallel"]));
+  EXPECT_EQ(laneOf(state, "chainTailRight"), (LaneIds{"right-tail", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"left-b", "+", "+", "+"}));
+
+  ASSERT_TRUE(proc.clearChainMerge("right"));
+  state = proc.getChainState(-1);
+  EXPECT_FALSE(state["mergeRight"].isObject());
+  EXPECT_EQ(laneOf(state, "chainParallelRight"),
+            (LaneIds{"right-parallel", "right-tail", "+", "+"}));
+  ASSERT_TRUE(proc.clearChainBranch("right"));
+  state = proc.getChainState(-1);
+  EXPECT_TRUE(state["branch"].isObject());
+  EXPECT_FALSE(state["branchRight"].isObject());
+  EXPECT_EQ(laneOf(state, "chain"),
+            (LaneIds{"left-a", "left-b", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"),
+            (LaneIds{"right-a", "right-parallel", "right-tail", "+", "+"}));
+}
+
+TEST(ChainSnapshotMigrationTest, PreviousRightOriginParallelGraphMovesIntoRightLanes) {
+  ChainTestProcessor proc;
+  juce::ValueTree snapshot("ChainSnapshot");
+  snapshot.setProperty("stereoEnabled", true, nullptr);
+  snapshot.setProperty("branched", true, nullptr);
+  snapshot.setProperty("branchSide", "right", nullptr);
+  snapshot.setProperty("branchSplitBalance", 0.23f, nullptr);
+  snapshot.setProperty("branchMergeBalance", 0.67f, nullptr);
+  snapshot.setProperty("merged", true, nullptr);
+  snapshot.setProperty("mergeFromParallel", true, nullptr);
+
+  juce::ValueTree left("ChainBlocks");
+  left.appendChild(makeIrBlockTree("left-main", 11, 211), nullptr);
+  snapshot.appendChild(left, nullptr);
+  juce::ValueTree right("RightChainBlocks");
+  right.appendChild(makeIrBlockTree("right-main", 12, 212), nullptr);
+  snapshot.appendChild(right, nullptr);
+  juce::ValueTree head("HeadChainBlocks");
+  head.appendChild(makeIrBlockTree("right-head", 13, 213), nullptr);
+  snapshot.appendChild(head, nullptr);
+  juce::ValueTree parallel("ParallelChainBlocks");
+  parallel.appendChild(makeIrBlockTree("right-parallel", 14, 214), nullptr);
+  snapshot.appendChild(parallel, nullptr);
+  juce::ValueTree tail("TailChainBlocks");
+  tail.appendChild(makeIrBlockTree("right-tail", 15, 215), nullptr);
+  snapshot.appendChild(tail, nullptr);
+
+  proc.restoreFromTree(snapshot);
+  const auto state = proc.getChainState(-1);
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_TRUE(state["branchRight"].isObject());
+  EXPECT_TRUE(state["mergeRight"].isObject());
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"left-main", "+", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"right-main", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainHeadRight"), (LaneIds{"right-head"}));
+  EXPECT_EQ(laneOf(state, "chainParallelRight"), (LaneIds{"right-parallel"}));
+  EXPECT_EQ(laneOf(state, "chainTailRight"), (LaneIds{"right-tail", "+", "+", "+"}));
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["splitBalance"]), 0.23, 1e-6);
+  EXPECT_NEAR(static_cast<double>(state["branchRight"]["mergeBalance"]), 0.67, 1e-6);
+}
+
 TEST(ChainSnapshotMigrationTest, OldTapBranchesAreFlattenedIntoTheirSourceChain) {
   ChainTestProcessor proc;
   juce::ValueTree snapshot("ChainSnapshot");
