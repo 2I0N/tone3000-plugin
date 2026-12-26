@@ -97,6 +97,15 @@ TEST(MergeMixerTest, ParallelPathCrossfadeKeepsIdenticalSignalsAtUnity) {
   }
 }
 
+TEST(MergeMixerTest, ParallelPathPolarityCorrectionIsAppliedBeforeTheSum) {
+  const auto in = makeNoise(16 * kBlock, 20, 0.5f);
+  const auto out = runMerge(in, in, {.balance = 0.5f,
+                                     .invertRight = true,
+                                     .parallelPaths = true});
+  for (size_t i = 0; i < in.size(); ++i)
+    ASSERT_NEAR(out[i], 0.0f, 1e-7f) << "sample " << i;
+}
+
 TEST(MergeMixerTest, SumsAtHalfGainPerLane) {
   const auto a = makeNoise(16 * kBlock, 21, 0.5f);
   const auto b = makeNoise(16 * kBlock, 22, 0.5f);

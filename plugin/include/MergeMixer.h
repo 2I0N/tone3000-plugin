@@ -130,10 +130,13 @@ private:
     if (p.parallelPaths) {
       const float parallel = juce::jlimit(0.0f, 1.0f, p.balance);
       const float main = 1.0f - parallel;
+      const float parallelPolarity = p.invertRight ? -1.0f : 1.0f;
       // This is a linear crossfade, not the old stereo-bus mono fold.
       // Identical main/parallel signals therefore sum to unity at every
-      // balance position, including either extreme.
-      return {main, main, parallel, parallel};
+      // balance position, including either extreme. Auto Align's polarity
+      // result is applied to the parallel route before the sum.
+      const float parallelGain = parallel * parallelPolarity;
+      return {main, main, parallelGain, parallelGain};
     }
     return imageMatrixGains(p.stereoBus, !p.stereoBus, p.balance, p.panLeft, p.panRight,
                             p.soloLeft, p.soloRight, p.invertLeft, p.invertRight);
