@@ -294,45 +294,76 @@ void normalizeInserts(juce::Array<juce::var>& lane, int slotsBefore = 0) {
 void shapeLanes(juce::var& chain) {
   auto* state = chain.getDynamicObject();
   if (state == nullptr) return;
+
   const auto laneOf = [&](const char* key) -> juce::Array<juce::var>* {
-    if (!chain[key].isArray()) state->setProperty(key, juce::Array<juce::var>());
+    if (!chain[key].isArray())
+      state->setProperty(key, juce::Array<juce::var>());
     return chain[key].getArray();
   };
-  const bool branched = chain["branch"].isObject(), merged = chain["merge"].isObject();
-  auto* head = laneOf("chainHead");
-  auto* tail = laneOf("chainTail");
-  auto* left = laneOf("chain");
-  // A mono rig has no right chain: the left one stands in for it below.
-  auto* right = chain["chainRight"].isArray() ? chain["chainRight"].getArray() : left;
-  if (!branched && !head->isEmpty()) {
-    auto* home = laneOf(laneKey(chain.getProperty("branchSide", "left").toString()));
-    for (int i = head->size(); --i >= 0;) home->insert(0, (*head)[i]);
-    head->clear();
-  }
-  if (!merged && !tail->isEmpty()) {
-    laneOf(laneKey(chain.getProperty("mergeSide", "left").toString()))->addArray(*tail);
-    tail->clear();
-  }
   const auto keepOneSlot = [](juce::Array<juce::var>& lane) {
     if (lane.isEmpty()) lane.add(makeInsert());
   };
-  if (branched) keepOneSlot(*head);
-  const int headColumns = head->size();
-  if (merged) {
-    keepOneSlot(*left);
-    keepOneSlot(*right);
-    normalizeInserts(*tail, headColumns + std::max(left->size(), right->size()));
-    bool mono = !static_cast<bool>(chain.getProperty("stereoOutput", true));
-    for (const auto& item : *tail)
-      mono = mono || (item["tone"]["format"].toString() == "nam" && item["loaded"] &&
-                      static_cast<bool>(item["params"].getProperty("enabled", true)));
-    chain["merge"].getDynamicObject()->setProperty("mono", mono);
-  } else {
-    normalizeInserts(*left, headColumns);
-    if (right != left) normalizeInserts(*right, headColumns);
-  }
-  if (!branched) state->removeProperty("chainHead");
-  if (!merged) state->removeProperty("chainTail");
+
+  const auto shapeRoute = [&](bool right) {
+    const char* branchKey = right ? "branchRight" : "branch";
+    const char* mergeKey = right ? "mergeRight" : "merge";
+    const char* headKey = right ? "chainHeadRight" : "chainHead";
+    const char* mainKey = right ? "chainRight" : "chain";
+    const char* parallelKey = right ? "chainParallelRight" : "chainParallel";
+    const char* tailKey = right ? "chainTailRight" : "chainTail";
+
+    const bool branched = chain[branchKey].isObject();
+    const bool merged = chain[mergeKey].isObject();
+    auto* head = laneOf(headKey);
+    auto* main = laneOf(mainKey);
+    auto* parallel = laneOf(parallelKey);
+    auto* tail = laneOf(tailKey);
+
+    if (!branched) {
+      if (!head->isEmpty()) {
+        for (int i = head->size(); --i >= 0;)
+          main->insert(0, (*head)[i]);
+        head->clear();
+      }
+      if (!parallel->isEmpty()) {
+        main->addArray(*parallel);
+        parallel->clear();
+      }
+    }
+    if (!merged && !tail->isEmpty()) {
+      main->addArray(*tail);
+      tail->clear();
+    }
+
+    if (!branched) {
+      normalizeInserts(*main);
+      state->removeProperty(headKey);
+      state->removeProperty(parallelKey);
+      state->removeProperty(tailKey);
+      state->removeProperty(branchKey);
+      state->removeProperty(mergeKey);
+      return;
+    }
+
+    keepOneSlot(*head);
+    keepOneSlot(*parallel);
+    if (merged) {
+      keepOneSlot(*main);
+      const int before = head->size() + std::max(main->size(), parallel->size());
+      normalizeInserts(*tail, before);
+      bool mono = !static_cast<bool>(chain.getProperty("stereoOutput", true));
+      for (const auto& item : *tail)
+        mono = mono || (item["tone"]["format"].toString() == "nam" && item["loaded"] &&
+                        static_cast<bool>(item["params"].getProperty("enabled", true)));
+      chain[mergeKey].getDynamicObject()->setProperty("mono", mono);
+    } else {
+      normalizeInserts(*main, head->size());
+      normalizeInserts(*parallel, head->size());
+    }
+  };
+
+  shapeRoute(false);
+  shapeRoute(true);
 }
 }  // namespace
 
@@ -340,7 +371,10 @@ void shapeLanes(juce::var& chain) {
 // into a live one; an empty slot crosses lanes only on a routed rig.
 bool MockBackend::moveBlockToChain(const std::string& blockId, const juce::String& side, int index) {
   chainMoves_.push_back({blockId, side, index});
-  const bool routed = chain_["branch"].isObject() || chain_["merge"].isObject();
+  const bool toRight = side == "right" || side == "headRight" ||
+                       side == "parallelRight" || side == "tailRight";
+  const bool routeActive = chain_[toRight ? "branchRight" : "branch"].isObject() ||
+                           chain_[toRight ? "mergeRight" : "merge"].isObject();
   auto* to = chain_[laneKey(side)].getArray();
   if (to == nullptr) return false;
   for (const char* key : kLaneKeys) {
@@ -349,7 +383,7 @@ bool MockBackend::moveBlockToChain(const std::string& blockId, const juce::Strin
     for (int i = 0; i < from->size(); ++i) {
       if ((*from)[i]["blockId"].toString().toStdString() != blockId) continue;
       const auto block = (*from)[i];
-      if (isInsert(block) && !routed) return false;
+      if (isInsert(block) && !routeActive) return false;
       from->remove(i);
       to->insert(juce::jlimit(0, to->size(), index), block);
       shapeLanes(chain_);
@@ -523,36 +557,54 @@ bool MockBackend::clearChainMerge(const juce::String& side) {
 bool MockBackend::setRouting(const juce::String& routing, const juce::String& side,
                                const std::string& after) {
   auto* state = chain_.getDynamicObject();
-  if (state == nullptr || (side != "left" && side != "right") ||
-      (side == "right" && !static_cast<bool>(chain_["stereoEnabled"])))
+  if (state == nullptr) return false;
+  const bool branch = routing == "branch";
+  const bool right = side == "right" || side == "parallelRight";
+  const bool fromParallel = side == "parallel" || side == "parallelRight";
+  const bool validSide = side == "left" || side == "right" ||
+                         (!branch && (side == "parallel" || side == "parallelRight"));
+  if ((routing != "branch" && routing != "merge") || !validSide ||
+      (branch && fromParallel) ||
+      (right && !static_cast<bool>(chain_["stereoEnabled"])))
     return false;
 
-  const bool right = side == "right";
-  const juce::String routeName = routing + (right ? "Right" : "");
+  const juce::String home = right ? "right" : "left";
+  const juce::String routeName =
+      juce::String(branch ? "branch" : "merge") + (right ? "Right" : "");
+  if (chain_[juce::Identifier(routeName)].isObject()) return false;
+  if (!branch && !chain_[juce::Identifier(right ? "branchRight" : "branch")].isObject())
+    return false;
+
   const char* sourceKey = laneKey(side);
   auto* source = chain_[sourceKey].getArray();
   const int index = laneIndexOf(chain_, side, juce::String(after));
-  if (source == nullptr || index < 0 || chain_[juce::Identifier(routeName)].isObject())
-    return false;
+  if (source == nullptr || index < 0) return false;
 
+  const char* mainKey = right ? "chainRight" : "chain";
   const char* headKey = right ? "chainHeadRight" : "chainHead";
   const char* parallelKey = right ? "chainParallelRight" : "chainParallel";
   const char* tailKey = right ? "chainTailRight" : "chainTail";
-  const bool branch = routing == "branch";
   juce::Array<juce::var> moved;
   if (branch) {
     for (int i = 0; i <= index; ++i) moved.add((*source)[i]);
     source->removeRange(0, index + 1);
     state->setProperty(headKey, moved);
     state->setProperty(parallelKey, juce::Array<juce::var>{makeInsert()});
-    state->setProperty(routeName, obj({{"home", side}}));
+    state->setProperty(routeName, obj({{"home", home}, {"splitBalance", 0.5}}));
   } else {
-    const bool fromParallel = sourceKey == (right ? std::string("chainParallelRight") : std::string("chainParallel"));
-    for (int i = index + 1; i < source->size(); ++i) moved.add((*source)[i]);
+    const char* siblingKey = fromParallel ? mainKey : parallelKey;
+    auto* sibling = chain_[siblingKey].getArray();
+    if (sibling == nullptr) return false;
+    for (int i = index + 1; i < sibling->size(); ++i)
+      if (!isInsert((*sibling)[i])) return false;
+    for (int i = index + 1; i < source->size(); ++i)
+      moved.add((*source)[i]);
     source->removeRange(index + 1, source->size() - index - 1);
     state->setProperty(tailKey, moved);
-    state->setProperty(routeName, obj({{"fromParallel", fromParallel}}));
+    state->setProperty(routeName,
+                       obj({{"fromParallel", fromParallel}, {"mergeBalance", 0.5}}));
   }
+
   shapeLanes(chain_);
   bumpChain();
   return true;
