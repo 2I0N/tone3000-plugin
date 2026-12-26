@@ -59,7 +59,7 @@ class ChainView::JunctionControl final : public juce::Component {
 public:
   explicit JunctionControl(const juce::String& title) {
     setTitle(title);
-    setTooltip(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click to remove the routing.");
+    setTooltip(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click or press Delete to remove the routing.");
     setWantsKeyboardFocus(true);
   }
 
@@ -130,6 +130,14 @@ public:
 
   void mouseDoubleClick(const juce::MouseEvent&) override {
     if (onClear) onClear();
+  }
+
+  bool keyPressed(const juce::KeyPress& key) override {
+    if (key == juce::KeyPress::deleteKey || key == juce::KeyPress::backspaceKey) {
+      if (onClear) onClear();
+      return true;
+    }
+    return false;
   }
 
 private:
