@@ -87,6 +87,16 @@ TEST(MergeMixerTest, IdenticalLanesMergeBitExactly) {
   EXPECT_EQ(runMerge(in, in, {}), in);
 }
 
+TEST(MergeMixerTest, ParallelPathCrossfadeKeepsIdenticalSignalsAtUnity) {
+  const auto in = makeNoise(16 * kBlock, 19, 0.5f);
+  for (const float balance : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+    const auto out = runMerge(in, in, {.balance = balance, .parallelPaths = true});
+    for (size_t i = 0; i < in.size(); ++i)
+      ASSERT_NEAR(out[i], in[i], 1e-6f)
+          << "balance " << balance << ", sample " << i;
+  }
+}
+
 TEST(MergeMixerTest, SumsAtHalfGainPerLane) {
   const auto a = makeNoise(16 * kBlock, 21, 0.5f);
   const auto b = makeNoise(16 * kBlock, 22, 0.5f);
