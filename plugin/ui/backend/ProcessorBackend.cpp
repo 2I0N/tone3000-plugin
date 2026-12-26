@@ -116,6 +116,12 @@ bool ProcessorBackend::clearChainMerge() { return processor_.clearChainMerge(); 
 bool ProcessorBackend::setChainMergeLevelDb(float levelDb) {
   return processor_.setChainMergeLevelDb(levelDb);
 }
+bool ProcessorBackend::setChainBranchBalance(float balance) {
+  return processor_.setChainBranchBalance(balance);
+}
+bool ProcessorBackend::setChainMergeBalance(float balance) {
+  return processor_.setChainMergeBalance(balance);
+}
 void ProcessorBackend::setStereoMode(bool enabled) { processor_.setStereoMode(enabled); }
 void ProcessorBackend::setSpreadPre(bool pre) { processor_.setSpreadPre(pre); }
 void ProcessorBackend::setInputMode(const juce::String& mode) {

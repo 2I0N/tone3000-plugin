@@ -8,7 +8,8 @@
 
 bool TONE3000Processor::laneLive(ChainSide side) const {
   switch (side) {
-    case ChainSide::Right: return stereoEnabled.load();
+    case ChainSide::Right:
+      return stereoEnabled.load() || (chainBranch.active && chainBranch.home == ChainSide::Right);
     case ChainSide::Head:
     case ChainSide::Parallel: return chainBranch.active;
     case ChainSide::Tail: return chainMerge.active;
@@ -1337,7 +1338,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
       copyLane(ChainSide::Parallel, parallel);
     }
     copyLane(ChainSide::Left, left);
-    if (stereo)
+    if (stereo || (branched && chainBranch.home == ChainSide::Right))
       copyLane(ChainSide::Right, right);
     if (merged) {
       mergeFromParallel = chainMerge.mergeFromParallel;
@@ -1436,7 +1437,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   juce::DynamicObject::Ptr state = new juce::DynamicObject();
   state->setProperty("revision", static_cast<int>(revision));
   state->setProperty("chain", serializeChain(left));
-  if (stereo)
+  if (stereo || (branched && branchHome == "right"))
     state->setProperty("chainRight", serializeChain(right));
   // The shared lanes; each present exactly when its routing (`branch`,
   // `merge`) is.

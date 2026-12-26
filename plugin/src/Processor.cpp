@@ -1828,7 +1828,7 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
 
   if (chainBranch.active) {
     const ChainSide home = chainBranch.home;
-    const int selected = home == ChainSide::Right ? 1 : 0;
+    const int selected = rtStereoChains && home == ChainSide::Right ? 1 : 0;
     const int other = 1 - selected;
     float* mainPtr[] = {outputs[selected]};
     float* parallelPtr[] = {parallelScratch.getWritePointer(0)};

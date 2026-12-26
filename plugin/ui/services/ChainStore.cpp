@@ -200,8 +200,8 @@ bool ChainStore::route(const std::function<bool()>& call, const char* done, cons
 
 bool ChainStore::setBranch(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainBranch(toString(side), afterBlockId); },
-               "Chains branched. The effects up to this one now feed both chains.",
-               "Could not branch here. Branching requires Stereo mode and unbranched chains.");
+               "Parallel path added. The selected channel now feeds two paths.",
+               "Could not split here. Select a channel with no existing parallel split.");
 }
 
 bool ChainStore::clearBranch() {
@@ -218,8 +218,8 @@ bool ChainStore::setBranchStereoSplit(bool stereo) {
 
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainMerge(toString(side), afterBlockId); },
-               "Chains merged. The effects after this one are now shared by both chains.",
-               "Could not merge here. Merging requires Stereo mode and unmerged chains.");
+               "Parallel paths merged. The following effects now process their sum.",
+               "Could not merge here. Choose a point on one of the two parallel paths.");
 }
 
 bool ChainStore::clearMerge() {
@@ -229,6 +229,12 @@ bool ChainStore::clearMerge() {
 
 void ChainStore::setMergeLevelDb(double levelDb) {
   backend_.setChainMergeLevelDb(static_cast<float>(levelDb));
+}
+void ChainStore::setBranchBalance(double balance) {
+  backend_.setChainBranchBalance(static_cast<float>(balance));
+}
+void ChainStore::setMergeBalance(double balance) {
+  backend_.setChainMergeBalance(static_cast<float>(balance));
 }
 
 void ChainStore::setBlockParam(const std::string& blockId, const juce::String& param, double value) {

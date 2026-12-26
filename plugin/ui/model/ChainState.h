@@ -11,14 +11,15 @@
 
 namespace t3k::ui {
 
-// The lanes of the chain, in signal order: `head` (shared, ahead of a
-// branch), the `left` and `right` chains (left alone in mono mode), `tail`
-// (shared, after a merge).
-enum class ChainSide { head, left, right, tail };
-inline constexpr ChainSide kChainSides[] = {ChainSide::head, ChainSide::left, ChainSide::right, ChainSide::tail};
+// Shared prefix/suffix, source channels and the second path of a
+// channel-local parallel split.
+enum class ChainSide { head, left, right, tail, parallel };
+inline constexpr ChainSide kChainSides[] = {ChainSide::head, ChainSide::left, ChainSide::right,
+                                             ChainSide::tail, ChainSide::parallel};
 inline constexpr size_t kNumLanes = std::size(kChainSides);
-// The two parallel chains.
-inline bool isChain(ChainSide side) { return side == ChainSide::left || side == ChainSide::right; }
+inline bool isChain(ChainSide side) {
+  return side == ChainSide::left || side == ChainSide::right || side == ChainSide::parallel;
+}
 juce::String toString(ChainSide side);
 ChainSide chainSideFromString(const juce::String& s);
 // A lane's accessible name. The Left chain is "Chain" while it is the only
@@ -180,11 +181,18 @@ struct ActivePreset {
 // signal at the merge (an amp in the tail, or a mono rig) instead of being
 // placed on a stereo bus by the pans.
 struct ChainBranch {
-  bool stereoSplit = false;  // False: mono source duplicated; true: preserve L/R.
+  std::string home = "left";
+  float splitBalance = 0.5f;
+  float mergeBalance = 0.5f;
+  float phaseOffsetMs = 0.0f;
+  bool phaseInverted = false;
+  bool phaseAligned = false;
+  bool stereoSplit = false; // legacy serialized field
 };
 struct ChainMerge {
-  bool mono = false;
-  float levelDb = 0.0f;  // Post-matrix gain into the shared tail.
+  bool mono = false; // legacy output-image field
+  float levelDb = 0.0f; // legacy output-gain field
+  bool fromParallel = false;
 };
 
 struct ChainState {
@@ -219,8 +227,8 @@ struct ChainState {
   bool vst3HostingEnabled = false;
   std::vector<ChainItem> chain;
   std::optional<std::vector<ChainItem>> chainRight;
-  // The shared lanes; each is empty unless its routing is set.
-  std::vector<ChainItem> chainHead, chainTail;
+  // Shared and parallel lanes; each is empty unless its routing is set.
+  std::vector<ChainItem> chainHead, chainTail, chainParallel;
   std::optional<ChainBranch> branch;
   std::optional<ChainMerge> merge;
 

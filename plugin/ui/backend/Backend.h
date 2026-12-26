@@ -74,6 +74,8 @@ public:
   virtual bool setChainMerge(const juce::String& side, const std::string& afterBlockId) = 0;
   virtual bool clearChainMerge() = 0;
   virtual bool setChainMergeLevelDb(float levelDb) { return false; }
+  virtual bool setChainBranchBalance(float balance) { return false; }
+  virtual bool setChainMergeBalance(float balance) { return false; }
   virtual void setStereoMode(bool enabled) = 0;
   virtual void setInputMode(const juce::String& mode) = 0;
   // Spread before the chain (true) or after it (see Processor.h, setSpreadPre).

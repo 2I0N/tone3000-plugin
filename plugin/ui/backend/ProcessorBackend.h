@@ -52,6 +52,8 @@ public:
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId) override;
   bool clearChainMerge() override;
   bool setChainMergeLevelDb(float levelDb) override;
+  bool setChainBranchBalance(float balance) override;
+  bool setChainMergeBalance(float balance) override;
   void setStereoMode(bool enabled) override;
   void setInputMode(const juce::String& mode) override;
   void setSpreadPre(bool pre) override;
