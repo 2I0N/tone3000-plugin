@@ -132,7 +132,9 @@ private:
   std::unique_ptr<Column> column_;
   bool restorePending_ = true;
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
-  Junction branchPoint_, mergePoint_;
+  std::array<Junction, 2> branchPoints_, mergePoints_;
+  Junction& branchPoint(ChainSide home) { return branchPoints_[home == ChainSide::right ? 1 : 0]; }
+  Junction& mergePoint(ChainSide home) { return mergePoints_[home == ChainSide::right ? 1 : 0]; }
   std::unique_ptr<Ghost> ghost_;
   juce::Point<int> grabOffset_;
 };

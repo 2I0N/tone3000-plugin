@@ -158,7 +158,7 @@ private:
 
 class ChainView::Column : public juce::Component {
 public:
-  std::array<const Junction*, 2> points{};
+  std::array<const Junction*, 4> points{};
 
   void paint(juce::Graphics& g) override {
     const float w = gallery::kLineWidth;
@@ -186,9 +186,8 @@ ChainView::ChainView(Services& services)
       scroller_(std::make_unique<DragScroller>(DragScroller::Axis::horizontal)),
       column_(std::make_unique<Column>()) {
   addChildComponent(rail_);
-
   scroller_->setViewedComponent(column_.get(), false);
-  scroller_->setFocusMargin(gallery::kEdgeFadeWidth);  // a focused tile clears the edge fade
+  scroller_->setFocusMargin(gallery::kEdgeFadeWidth);
   scroller_->onScroll = [this] { saveScroll(); };
   addAndMakeVisible(*scroller_);
 
@@ -210,50 +209,64 @@ ChainView::ChainView(Services& services)
     l.onPaste = [this, side](int index) { services_.chain.pasteBlock(side, index); };
     l.onSetBranch = [this, side](const std::string& after) {
       const bool keyboard = routingFocused();
-      if (services_.chain.setBranch(side, after) && keyboard) focusRouting(branchPoint_, {});
+      const bool changed = services_.chain.setBranch(side, after);
+      if (changed && keyboard) focusRouting(branchPoint(routeHomeOf(side)), {});
     };
     l.onSetMerge = [this, side](const std::string& after) {
       const bool keyboard = routingFocused();
-      if (services_.chain.setMerge(side, after) && keyboard) focusRouting(mergePoint_, {});
+      const bool changed = services_.chain.setMerge(side, after);
+      if (changed && keyboard) focusRouting(mergePoint(routeHomeOf(side)), {});
     };
   }
-  // A removed routing leaves the focus on the dot of the gap it was at: the
-  // one after the block that was last ahead of the point.
-  branchPoint_.dot = std::make_unique<JunctionControl>("Parallel split balance. Drag left to favor the main path, right to favor the parallel path.");
-  branchPoint_.dot->onChange = [this](float value) { services_.chain.setBranchBalance(value); };
-  branchPoint_.dot->onClear = [this] {
-    const bool keyboard = routingFocused();
-    const auto& current = services_.chain.state();
-    std::vector<std::string> ahead;
-    const auto at = std::find_if(current.chainHead.rbegin(), current.chainHead.rend(),
-                                 [](const ChainItem& item) { return item.isTone(); });
-    if (at != current.chainHead.rend()) ahead.push_back(at->blockId);
-    if (services_.chain.clearBranch() && keyboard) focusRouting(branchPoint_, ahead);
-  };
-  mergePoint_.dot = std::make_unique<JunctionControl>("Parallel merge balance. Drag left to favor the main path, right to favor the parallel path.");
-  mergePoint_.dot->onChange = [this](float value) { services_.chain.setMergeBalance(value); };
-  mergePoint_.dot->onClear = [this] {
-    const bool keyboard = routingFocused();
-    if (!services_.chain.state().merge) return;
-    const auto& current = services_.chain.state();
-    std::vector<std::string> ahead;
-    const auto home = chainSideFromString(juce::String(current.branch ? current.branch->home : "left"));
-    const auto& items = current.lane(home);
-    const auto at = std::find_if(items.rbegin(), items.rend(),
-                                 [](const ChainItem& item) { return item.isTone(); });
-    if (at != items.rend()) ahead.push_back(at->blockId);
-    if (services_.chain.clearMerge() && keyboard) focusRouting(mergePoint_, ahead);
-  };
 
-  column_->addChildComponent(*branchPoint_.dot);
-  column_->addChildComponent(*mergePoint_.dot);
-  column_->points = {&branchPoint_, &mergePoint_};
-  // Tab walks the live signal lanes and the two junction controls.
+  for (const ChainSide home : {ChainSide::left, ChainSide::right}) {
+    const juce::String prefix = home == ChainSide::right ? "Right " : "Left ";
+    auto& branch = branchPoint(home);
+    branch.dot = std::make_unique<JunctionControl>(
+        prefix + "parallel split balance. Drag left to favor Main, right to favor Parallel.");
+    branch.dot->onChange = [this, home](float value) {
+      services_.chain.setBranchBalance(value, home);
+    };
+    branch.dot->onClear = [this, home] {
+      const bool keyboard = routingFocused();
+      const auto& state = services_.chain.state();
+      const auto& prefixLane = state.lane(routeHeadSide(home));
+      std::vector<std::string> ahead;
+      const auto at = std::find_if(prefixLane.rbegin(), prefixLane.rend(),
+                                   [](const ChainItem& item) { return item.isTone(); });
+      if (at != prefixLane.rend()) ahead.push_back(at->blockId);
+      if (services_.chain.clearBranch(home) && keyboard) focusRouting(branchPoint(home), ahead);
+    };
+
+    auto& merge = mergePoint(home);
+    merge.dot = std::make_unique<JunctionControl>(
+        prefix + "parallel merge balance. Drag left to favor Main, right to favor Parallel.");
+    merge.dot->onChange = [this, home](float value) {
+      services_.chain.setMergeBalance(value, home);
+    };
+    merge.dot->onClear = [this, home] {
+      const bool keyboard = routingFocused();
+      const auto& state = services_.chain.state();
+      std::vector<std::string> ahead;
+      const auto& main = state.lane(home);
+      const auto at = std::find_if(main.rbegin(), main.rend(),
+                                   [](const ChainItem& item) { return item.isTone(); });
+      if (at != main.rend()) ahead.push_back(at->blockId);
+      if (services_.chain.clearMerge(home) && keyboard) focusRouting(mergePoint(home), ahead);
+    };
+    column_->addChildComponent(*branch.dot);
+    column_->addChildComponent(*merge.dot);
+  }
+
+  column_->points = {&branchPoint(ChainSide::left), &mergePoint(ChainSide::left),
+                     &branchPoint(ChainSide::right), &mergePoint(ChainSide::right)};
   int order = 0;
   for (const auto side : kChainSides)
     lane(side).setExplicitFocusOrder(++order);
-  branchPoint_.dot->setExplicitFocusOrder(++order);
-  mergePoint_.dot->setExplicitFocusOrder(++order);
+  for (const ChainSide home : {ChainSide::left, ChainSide::right}) {
+    branchPoint(home).dot->setExplicitFocusOrder(++order);
+    mergePoint(home).dot->setExplicitFocusOrder(++order);
+  }
 
   services_.chain.addListener(this);
   syncFromNative();
@@ -325,26 +338,24 @@ void ChainView::applyLanes() {
 
 std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) const {
   const auto& state = services_.chain.state();
-  if (state.branch)
-    home = chainSideFromString(juce::String(state.branch->home));
-  if (side == ChainSide::tail)
-    return state.merge && state.merge->fromParallel ? ChainSide::parallel : home;
-  if (state.branch && (side == home || side == ChainSide::parallel))
-    return ChainSide::head;
-  if (!state.branch && isChain(side) && live(ChainSide::head))
-    return ChainSide::head;
+  home = routeHomeOf(side == ChainSide::head || side == ChainSide::tail ? home : side);
+  const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
+  const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
+  if (side == routeTailSide(home))
+    return merge && merge->fromParallel ? routeParallelSide(home) : home;
+  if (branch && (side == home || side == routeParallelSide(home)))
+    return routeHeadSide(home);
   return std::nullopt;
 }
 
 std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) const {
   const auto& state = services_.chain.state();
-  if (state.branch)
-    home = chainSideFromString(juce::String(state.branch->home));
-  if (side == ChainSide::head) return home;
-  if (state.branch && state.merge && (side == home || side == ChainSide::parallel))
-    return ChainSide::tail;
-  if (!state.branch && isChain(side) && live(ChainSide::tail))
-    return ChainSide::tail;
+  home = routeHomeOf(side == ChainSide::head || side == ChainSide::tail ? home : side);
+  const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
+  const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
+  if (side == routeHeadSide(home)) return home;
+  if (branch && merge && (side == home || side == routeParallelSide(home)))
+    return routeTailSide(home);
   return std::nullopt;
 }
 
@@ -354,32 +365,36 @@ std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) co
 
 void ChainView::applyRouting(bool interactive) {
   const auto& state = services_.chain.state();
-  const bool branched = state.branch.has_value();
-  const bool merged = state.merge.has_value();
-  const ChainSide home = branched
-                             ? chainSideFromString(juce::String(state.branch->home))
-                             : (stereo() ? ChainSide::left : ChainSide::left);
+  for (const auto home : {ChainSide::left, ChainSide::right}) {
+    const bool available = home == ChainSide::left || stereo();
+    const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
+    const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
+    for (const auto side : {home, routeParallelSide(home)}) {
+      const bool canBranch = interactive && available && side == home && !branch;
+      const bool canMerge = interactive && available && branch.has_value() && !merge &&
+                            (side == home || side == routeParallelSide(home));
+      lane(side).setRouting(stereo(), canBranch, canMerge);
+    }
+    lane(routeHeadSide(home)).setRouting(stereo(), false, false);
+    lane(routeTailSide(home)).setRouting(stereo(), false, false);
 
-  for (const auto side : kChainSides) {
-    const bool canBranch = interactive && !branched &&
-                           (side == ChainSide::left || (stereo() && side == ChainSide::right));
-    const bool canMerge = interactive && branched && !merged &&
-                          (side == home || side == ChainSide::parallel);
-    lane(side).setRouting(stereo(), canBranch, canMerge);
-  }
-
-  branchPoint_.dot->setVisible(interactive && branched);
-  mergePoint_.dot->setVisible(interactive && branched);
-  if (branched) {
-    branchPoint_.dot->setValue(state.branch->splitBalance);
-    mergePoint_.dot->setValue(state.branch->mergeBalance);
+    auto& branchJunction = branchPoint(home);
+    auto& mergeJunction = mergePoint(home);
+    branchJunction.dot->setVisible(interactive && available && branch.has_value());
+    mergeJunction.dot->setVisible(interactive && available && branch.has_value());
+    if (branch) {
+      branchJunction.dot->setValue(branch->splitBalance);
+      mergeJunction.dot->setValue(branch->mergeBalance);
+    }
   }
 }
 
 bool ChainView::routingFocused() const {
-  return branchPoint_.dot->hasKeyboardFocus(false) ||
-         mergePoint_.dot->hasKeyboardFocus(false) ||
-         std::any_of(laneViews_.begin(), laneViews_.end(),
+  for (const auto home : {ChainSide::left, ChainSide::right})
+    if (branchPoint(home).dot->hasKeyboardFocus(false) ||
+        mergePoint(home).dot->hasKeyboardFocus(false))
+      return true;
+  return std::any_of(laneViews_.begin(), laneViews_.end(),
                      [](const auto& l) { return l->gapFocused(); });
 }
 
@@ -456,123 +471,93 @@ void ChainView::resized() {
 // middle line between them. A branch or merge point is the junction gap
 // between a shared lane and the chains, where their rails meet.
 void ChainView::layoutColumn() {
-  const int tile = tileSize();
-  const int gap = gallery::kTileGap;
+  const int tileSizePx = tileSize();
   const int junction = gallery::kJunctionGap;
   const auto& state = services_.chain.state();
-  const bool branched = state.branch.has_value();
-  const bool merged = state.merge.has_value();
-  const bool twoSourceRows = stereo();
+  const bool showRight = stereo() || state.branchRight.has_value() || state.mergeRight.has_value();
+  const bool leftBranched = state.branch.has_value();
+  const bool rightBranched = showRight && state.branchRight.has_value();
+  const bool leftMerged = state.merge.has_value();
+  const bool rightMerged = showRight && state.mergeRight.has_value();
+  const int leftRows = leftBranched ? 2 : 1;
+  const int rightRows = showRight ? (rightBranched ? 2 : 1) : 0;
+  const int rowCount = leftRows + rightRows;
   const int height = scroller_->getHeight();
-
-  const ChainSide home = branched
-                             ? chainSideFromString(juce::String(state.branch->home))
-                             : ChainSide::left;
-  const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
-  const bool threeRows = branched && twoSourceRows;
-  const bool twoRows = branched || twoSourceRows;
-  const int rowCount = threeRows ? 3 : (twoRows ? 2 : 1);
-  const int lanesHeight = tile * rowCount + gallery::kLaneGap * (rowCount - 1);
+  const int lanesHeight = tileSizePx * rowCount + gallery::kLaneGap * (rowCount - 1);
   const int top = (height - lanesHeight) / 2;
-  const auto rowY = [&](int index) {
-    return static_cast<float>(top + index * (tile + gallery::kLaneGap) + tile / 2);
+  const auto rowY = [&](int row) {
+    return static_cast<float>(top + row * (tileSizePx + gallery::kLaneGap) + tileSizePx / 2);
   };
 
-  float homeY = rowY(0);
-  float parallelY = rowY(1);
-  float otherY = rowY(2);
-  if (branched && threeRows) {
-    // The chosen channel stays on the middle row. Parallel sits immediately
-    // above/below it; the untouched stereo channel occupies the outer row.
-    homeY = rowY(1);
-    parallelY = home == ChainSide::left ? rowY(0) : rowY(2);
-    otherY = home == ChainSide::left ? rowY(2) : rowY(0);
-  } else if (branched && !threeRows) {
-    homeY = rowY(0);
-    parallelY = rowY(1);
-  } else if (twoSourceRows) {
-    homeY = rowY(0);
-    otherY = rowY(1);
-  } else {
-    homeY = rowY(0);
-  }
+  const auto layoutRoute = [&](ChainSide home, int mainRow, bool branched, bool merged) {
+    const ChainSide headSide = routeHeadSide(home);
+    const ChainSide parallelSide = routeParallelSide(home);
+    const ChainSide tailSide = routeTailSide(home);
+    auto& main = lane(home);
+    auto& head = lane(headSide);
+    auto& parallel = lane(parallelSide);
+    auto& tail = lane(tailSide);
+    const float mainY = rowY(mainRow);
+    const float parallelY = branched ? rowY(mainRow + 1) : mainY;
+    auto& branch = branchPoint(home);
+    auto& merge = mergePoint(home);
+    branch.x.reset();
+    merge.x.reset();
 
-  auto& head = lane(ChainSide::head);
-  auto& left = lane(ChainSide::left);
-  auto& right = lane(ChainSide::right);
-  auto& parallel = lane(ChainSide::parallel);
-  auto& tail = lane(ChainSide::tail);
+    int x = gallery::kEdgeFadeWidth;
+    if (!branched) {
+      head.setRailEnds(false, false);
+      parallel.setRailEnds(false, false);
+      tail.setRailEnds(false, false);
+      main.setRailEnds(false, false);
+      main.setTopLeftPosition(x, juce::roundToInt(mainY - tileSizePx / 2.0f));
+      return x + main.getWidth();
+    }
 
-  const auto place = [&](Junction& point, int x, int sharedEdge, int mainEdge,
-                         int parallelEdge, float sharedY, float mainY, float parallelRowY) {
-    point.x = x;
-    point.sharedEdge = sharedEdge;
-    point.mainEdge = mainEdge;
-    point.parallelEdge = parallelEdge;
-    point.sharedY = sharedY;
-    point.mainY = mainY;
-    point.parallelY = parallelRowY;
-    point.dot->setBounds(x - 23, juce::roundToInt((mainY + parallelRowY) * 0.5f) - 13, 46, 26);
-  };
-
-  int x = gallery::kEdgeFadeWidth;
-  branchPoint_.x.reset();
-  mergePoint_.x.reset();
-
-  if (!branched) {
-    head.setRailEnds(false, false);
-    left.setRailEnds(false, false);
-    right.setRailEnds(false, false);
-    parallel.setRailEnds(false, false);
-    tail.setRailEnds(false, false);
-    left.setTopLeftPosition(x, stereo() ? top : top + (lanesHeight - tile) / 2);
-    right.setTopLeftPosition(x, top + tile + gallery::kLaneGap);
-    const int leftEnd = x + left.getWidth();
-    const int rightEnd = stereo() ? x + right.getWidth() : leftEnd;
-    x = std::max(leftEnd, rightEnd);
-  } else {
     head.setRailEnds(false, true);
-    lane(home).setRailEnds(true, true);
+    main.setRailEnds(true, true);
     parallel.setRailEnds(true, true);
-    lane(other).setRailEnds(false, false);
     tail.setRailEnds(merged, false);
-
-    head.setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
+    head.setTopLeftPosition(x, juce::roundToInt(mainY - tileSizePx / 2.0f));
     x += head.getWidth();
-    place(branchPoint_, x + junction / 2, x, x + junction, x + junction,
-          homeY, homeY, parallelY);
+
+    const auto place = [&](Junction& point, int centerX, int sharedEdge, int mainEdge,
+                           int parallelEdge, float sharedY, float mainRailY, float parallelRailY) {
+      point.x = centerX;
+      point.sharedEdge = sharedEdge;
+      point.mainEdge = mainEdge;
+      point.parallelEdge = parallelEdge;
+      point.sharedY = sharedY;
+      point.mainY = mainRailY;
+      point.parallelY = parallelRailY;
+      point.dot->setBounds(centerX - 23,
+                           juce::roundToInt((mainRailY + parallelRailY) * 0.5f) - 13, 46, 26);
+    };
+
+    place(branch, x + junction / 2, x, x + junction, x + junction,
+          mainY, mainY, parallelY);
     x += junction;
-
-    const int laneStartX = x;
-    lane(home).setTopLeftPosition(laneStartX, juce::roundToInt(homeY - tile / 2.0f));
-    parallel.setTopLeftPosition(laneStartX, juce::roundToInt(parallelY - tile / 2.0f));
-    if (stereo())
-      lane(other).setTopLeftPosition(laneStartX, juce::roundToInt(otherY - tile / 2.0f));
-
-    const int homeEnd = laneStartX + lane(home).getWidth();
-    const int parallelEnd = laneStartX + parallel.getWidth();
-    const int otherEnd = stereo() ? laneStartX + lane(other).getWidth() : 0;
-    const int joinStart = std::max(homeEnd, parallelEnd);
-    place(mergePoint_, joinStart + junction / 2, joinStart + junction,
-          homeEnd, parallelEnd, homeY, homeY, parallelY);
+    main.setTopLeftPosition(x, juce::roundToInt(mainY - tileSizePx / 2.0f));
+    parallel.setTopLeftPosition(x, juce::roundToInt(parallelY - tileSizePx / 2.0f));
+    const int mainEnd = x + main.getWidth();
+    const int parallelEnd = x + parallel.getWidth();
+    const int joinStart = std::max(mainEnd, parallelEnd);
+    place(merge, joinStart + junction / 2, joinStart + junction,
+          mainEnd, parallelEnd, mainY, mainY, parallelY);
     x = joinStart + junction;
-
     if (merged) {
-      tail.setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
+      tail.setTopLeftPosition(x, juce::roundToInt(mainY - tileSizePx / 2.0f));
       x += tail.getWidth();
     }
-    if (stereo())
-      x = std::max(x, otherEnd);
-  }
+    return x;
+  };
 
-  column_->setSize(std::max(scroller_->getWidth(), x + gallery::kEdgeFadeWidth), height);
+  int xEnd = layoutRoute(ChainSide::left, 0, leftBranched, leftMerged);
+  if (showRight)
+    xEnd = std::max(xEnd, layoutRoute(ChainSide::right, leftRows, rightBranched, rightMerged));
+
+  column_->setSize(std::max(scroller_->getWidth(), xEnd + gallery::kEdgeFadeWidth), height);
   column_->repaint();
-
-  if (restorePending_ && scroller_->getWidth() > 0 && !lanes_.of(ChainSide::left).empty()) {
-    restorePending_ = false;
-    const int saved = services_.prefs.session[UiPrefs::kChainScroll].getIntValue();
-    if (saved > 0) scroller_->setViewPosition(saved, 0);
-  }
 }
 
 void ChainView::saveScroll() {
