@@ -352,6 +352,7 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   // project load), so resync the host-facing tail length.
   refreshIrTailLength();
   refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();
 
   bumpChainRevision();
   return retired;

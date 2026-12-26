@@ -5,46 +5,19 @@
 #include "StereoOffset.h"
 
 /**
- * The merge point of a merged stereo rig: mixes the two chains onto the bus
- * the shared tail lane processes. Runs inside the chain stage, at the chain
- * rate (48 kHz × oversampling factor).
+ * Audio-thread mixer used at a channel-local parallel join. Both inputs are
+ * versions of the same selected source channel: Main and Parallel. The
+ * selected channel is mixed back in place; a second instance handles the
+ * second internal channel of a mono chain when a stereo-capable block has
+ * produced one.
  *
- * The merge joins the two *chains*, not necessarily the two *channels*: from
- * here on the blocks are shared, and the bus they run on is as wide as what
- * follows can use.
+ * The parallel-path law is a linear crossfade. At centre, each path is 0.5;
+ * identical paths therefore reconstruct unity. The optional fractional
+ * delay and polarity inversion are applied to Parallel before the sum, as
+ * produced by the route-specific Auto Align measurement.
  *
- *  - Stereo bus (`stereoBus`): the chains are placed with the image matrix's
- *    balance × constant-power pan law, exactly as the post-chain image stage
- *    places two unmerged chains. At the default hard pans the Left chain is
- *    the bus's left channel and the Right chain its right, so IRs in the tail
- *    process each side on its own (a stereo IR in true stereo).
- *  - Mono bus: out = ½(balL·L + balR·R) on both channels, the image matrix's
- *    mono law. Used when something after the merge is mono by nature (a NAM
- *    in the tail) or the rig cannot reproduce stereo. ½(x + x) == x exactly
- *    in float: two chains carrying the same signal merge back to it bit for
- *    bit.
- *
- * Everything that relates the two chains to each other has to act before
- * they are mixed, so it lives here rather than in the post-chain image
- * stage, in this order:
- *
- *  1. Align: the corrective delay on one chain (the align* parameters), by a
- *     StereoOffset prepared at the chain rate. Only the delay applies. The
- *     deck sections (wobble, crossover, diffuse) are held off whatever their
- *     parameters say: the shared blocks may sum the chains (a pan toward
- *     center, a NAM in the tail), where they would be a chorus, a low-band
- *     misalignment and a comb.
- *  2. Mix: the 2×2 matrix from imageMatrixGains: balance trim · solo ·
- *     polarity per chain, then the pans or the mono law.
- *
- * Gains are keyed by side (Left / Right): the two chains are symmetric and
- * neither owns the tail.
- * All four gains ride 20 ms smoothers (the image matrix's ramp), so balance
- * and pan moves, solos, polarity flips and the bus changing width (a tail
- * NAM toggled) glide instead of stepping.
- *
- * Audio thread only (correlation() is the one cross-thread read); zero
- * allocation after prepare().
+ * All four matrix gains use 20 ms smoothers. The implementation is audio-
+ * thread-only after prepare(): no allocation and no locking in process().
  */
 struct MergeMixerParams {
   float balance = 0.5f;  // outputBalance, normalized; 0.5 = centered

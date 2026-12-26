@@ -1611,6 +1611,7 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   if (enabled)
     prepareChain(right);
   refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();  // setLatencySamples must run off the audio thread
 
   // Dual mono only applies to a mono chain, so with it selected the mode
   // switch moves the NAM voice requirement (see wantedNamVoices): rebuild
@@ -1740,6 +1741,7 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
   bumpChainRevision();
   return true;
 }
@@ -1795,6 +1797,7 @@ bool TONE3000Processor::setChainMerge(const juce::String& side,
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
   bumpChainRevision();
   return true;
 }
@@ -1814,6 +1817,7 @@ bool TONE3000Processor::clearChainMerge() {
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
   bumpChainRevision();
   return true;
 }
@@ -1843,6 +1847,7 @@ bool TONE3000Processor::clearChainBranch() {
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
   if (pendingAddSide == ChainSide::Parallel)
     pendingAddSide = chainBranch.home;
   bumpChainRevision();
@@ -1903,6 +1908,7 @@ bool TONE3000Processor::swapChains() {
   chainMerge.home = otherSide(chainMerge.home);
   alignLaneLengths();
   refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();
 
   // Polarity flips describe the captures, so they travel with their lanes
   // (pans stay put: they're image placement, not chain state).
