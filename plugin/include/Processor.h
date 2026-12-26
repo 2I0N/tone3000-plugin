@@ -1313,14 +1313,7 @@ private:
   SharedLane chainMerge;   // lane(Tail)
   // MergeMixer sums the two paths of the selected channel in branch mode.
   bool mergeMixing() const { return chainBranch.active; }
-  // The gestures behind the public calls: `laneSide` is the shared lane
-  // (Head for a branch, Tail for a merge), `shared` its routing state.
-  bool setSharedLane(SharedLane& shared, ChainSide laneSide, const juce::String& side,
-                     const std::string& afterBlockId);
-  bool clearSharedLane(SharedLane& shared, ChainSide laneSide);
-  // A parallel split is channel-local and must not collapse a stereo source.
-  bool branchNeedsMonoInput() const { return false; }
-  void enforceBranchInputMode() {}
+  // A parallel split is channel-local and does not change the source input mode.
 
   // NAM level context, shared by the audio loop and getChainState. Call
   // with chainMutex held.

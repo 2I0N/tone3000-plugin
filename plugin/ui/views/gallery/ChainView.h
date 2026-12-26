@@ -1,13 +1,9 @@
-// Chain gallery (ChainView.tsx): blocks as square image tiles in horizontal
-// lanes over a ghost rail of plus circles. The lanes sit in signal order:
-// the shared head (a branched rig), the chain or the two L/R chains (stereo,
-// with the pan rail on the left), the shared tail (a merged rig). In stereo
-// a shared lane is centred between the two chains, and the branch and merge
-// points are drawn where the rails split and join. This component owns the
-// drag orchestration: the lane lists are mirrored into optimistic local
-// state, so cross-lane drags reflow the target lane live and drops land
-// without any snap-back while the native roundtrip completes. Tap/click
-// opens the detail takeover.
+// Chain gallery: square tone tiles in horizontal lanes over a ghost rail.
+// A split creates a shared Head, a selected Main lane, a Parallel lane and,
+// in stereo mode, an untouched source-channel lane. An optional Tail follows
+// the sum. This component owns drag orchestration and the hover-revealed
+// split/merge balance controls. Lane lists are mirrored into optimistic
+// local state so cross-lane drags reflow without waiting for the native roundtrip.
 #pragma once
 
 #include <array>

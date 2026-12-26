@@ -219,20 +219,7 @@ void GalleryLane::wire(GalleryTile& tile) {
   }
 }
 
-std::unique_ptr<juce::Component> GalleryLane::makeJunction(Services& services, help::Key hint, const juce::String& title,
-                                                           std::function<void()> onClear) {
-  auto dot = std::make_unique<RoutingGap>(services.pointer, RoutingGap::Spec{}, std::vector<ContextMenu::Item>{});
-  dot->setHelpText(help::text(hint));
-  dot->setTitle(title);
-  // The click hides the dot itself: act once this call has unwound, if the
-  // dot (and so its owner) is still there.
-  dot->onClick = [safe = juce::Component::SafePointer<juce::Component>(dot.get()), onClear = std::move(onClear)] {
-    juce::MessageManager::callAsync([safe, onClear] {
-      if (safe != nullptr) onClear();
-    });
-  };
-  return dot;
-}
+
 
 // A dot on every gap between a tone block and the next slot, opening a menu
 // of the routings the rig can still take: "Branch here" shares this chain's

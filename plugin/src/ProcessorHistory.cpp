@@ -332,7 +332,6 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   // Every lane gets its shape for the restored routing, so the rig comes
   // back exactly as it looked when the snapshot was taken.
   alignLaneLengths();
-  enforceBranchInputMode();
 
   // Mirrors setStereoMode: the right chain's engines must be ready before the
   // audio thread starts running them. (The other lanes are always live, so

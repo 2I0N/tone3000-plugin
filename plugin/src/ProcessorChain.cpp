@@ -1605,7 +1605,6 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   // Left path through the same rig. The tail's baseline counts the chains
   // the mode shows.
   alignLaneLengths();
-  enforceBranchInputMode();
 
   // Make sure the right chain's engines are ready to run in the chain domain.
   if (enabled)
