@@ -25,8 +25,6 @@
 #include "services/ChainStore.h"
 #include "services/Services.h"
 #include "widgets/DragScroller.h"
-#include "widgets/IconButton.h"
-#include "widgets/Popover.h"
 #include "widgets/AccessibleGroup.h"
 
 namespace t3k::ui {
@@ -71,6 +69,7 @@ public:
 private:
   class Ghost;
   class Column;
+  class JunctionControl;
   // The items of every lane, indexed by ChainSide.
   struct Lanes {
     std::array<std::vector<ChainItem>, kNumLanes> items;
@@ -84,10 +83,10 @@ private:
   // column coordinates: `x`, the shared lane's edge on the middle line and
   // each chain's edge on its row.
   struct Junction {
-    std::unique_ptr<juce::Component> dot;
-    std::unique_ptr<IconButton> settings;
+    std::unique_ptr<JunctionControl> dot;
     std::optional<int> x;
-    int sharedEdge = 0, leftEdge = 0, rightEdge = 0;
+    int sharedEdge = 0, mainEdge = 0, parallelEdge = 0;
+    float sharedY = 0.0f, mainY = 0.0f, parallelY = 0.0f;
   };
   // Id of the ⌥-duplicate stand-in: the inert copy of the dragged block that
   // holds its home slot while the standard drag machinery runs untouched.
@@ -104,14 +103,12 @@ private:
   // its end lands in (`home`: the chain to pick where there are two).
   std::optional<ChainSide> laneBefore(ChainSide side, ChainSide home) const;
   std::optional<ChainSide> laneAfter(ChainSide side, ChainSide home) const;
-  // Routing dots follow the state; none while a drag is in flight.
+  // Routing junctions expose balance controls on hover; none while sorting.
   void applyRouting(bool interactive);
-  void openBranchSettings();
-  void openMergeSettings();
   // The keyboard focus is on a routing dot.
   bool routingFocused() const;
   void focusRouting(const Junction& point, const std::vector<std::string>& ahead);
-  bool stereo() const { return live(ChainSide::right); }
+  bool stereo() const { return services_.chain.state().stereoEnabled; }
   int tileSize() const;
 
   // Drag machinery (pointer and keyboard share it).
@@ -141,7 +138,6 @@ private:
   bool restorePending_ = true;
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
   Junction branchPoint_, mergePoint_;
-  std::unique_ptr<Popover> branchSettingsPopover_, mergeSettingsPopover_;
   std::unique_ptr<Ghost> ghost_;
   juce::Point<int> grabOffset_;
 };

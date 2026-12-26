@@ -8,11 +8,7 @@
 #include "core/Help.h"
 #include "core/Paint.h"
 #include "core/Theme.h"
-#include "core/KnobScale.h"
-#include "widgets/Knob.h"
-#include "widgets/PillButton.h"
-#include "widgets/Popover.h"
-#include "widgets/SegmentedText.h"
+
 
 namespace t3k::ui {
 
@@ -36,134 +32,7 @@ std::vector<std::string> idsOf(const std::vector<ChainItem>& items) {
   return ids;
 }
 
-const KnobScale& mergeLevelScale() {
-  static const auto scale = scales::linear(-24.0, 12.0, "dB", 1);
-  return scale;
-}
 
-Knob::Options mergeLevelOptions() {
-  Knob::Options options;
-  options.label = "LEVEL";
-  options.size = 48;
-  options.thumb = Knob::Thumb::secondary;
-  options.min = 0.0f;
-  options.max = 1.0f;
-  options.scale = &mergeLevelScale();
-  options.defaultValue = mergeLevelScale().fromDisplay(0.0);
-  return options;
-}
-
-constexpr PillButton::Metrics kRoutingRemoveMetrics{12, 6, 11.0f, 6};
-
-class BranchRoutingPopover final : public Popover {
-public:
-  explicit BranchRoutingPopover(bool stereoSplit)
-      : mode_({{"MONO", "Mono split: the shared chain processes one channel, then feeds both chains.", nullptr, 16.0f},
-               {"STEREO", "Stereo split: preserves left and right only when Input Mode is Stereo. Mono NAM models still output mono.", nullptr, 16.0f}},
-              SegmentedText::selection()) {
-    setTitle("Branch settings");
-    heading_.setText("SPLIT MODE", juce::dontSendNotification);
-    heading_.setFont(Fonts::mono(10.0f));
-    heading_.setColour(juce::Label::textColourId, theme::kMuted);
-    heading_.setWantsKeyboardFocus(false);
-
-    mode_.setTitle("Branch split mode");
-    mode_.setDescription(
-        "Choose Mono or Stereo split. Stereo split requires Stereo in Input Mode; mono NAM models still output mono.");
-    mode_.select(stereoSplit ? 1 : 0);
-    mode_.onCellClick = [this](int index) {
-      mode_.select(index);
-      if (onSplitChanged) onSplitChanged(index == 1);
-    };
-
-    remove_.setMetrics(kRoutingRemoveMetrics);
-    remove_.setTitle("Remove branch");
-    remove_.setHelpText("Remove the branch and return the shared effects to their original chain.");
-    remove_.onClick = [this] {
-      dismiss();
-      if (onRemove) onRemove();
-    };
-
-    addAndMakeVisible(heading_);
-    addAndMakeVisible(mode_);
-    addAndMakeVisible(remove_);
-    setSize(232, 116);
-  }
-
-  std::function<void(bool)> onSplitChanged;
-  std::function<void()> onRemove;
-
-  void setStereoSplit(bool stereo) { mode_.select(stereo ? 1 : 0); }
-
-  void resized() override {
-    auto area = getLocalBounds().reduced(12);
-    heading_.setBounds(area.removeFromTop(17));
-    area.removeFromTop(8);
-    mode_.setBounds(area.removeFromTop(juce::jmax(juce::roundToInt(mode_.getHeight()), 25)));
-    area.removeFromTop(10);
-    remove_.setBounds(area.removeFromTop(30).removeFromLeft(116));
-  }
-
-private:
-  juce::Label heading_;
-  SegmentedText mode_;
-  PillButton remove_{"REMOVE BRANCH", PillButton::Style::outline};
-};
-
-class MergeRoutingPopover final : public Popover {
-public:
-  explicit MergeRoutingPopover(float levelDb)
-      : level_(mergeLevelOptions()) {
-    setTitle("Merge settings");
-    heading_.setText("SHARED OUTPUT", juce::dontSendNotification);
-    heading_.setFont(Fonts::mono(10.0f));
-    heading_.setColour(juce::Label::textColourId, theme::kMuted);
-    heading_.setJustificationType(juce::Justification::centred);
-    heading_.setWantsKeyboardFocus(false);
-
-    level_.setTitle("Merge output level");
-    level_.setHelpText("Gain applied after the two chains are mixed and before the shared effects.");
-    level_.onChange = [this](float value) {
-      if (onLevelChanged)
-        onLevelChanged(mergeLevelScale().toDisplay(value));
-    };
-    setLevelDb(levelDb);
-
-    remove_.setMetrics(kRoutingRemoveMetrics);
-    remove_.setTitle("Remove merge");
-    remove_.setHelpText("Remove the merge and return the shared effects to their original chain.");
-    remove_.onClick = [this] {
-      dismiss();
-      if (onRemove) onRemove();
-    };
-
-    addAndMakeVisible(heading_);
-    addAndMakeVisible(level_);
-    addAndMakeVisible(remove_);
-    setSize(150, 152);
-  }
-
-  std::function<void(double)> onLevelChanged;
-  std::function<void()> onRemove;
-
-  void setLevelDb(float levelDb) {
-    level_.setValue(static_cast<float>(juce::jlimit(
-        0.0, 1.0, mergeLevelScale().fromDisplay(levelDb))));
-  }
-
-  void resized() override {
-    auto area = getLocalBounds().reduced(10);
-    heading_.setBounds(area.removeFromTop(18));
-    level_.setBounds(area.withSizeKeepingCentre(72, Knob::heightFor(48))
-                         .withY(area.getY() + 2));
-    remove_.setBounds(area.removeFromBottom(30).withSizeKeepingCentre(112, 28));
-  }
-
-private:
-  juce::Label heading_;
-  Knob level_;
-  PillButton remove_{"REMOVE MERGE", PillButton::Style::outline};
-};
 
 }  // namespace
 
@@ -186,10 +55,102 @@ private:
 // at the branch and merge points, drawn with the same lines as the lane
 // rails. On a single row (mono) the rows coincide and a point is a straight
 // rail.
+class ChainView::JunctionControl final : public juce::Component {
+public:
+  explicit JunctionControl(const juce::String& title) {
+    setTitle(title);
+    setTooltip(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click to remove the routing.");
+    setWantsKeyboardFocus(true);
+  }
+
+  std::function<void(float)> onChange;
+  std::function<void()> onClear;
+
+  void setValue(float next) {
+    next = juce::jlimit(0.0f, 1.0f, next);
+    if (std::abs(value_ - next) < 0.0005f) return;
+    value_ = next;
+    repaint();
+  }
+
+  void paint(juce::Graphics& g) override {
+    const float cy = getHeight() * 0.5f;
+    if (!hovered_ && !dragging_) {
+      g.setColour(theme::kWhite.withAlpha(0.72f));
+      g.fillEllipse(getWidth() * 0.5f - 2.0f, cy - 2.0f, 4.0f, 4.0f);
+      return;
+    }
+
+    auto plate = getLocalBounds().toFloat().reduced(1.0f);
+    g.setColour(juce::Colours::black.withAlpha(0.92f));
+    g.fillRoundedRectangle(plate, plate.getHeight() * 0.5f);
+    g.setColour(theme::kWhite.withAlpha(0.26f));
+    g.drawRoundedRectangle(plate, plate.getHeight() * 0.5f, 1.0f);
+
+    const float left = 7.0f;
+    const float right = getWidth() - 7.0f;
+    g.setColour(theme::kWhite.withAlpha(0.30f));
+    g.fillRoundedRectangle(left, cy - 1.0f, right - left, 2.0f, 1.0f);
+    g.setColour(theme::kWhite.withAlpha(0.36f));
+    g.fillRect((left + right) * 0.5f - 0.5f, cy - 4.0f, 1.0f, 8.0f);
+    const float knobX = left + (right - left) * value_;
+    g.setColour(theme::kWhite);
+    g.fillEllipse(knobX - 4.5f, cy - 4.5f, 9.0f, 9.0f);
+  }
+
+  void mouseEnter(const juce::MouseEvent&) override {
+    hovered_ = true;
+    repaint();
+  }
+
+  void mouseExit(const juce::MouseEvent&) override {
+    hovered_ = false;
+    if (!dragging_) repaint();
+  }
+
+  void mouseDown(const juce::MouseEvent& event) override {
+    if (event.mods.isRightButtonDown()) {
+      if (onClear) onClear();
+      return;
+    }
+    dragging_ = true;
+    hovered_ = true;
+    setFromPointer(event.position.x);
+    repaint();
+  }
+
+  void mouseDrag(const juce::MouseEvent& event) override {
+    if (dragging_) setFromPointer(event.position.x);
+  }
+
+  void mouseUp(const juce::MouseEvent&) override {
+    dragging_ = false;
+    repaint();
+  }
+
+  void mouseDoubleClick(const juce::MouseEvent&) override {
+    if (onClear) onClear();
+  }
+
+private:
+  void setFromPointer(float x) {
+    const float left = 7.0f;
+    const float right = juce::jmax(left + 1.0f, static_cast<float>(getWidth()) - 7.0f);
+    const float next = juce::jlimit(0.0f, 1.0f, (x - left) / (right - left));
+    if (std::abs(value_ - next) < 0.001f) return;
+    value_ = next;
+    repaint();
+    if (onChange) onChange(value_);
+  }
+
+  float value_ = 0.5f;
+  bool hovered_ = false;
+  bool dragging_ = false;
+};
+
 class ChainView::Column : public juce::Component {
 public:
   std::array<const Junction*, 2> points{};
-  float topRow = 0, bottomRow = 0;  // the rows' centre y
 
   void paint(juce::Graphics& g) override {
     const float w = gallery::kLineWidth;
@@ -201,10 +162,12 @@ public:
     for (const auto* point : points) {
       if (point == nullptr || !point->x) continue;
       const int x = *point->x;
-      rail(point->sharedEdge, x, (topRow + bottomRow) / 2);
-      rail(x, point->leftEdge, topRow);
-      rail(x, point->rightEdge, bottomRow);
-      g.fillRect(juce::Rectangle<float>(x - w / 2, topRow - w / 2, w, bottomRow - topRow + w));
+      rail(point->sharedEdge, x, point->sharedY);
+      rail(x, point->mainEdge, point->mainY);
+      rail(x, point->parallelEdge, point->parallelY);
+      const float y0 = std::min(point->mainY, point->parallelY);
+      const float y1 = std::max(point->mainY, point->parallelY);
+      g.fillRect(juce::Rectangle<float>(x - w / 2, y0 - w / 2, w, y1 - y0 + w));
     }
   }
 };
@@ -253,39 +216,41 @@ ChainView::ChainView(Services& services)
     const auto at = std::find_if(items.rbegin(), items.rend(), [](const ChainItem& i) { return i.isTone(); });
     return at == items.rend() ? std::string() : at->blockId;
   };
-  branchPoint_.dot = GalleryLane::makeJunction(services_, help::Key::branchJunction, "Remove branch", [this, lastTone] {
+  branchPoint_.dot = std::make_unique<JunctionControl>("Parallel split balance. Drag left to favor the main path, right to favor the parallel path.");
+  branchPoint_.dot->onChange = [this](float value) { services_.chain.setBranchBalance(value); };
+  branchPoint_.dot->onClear = [this] {
     const bool keyboard = routingFocused();
-    const std::vector<std::string> ahead{lastTone(ChainSide::head)};
+    const auto& current = services_.chain.state();
+    std::vector<std::string> ahead;
+    const auto at = std::find_if(current.chainHead.rbegin(), current.chainHead.rend(),
+                                 [](const ChainItem& item) { return item.isTone(); });
+    if (at != current.chainHead.rend()) ahead.push_back(at->blockId);
     if (services_.chain.clearBranch() && keyboard) focusRouting(branchPoint_, ahead);
-  });
-  mergePoint_.dot = GalleryLane::makeJunction(services_, help::Key::mergeJunction, "Remove merge", [this, lastTone] {
+  };
+  mergePoint_.dot = std::make_unique<JunctionControl>("Parallel merge balance. Drag left to favor the main path, right to favor the parallel path.");
+  mergePoint_.dot->onChange = [this](float value) { services_.chain.setMergeBalance(value); };
+  mergePoint_.dot->onClear = [this] {
     const bool keyboard = routingFocused();
-    const std::vector<std::string> ahead{lastTone(ChainSide::left), lastTone(ChainSide::right)};
+    if (!services_.chain.state().merge) return;
+    const auto& current = services_.chain.state();
+    std::vector<std::string> ahead;
+    const auto home = chainSideFromString(juce::String(current.branch ? current.branch->home : "left"));
+    const auto& items = current.lane(home);
+    const auto at = std::find_if(items.rbegin(), items.rend(),
+                                 [](const ChainItem& item) { return item.isTone(); });
+    if (at != items.rend()) ahead.push_back(at->blockId);
     if (services_.chain.clearMerge() && keyboard) focusRouting(mergePoint_, ahead);
-  });
-
-  branchPoint_.settings = std::make_unique<IconButton>(Icon::Settings, 20);
-  branchPoint_.settings->setTitle("Branch settings");
-  branchPoint_.settings->setHelpText("Choose Mono or Stereo split mode for the shared chain.");
-  branchPoint_.settings->onClick = [this] { openBranchSettings(); };
-
-  mergePoint_.settings = std::make_unique<IconButton>(Icon::Settings, 20);
-  mergePoint_.settings->setTitle("Merge settings");
-  mergePoint_.settings->setHelpText("Adjust the output level after the two chains are mixed.");
-  mergePoint_.settings->onClick = [this] { openMergeSettings(); };
+  };
 
   column_->addChildComponent(*branchPoint_.dot);
   column_->addChildComponent(*mergePoint_.dot);
-  column_->addChildComponent(*branchPoint_.settings);
-  column_->addChildComponent(*mergePoint_.settings);
   column_->points = {&branchPoint_, &mergePoint_};
-  // Tab walks the column in signal order.
+  // Tab walks the live signal lanes and the two junction controls.
   int order = 0;
-  for (juce::Component* c : std::initializer_list<juce::Component*>{
-           &lane(ChainSide::head), branchPoint_.dot.get(), branchPoint_.settings.get(),
-           &lane(ChainSide::left), &lane(ChainSide::right), mergePoint_.dot.get(),
-           mergePoint_.settings.get(), &lane(ChainSide::tail)})
-    c->setExplicitFocusOrder(++order);
+  for (const auto side : kChainSides)
+    lane(side).setExplicitFocusOrder(++order);
+  branchPoint_.dot->setExplicitFocusOrder(++order);
+  mergePoint_.dot->setExplicitFocusOrder(++order);
 
   services_.chain.addListener(this);
   syncFromNative();
@@ -293,8 +258,6 @@ ChainView::ChainView(Services& services)
 
 ChainView::~ChainView() {
   services_.chain.removeListener(this);
-  if (branchSettingsPopover_ != nullptr) branchSettingsPopover_->close();
-  if (mergeSettingsPopover_ != nullptr) mergeSettingsPopover_->close();
 }
 
 int ChainView::tileSize() const { return gallery::tileSize(stereo()); }
@@ -322,14 +285,7 @@ void ChainView::syncFromNative() {
     applyLanes();
   }
 
-  if (branchSettingsPopover_ != nullptr && state.branch) {
-    if (auto* popup = dynamic_cast<BranchRoutingPopover*>(branchSettingsPopover_.get()))
-      popup->setStereoSplit(state.branch->stereoSplit);
-  }
-  if (mergeSettingsPopover_ != nullptr && state.merge) {
-    if (auto* popup = dynamic_cast<MergeRoutingPopover*>(mergeSettingsPopover_.get()))
-      popup->setLevelDb(state.merge->levelDb);
-  }
+
 }
 
 void ChainView::applyLanes() {
@@ -382,97 +338,32 @@ std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) co
 // one merge: a chain's gaps offer what the rig does not have yet, and a
 // routing that is set shows the dot that removes it.
 void ChainView::applyRouting(bool interactive) {
-  const bool on = stereo() && interactive;
-  const bool branched = live(ChainSide::head), merged = live(ChainSide::tail);
-  for (const auto side : kChainSides) lane(side).setRouting(stereo(), on && !branched, on && !merged);
-  branchPoint_.dot->setVisible(on && branched);
-  mergePoint_.dot->setVisible(on && merged);
-  branchPoint_.settings->setVisible(on && branched);
-  mergePoint_.settings->setVisible(on && merged);
-
-  // A routing can be removed by its junction dot or an undo while its
-  // settings popover is open. Close that panel before the anchor disappears.
-  if (!on || !branched) {
-    if (branchSettingsPopover_ != nullptr) branchSettingsPopover_->close();
-  }
-  if (!on || !merged) {
-    if (mergeSettingsPopover_ != nullptr) mergeSettingsPopover_->close();
-  }
-}
-
-void ChainView::openBranchSettings() {
   const auto& state = services_.chain.state();
-  if (!state.branch || branchPoint_.settings == nullptr)
-    return;
+  const bool branched = state.branch.has_value();
+  const bool merged = state.merge.has_value();
+  const ChainSide home = branched
+                             ? chainSideFromString(juce::String(state.branch->home))
+                             : (stereo() ? ChainSide::Left : ChainSide::Left);
 
-  if (branchSettingsPopover_ == nullptr) {
-    auto popup = std::make_unique<BranchRoutingPopover>(state.branch->stereoSplit);
-    popup->onSplitChanged = [this](bool stereoSplit) {
-      services_.chain.setBranchStereoSplit(stereoSplit);
-    };
-    popup->onRemove = [this] {
-      // A keyboard-opened popover returns focus to its settings anchor when
-      // dismissed. Preserve the routing focus path from that anchor too.
-      const bool keyboard = routingFocused() ||
-                            branchPoint_.settings->hasKeyboardFocus(false);
-      const auto& current = services_.chain.state();
-      std::vector<std::string> ahead;
-      const auto& head = current.chainHead;
-      const auto at = std::find_if(head.rbegin(), head.rend(),
-                                   [](const ChainItem& item) { return item.isTone(); });
-      if (at != head.rend()) ahead.push_back(at->blockId);
-      if (services_.chain.clearBranch() && keyboard)
-        focusRouting(branchPoint_, ahead);
-    };
-    branchSettingsPopover_ = std::move(popup);
+  for (const auto side : kChainSides) {
+    const bool canBranch = interactive && !branched &&
+                           (side == ChainSide::Left || (stereo() && side == ChainSide::Right));
+    const bool canMerge = interactive && branched && !merged &&
+                          (side == home || side == ChainSide::Parallel);
+    lane(side).setRouting(stereo(), canBranch, canMerge);
   }
 
-  if (auto* popup = dynamic_cast<BranchRoutingPopover*>(branchSettingsPopover_.get()))
-    popup->setStereoSplit(state.branch->stereoSplit);
-  branchSettingsPopover_->open(*branchPoint_.settings, Popover::Align::right, 8, 0,
-                               Popover::Placement::below);
-}
-
-void ChainView::openMergeSettings() {
-  const auto& state = services_.chain.state();
-  if (!state.merge || mergePoint_.settings == nullptr)
-    return;
-
-  if (mergeSettingsPopover_ == nullptr) {
-    auto popup = std::make_unique<MergeRoutingPopover>(state.merge->levelDb);
-    popup->onLevelChanged = [this](double levelDb) {
-      services_.chain.setMergeLevelDb(levelDb);
-    };
-    popup->onRemove = [this] {
-      // A keyboard-opened popover returns focus to its settings anchor when
-      // dismissed. Preserve the routing focus path from that anchor too.
-      const bool keyboard = routingFocused() ||
-                            mergePoint_.settings->hasKeyboardFocus(false);
-      const auto& current = services_.chain.state();
-      std::vector<std::string> ahead;
-      for (const auto side : {ChainSide::left, ChainSide::right}) {
-        const auto& items = current.lane(side);
-        const auto at = std::find_if(items.rbegin(), items.rend(),
-                                     [](const ChainItem& item) { return item.isTone(); });
-        if (at != items.rend()) ahead.push_back(at->blockId);
-      }
-      if (services_.chain.clearMerge() && keyboard)
-        focusRouting(mergePoint_, ahead);
-    };
-    mergeSettingsPopover_ = std::move(popup);
+  branchPoint_.dot->setVisible(interactive && branched);
+  mergePoint_.dot->setVisible(interactive && branched);
+  if (branched) {
+    branchPoint_.dot->setValue(state.branch->splitBalance);
+    mergePoint_.dot->setValue(state.branch->mergeBalance);
   }
-
-  if (auto* popup = dynamic_cast<MergeRoutingPopover*>(mergeSettingsPopover_.get()))
-    popup->setLevelDb(state.merge->levelDb);
-  mergeSettingsPopover_->open(*mergePoint_.settings, Popover::Align::right, 8, 0,
-                              Popover::Placement::below);
 }
 
 bool ChainView::routingFocused() const {
   return branchPoint_.dot->hasKeyboardFocus(false) ||
          mergePoint_.dot->hasKeyboardFocus(false) ||
-         branchPoint_.settings->hasKeyboardFocus(false) ||
-         mergePoint_.settings->hasKeyboardFocus(false) ||
          std::any_of(laneViews_.begin(), laneViews_.end(),
                      [](const auto& l) { return l->gapFocused(); });
 }
@@ -484,9 +375,11 @@ void ChainView::focusRouting(const Junction& point, const std::vector<std::strin
   if (point.dot->isShowing()) return point.dot->grabKeyboardFocus();
   for (const auto& id : ahead)
     if (!id.empty())
-      for (const auto side : {ChainSide::left, ChainSide::right})
+      for (const auto side : kChainSides)
         if (lane(side).focusGap(id)) return;
-  if (!lane(ChainSide::left).focusGap({}) && !lane(ChainSide::right).focusGap({})) a11y::focusFirst(*this);
+  for (const auto side : kChainSides)
+    if (lane(side).isShowing() && lane(side).focusGap({})) return;
+  a11y::focusFirst(*this);
 }
 
 void ChainView::focusTile(const std::string& blockId) {
@@ -551,63 +444,115 @@ void ChainView::layoutColumn() {
   const int tile = tileSize();
   const int gap = gallery::kTileGap;
   const int junction = gallery::kJunctionGap;
-  const bool twoRows = stereo();
-  const bool branched = live(ChainSide::head), merged = live(ChainSide::tail);
-  const int lanesHeight = twoRows ? tile * 2 + gallery::kLaneGap : tile;
+  const auto& state = services_.chain.state();
+  const bool branched = state.branch.has_value();
+  const bool merged = state.merge.has_value();
+  const bool twoSourceRows = stereo();
   const int height = scroller_->getHeight();
-  const int top = (height - lanesHeight) / 2;
-  const int bottom = top + lanesHeight - tile;
-  const int middle = (top + bottom) / 2;
 
-  auto& head = lane(ChainSide::head);
-  auto& left = lane(ChainSide::left);
-  auto& right = lane(ChainSide::right);
-  auto& tail = lane(ChainSide::tail);
-  column_->topRow = top + tile / 2.0f;
-  column_->bottomRow = bottom + tile / 2.0f;
-  const auto place = [&](Junction& point, int x, int sharedEdge, int leftEdge, int rightEdge) {
-    point.x = x;
-    point.sharedEdge = sharedEdge;
-    point.leftEdge = leftEdge;
-    point.rightEdge = rightEdge;
-    point.dot->setBounds(x - gap / 2, middle, gap, tile);
-    if (point.settings != nullptr)
-      point.settings->setBounds(x - 10, middle + tile / 2 - 34, 20, 20);
+  const ChainSide home = branched
+                             ? chainSideFromString(juce::String(state.branch->home))
+                             : ChainSide::Left;
+  const ChainSide other = home == ChainSide::Left ? ChainSide::Right : ChainSide::Left;
+  const bool threeRows = branched && twoSourceRows;
+  const bool twoRows = branched || twoSourceRows;
+  const int rowCount = threeRows ? 3 : (twoRows ? 2 : 1);
+  const int lanesHeight = tile * rowCount + gallery::kLaneGap * (rowCount - 1);
+  const int top = (height - lanesHeight) / 2;
+  const auto rowY = [&](int index) {
+    return static_cast<float>(top + index * (tile + gallery::kLaneGap) + tile / 2);
   };
 
-  // Each lane's rail runs on to the edge a branch or merge point meets.
-  head.setRailEnds(false, branched);
-  left.setRailEnds(branched, merged);
-  right.setRailEnds(branched, merged);
-  tail.setRailEnds(merged, false);
+  float homeY = rowY(0);
+  float parallelY = rowY(1);
+  float otherY = rowY(2);
+  if (branched && threeRows) {
+    // The chosen channel stays on the middle row. Parallel sits immediately
+    // above/below it; the untouched stereo channel occupies the outer row.
+    homeY = rowY(1);
+    parallelY = home == ChainSide::Left ? rowY(0) : rowY(2);
+    otherY = home == ChainSide::Left ? rowY(2) : rowY(0);
+  } else if (branched && !threeRows) {
+    homeY = rowY(0);
+    parallelY = rowY(1);
+  } else if (twoSourceRows) {
+    homeY = rowY(0);
+    otherY = rowY(1);
+  } else {
+    homeY = rowY(0);
+  }
+
+  auto& head = lane(ChainSide::Head);
+  auto& left = lane(ChainSide::Left);
+  auto& right = lane(ChainSide::Right);
+  auto& parallel = lane(ChainSide::Parallel);
+  auto& tail = lane(ChainSide::Tail);
+
+  const auto place = [&](Junction& point, int x, int sharedEdge, int mainEdge,
+                         int parallelEdge, float sharedY, float mainY, float parallelRowY) {
+    point.x = x;
+    point.sharedEdge = sharedEdge;
+    point.mainEdge = mainEdge;
+    point.parallelEdge = parallelEdge;
+    point.sharedY = sharedY;
+    point.mainY = mainY;
+    point.parallelY = parallelRowY;
+    point.dot->setBounds(x - 23, juce::roundToInt((mainY + parallelRowY) * 0.5f) - 13, 46, 26);
+  };
 
   int x = gallery::kEdgeFadeWidth;
   branchPoint_.x.reset();
-  if (branched) {
-    head.setTopLeftPosition(x, middle);
-    x += head.getWidth();
-    place(branchPoint_, x + junction / 2, x, x + junction, x + junction);
-    x += junction;
-  }
-  left.setTopLeftPosition(x, top);
-  right.setTopLeftPosition(x, bottom);
-  const int leftEnd = x + left.getWidth();
-  const int rightEnd = twoRows ? x + right.getWidth() : leftEnd;
-  x = std::max(leftEnd, rightEnd);
   mergePoint_.x.reset();
-  if (merged) {
-    place(mergePoint_, x + junction / 2, x + junction, leftEnd, rightEnd);
+
+  if (!branched) {
+    head.setRailEnds(false, false);
+    left.setRailEnds(false, false);
+    right.setRailEnds(false, false);
+    parallel.setRailEnds(false, false);
+    tail.setRailEnds(false, false);
+    left.setTopLeftPosition(x, stereo() ? top : top + (lanesHeight - tile) / 2);
+    right.setTopLeftPosition(x, top + tile + gallery::kLaneGap);
+    const int leftEnd = x + left.getWidth();
+    const int rightEnd = stereo() ? x + right.getWidth() : leftEnd;
+    x = std::max(leftEnd, rightEnd);
+  } else {
+    head.setRailEnds(false, true);
+    lane(home).setRailEnds(true, true);
+    parallel.setRailEnds(true, true);
+    lane(other).setRailEnds(false, false);
+    tail.setRailEnds(merged, false);
+
+    head.setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
+    x += head.getWidth();
+    place(branchPoint_, x + junction / 2, x, x + junction, x + junction,
+          homeY, homeY, parallelY);
     x += junction;
-    tail.setTopLeftPosition(x, middle);
-    x += tail.getWidth();
+
+    lane(home).setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
+    parallel.setTopLeftPosition(x, juce::roundToInt(parallelY - tile / 2.0f));
+    if (stereo())
+      lane(other).setTopLeftPosition(x, juce::roundToInt(otherY - tile / 2.0f));
+
+    const int homeEnd = x + lane(home).getWidth();
+    const int parallelEnd = x + parallel.getWidth();
+    const int joinStart = std::max(homeEnd, parallelEnd);
+    place(mergePoint_, joinStart + junction / 2, joinStart + junction,
+          homeEnd, parallelEnd, homeY, homeY, parallelY);
+    x = joinStart + junction;
+
+    if (merged) {
+      tail.setTopLeftPosition(x, juce::roundToInt(homeY - tile / 2.0f));
+      x += tail.getWidth();
+    }
+    if (stereo())
+      x = std::max(x, x - (merged ? tail.getWidth() : 0) +
+                           std::max(lane(other).getWidth(), 0));
   }
 
   column_->setSize(std::max(scroller_->getWidth(), x + gallery::kEdgeFadeWidth), height);
   column_->repaint();
 
-  // Restore the persisted offset once the scroller has its size (an offset
-  // past the end, the chain shrank, clamps on assignment).
-  if (restorePending_ && scroller_->getWidth() > 0 && !lanes_.of(ChainSide::left).empty()) {
+  if (restorePending_ && scroller_->getWidth() > 0 && !lanes_.of(ChainSide::Left).empty()) {
     restorePending_ = false;
     const int saved = services_.prefs.session[UiPrefs::kChainScroll].getIntValue();
     if (saved > 0) scroller_->setViewPosition(saved, 0);

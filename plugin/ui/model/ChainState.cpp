@@ -257,7 +257,8 @@ bool ChainState::live(ChainSide side) const {
     case ChainSide::tail: return merge.has_value();
     case ChainSide::right: return chainRight.has_value() || (branch && branch->home == "right");
     case ChainSide::parallel: return branch.has_value();
-    case ChainSide::left: break;
+    case ChainSide::left:
+      return !(branch && !stereoEnabled && branch->home == "right");
   }
   return true;
 }
