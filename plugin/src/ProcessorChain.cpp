@@ -1768,6 +1768,9 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   merge.home = *home;
   merge.mergeFromParallel = false;
 
+  // Make the newly created route the selected one for route-specific
+  // operations such as Auto Align when both stereo branches are active.
+  pendingAddSide = *home;
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   if (*home == ChainSide::Right)
