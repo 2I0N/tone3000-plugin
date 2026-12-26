@@ -74,6 +74,26 @@ TEST(ChainParallelTest, BothStereoParallelRoutesProcessAndRecombineIndependently
       << "Left Main/Parallel failed to recombine to the reference channel";
   EXPECT_LT(maxRightDiff, 3.0e-4f)
       << "Right Main/Parallel failed to recombine to the reference channel";
+
+  // A local merge must not disable the global Left/Right image stage. The
+  // post-merge Right polarity control should still invert only the Right
+  // stereo output, while Left remains unchanged.
+  const auto [referenceLeftAgain, referenceRightAgain] =
+      processStereoLR(baseline, inputLeft, inputRight);
+  parallel.parameters.getParameter("chainInvertRight")->setValueNotifyingHost(1.0f);
+  const auto [invertedLeft, invertedRight] =
+      processStereoLR(parallel, inputLeft, inputRight);
+  float maxImageLeftDiff = 0.0f, maxImageRightDiff = 0.0f;
+  for (size_t i = kSettleSamples; i < inputLeft.size(); ++i) {
+    maxImageLeftDiff = std::max(maxImageLeftDiff,
+                                std::abs(invertedLeft[i] - referenceLeftAgain[i]));
+    maxImageRightDiff = std::max(maxImageRightDiff,
+                                 std::abs(invertedRight[i] + referenceRightAgain[i]));
+  }
+  EXPECT_LT(maxImageLeftDiff, 3.0e-4f)
+      << "Left output changed when only Right polarity was inverted";
+  EXPECT_LT(maxImageRightDiff, 3.0e-4f)
+      << "Right polarity control was bypassed by channel-local merges";
 }
 
 TEST(ChainParallelTest, CanSplitAMonoChainAndClearWithoutDroppingEffects) {
