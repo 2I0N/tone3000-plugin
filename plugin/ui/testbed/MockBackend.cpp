@@ -151,7 +151,8 @@ void MockBackend::bumpChain() {
 
 namespace {
 // The lanes of a chain payload.
-constexpr const char* kLaneKeys[] = {"chainHead", "chain", "chainRight", "chainTail"};
+constexpr const char* kLaneKeys[] = {"chainHead", "chain", "chainRight", "chainTail", "chainParallel",
+                                      "chainHeadRight", "chainTailRight", "chainParallelRight"};
 }  // namespace
 
 void MockBackend::notifyMidiMapChanged() {
@@ -248,7 +249,13 @@ bool MockBackend::setBlockIrStereo(const std::string& blockId, bool stereo) {
 
 namespace {
 const char* laneKey(const juce::String& side) {
-  return side == "head" ? "chainHead" : side == "tail" ? "chainTail" : side == "right" ? "chainRight" : "chain";
+  if (side == "head") return "chainHead";
+  if (side == "tail") return "chainTail";
+  if (side == "parallel") return "chainParallel";
+  if (side == "headRight") return "chainHeadRight";
+  if (side == "tailRight") return "chainTailRight";
+  if (side == "parallelRight") return "chainParallelRight";
+  return side == "right" ? "chainRight" : "chain";
 }
 bool isInsert(const juce::var& item) { return item["kind"].toString() != "tone"; }
 juce::var makeInsert() {
@@ -503,49 +510,95 @@ juce::var MockBackend::getMeterLevels() {
 bool MockBackend::setChainBranch(const juce::String& side, const std::string& after) {
   return setRouting("branch", side, after);
 }
-bool MockBackend::clearChainBranch() { return clearRouting("branch"); }
+bool MockBackend::clearChainBranch(const juce::String& side) {
+  return clearRouting("branch", side);
+}
 bool MockBackend::setChainMerge(const juce::String& side, const std::string& after) {
   return setRouting("merge", side, after);
 }
-bool MockBackend::clearChainMerge() { return clearRouting("merge"); }
-
-bool MockBackend::setRouting(const juce::String& routing, const juce::String& side, const std::string& after) {
-  auto* state = chain_.getDynamicObject();
-  if (state == nullptr || !chain_.getProperty("stereoEnabled", false) || (side != "left" && side != "right")) return false;
-  auto* lane = chain_[laneKey(side)].getArray();
-  const int index = laneIndexOf(chain_, side, juce::String(after));
-  if (lane == nullptr || index < 0 || chain_[juce::Identifier(routing)].isObject()) return false;
-
-  const bool branch = routing == "branch";
-  const int from = branch ? 0 : index + 1, to = branch ? index + 1 : lane->size();
-  juce::Array<juce::var> shared;
-  for (int i = from; i < to; ++i) shared.add((*lane)[i]);
-  lane->removeRange(from, to - from);
-  state->setProperty(branch ? "chainHead" : "chainTail", shared);
-  state->setProperty(juce::Identifier(routing + "Side"), side);
-  state->setProperty(juce::Identifier(routing), branch ? obj({}) : obj({{"mono", false}}));
-  // A branched rig has a mono source: one channel feeds the head.
-  if (const auto mode = chain_["inputMode"].toString(); branch && (mode == "stereo" || mode == "dual"))
-    state->setProperty("inputMode", "left");
-  if (!branch)  // a merged chain ends on its last block
-    for (const char* key : {"chain", "chainRight"})
-      if (auto* chain = chain_[key].getArray())
-        while (chain->size() > 1 && isInsert(chain->getLast())) chain->removeLast();
-  shapeLanes(chain_);
-  bumpChain();
-  return true;
+bool MockBackend::clearChainMerge(const juce::String& side) {
+  return clearRouting("merge", side);
 }
 
-bool MockBackend::clearRouting(const juce::String& routing) {
+bool MockBackend::setRouting(const juce::String& routing, const juce::String& side,
+                               const std::string& after) {
   auto* state = chain_.getDynamicObject();
-  if (state == nullptr || !chain_.getProperty("stereoEnabled", false) || !chain_[juce::Identifier(routing)].isObject())
+  if (state == nullptr || (side != "left" && side != "right") ||
+      (side == "right" && !static_cast<bool>(chain_["stereoEnabled"])))
     return false;
-  state->removeProperty(juce::Identifier(routing));
-  if (chain_["activeSide"].toString() == (routing == "branch" ? "head" : "tail"))
-    state->setProperty("activeSide", chain_.getProperty(juce::Identifier(routing + "Side"), "left"));
+
+  const bool right = side == "right";
+  const juce::String routeName = routing + (right ? "Right" : "");
+  const char* sourceKey = laneKey(side);
+  auto* source = chain_[sourceKey].getArray();
+  const int index = laneIndexOf(chain_, side, juce::String(after));
+  if (source == nullptr || index < 0 || chain_[juce::Identifier(routeName)].isObject())
+    return false;
+
+  const char* headKey = right ? "chainHeadRight" : "chainHead";
+  const char* parallelKey = right ? "chainParallelRight" : "chainParallel";
+  const char* tailKey = right ? "chainTailRight" : "chainTail";
+  const bool branch = routing == "branch";
+  juce::Array<juce::var> moved;
+  if (branch) {
+    for (int i = 0; i <= index; ++i) moved.add((*source)[i]);
+    source->removeRange(0, index + 1);
+    state->setProperty(headKey, moved);
+    state->setProperty(parallelKey, juce::Array<juce::var>{makeInsert()});
+    state->setProperty(routeName, obj({{"home", side}}));
+  } else {
+    const bool fromParallel = sourceKey == (right ? std::string("chainParallelRight") : std::string("chainParallel"));
+    for (int i = index + 1; i < source->size(); ++i) moved.add((*source)[i]);
+    source->removeRange(index + 1, source->size() - index - 1);
+    state->setProperty(tailKey, moved);
+    state->setProperty(routeName, obj({{"fromParallel", fromParallel}}));
+  }
   shapeLanes(chain_);
   bumpChain();
   return true;
 }
 
+bool MockBackend::clearRouting(const juce::String& routing, const juce::String& side) {
+  auto* state = chain_.getDynamicObject();
+  if (state == nullptr || (side != "left" && side != "right"))
+    return false;
+
+  const bool right = side == "right";
+  const juce::String routeName = routing + (right ? "Right" : "");
+  if (!chain_[juce::Identifier(routeName)].isObject())
+    return false;
+
+  const char* mainKey = right ? "chainRight" : "chain";
+  const char* headKey = right ? "chainHeadRight" : "chainHead";
+  const char* parallelKey = right ? "chainParallelRight" : "chainParallel";
+  const char* tailKey = right ? "chainTailRight" : "chainTail";
+  auto* main = chain_[mainKey].getArray();
+  auto* head = chain_[headKey].getArray();
+  auto* parallel = chain_[parallelKey].getArray();
+  auto* tail = chain_[tailKey].getArray();
+
+  if (routing == "branch") {
+    const juce::String mergeName = right ? "mergeRight" : "merge";
+    if (chain_[juce::Identifier(mergeName)].isObject())
+      return false;
+    if (main == nullptr || head == nullptr || parallel == nullptr)
+      return false;
+    for (int i = head->size(); --i >= 0;) main->insert(0, (*head)[i]);
+    main->addArray(*parallel);
+    head->clear();
+    parallel->clear();
+  } else if (routing == "merge") {
+    const bool fromParallel = static_cast<bool>(
+        chain_[juce::Identifier(routeName)].getProperty("fromParallel", false));
+    auto* destination = chain_[fromParallel ? parallelKey : mainKey].getArray();
+    if (destination == nullptr || tail == nullptr) return false;
+    destination->addArray(*tail);
+    tail->clear();
+  }
+
+  state->removeProperty(juce::Identifier(routeName));
+  shapeLanes(chain_);
+  bumpChain();
+  return true;
+}
 }  // namespace t3k::ui::testbed
