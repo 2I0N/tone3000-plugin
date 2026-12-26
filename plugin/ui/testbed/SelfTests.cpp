@@ -2560,6 +2560,59 @@ struct RoutingTests : juce::UnitTest {
                       chain.state().lane(ChainSide::right).front().tone.title) == nullptr);
     }
 
+
+    beginTest("Left and Right can each own an independent parallel route");
+    {
+      LiveScenario live(*this, "main-stereo");
+      expect(live.ok);
+      if (!live.ok) return;
+      const auto& chain = live.root().services().chain;
+      const auto rightItems = chain.state().lane(ChainSide::right);
+      expect(!rightItems.empty(), "the stereo fixture has a Right path");
+      if (rightItems.empty()) return;
+      const juce::String rightFirstTitle = rightItems.front().tone.title;
+
+      // Split Left first, then split Right without disturbing the first graph.
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
+        return;
+      expect(LiveScenario::until([&] { return chain.state().branch.has_value(); }));
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::right, rightFirstTitle), "Branch here"))
+        return;
+
+      auto* headLeft = laneOf(live.root(), ChainSide::head);
+      auto* parallelLeft = laneOf(live.root(), ChainSide::parallel);
+      auto* headRight = laneOf(live.root(), ChainSide::headRight);
+      auto* parallelRight = laneOf(live.root(), ChainSide::parallelRight);
+      expect(LiveScenario::until([&] {
+        return chain.state().branch.has_value() && chain.state().branchRight.has_value() &&
+               headLeft != nullptr && headLeft->isVisible() &&
+               parallelLeft != nullptr && parallelLeft->isVisible() &&
+               headRight != nullptr && headRight->isVisible() &&
+               parallelRight != nullptr && parallelRight->isVisible();
+      }), "both channels expose independent Head and Parallel lanes");
+
+      chain.setBranchBalance(0.30, ChainSide::left);
+      chain.setBranchBalance(0.70, ChainSide::right);
+      chain.setMergeBalance(0.25, ChainSide::left);
+      chain.setMergeBalance(0.75, ChainSide::right);
+      expect(LiveScenario::until([&] {
+        const auto& currentState = chain.state();
+        return currentState.branch && currentState.branchRight &&
+               std::abs(currentState.branch->splitBalance - 0.30f) < 0.001f &&
+               std::abs(currentState.branchRight->splitBalance - 0.70f) < 0.001f &&
+               std::abs(currentState.branch->mergeBalance - 0.25f) < 0.001f &&
+               std::abs(currentState.branchRight->mergeBalance - 0.75f) < 0.001f;
+      }), "each stereo route owns independent split and merge balances");
+
+      expectEquals(kinds(chain.state().lane(ChainSide::right)).joinIntoString(" "),
+                   juce::String("blk-r2 + + +"),
+                   "Right Main retains only its post-split suffix");
+      expectEquals(kinds(chain.state().lane(ChainSide::parallelRight)).joinIntoString(" "),
+                   juce::String("+ + + + +"),
+                   "Right Parallel is independent of Left Parallel");
+      expect(!monoChipShown(live.root()), "channel-local merges never collapse the stereo bus");
+    }
+
     beginTest("the Parallel path can be merged and its suffix returns to that path");
     {
       LiveScenario live(*this, "main-stereo");
