@@ -1625,7 +1625,6 @@ juce::var TONE3000Processor::getMeterLevels() const {
 // STEREO MODE
 // ####################
 void TONE3000Processor::setStereoMode(bool enabled) {
-  // Mono ↔ stereo rewires the whole routing graph. Mute-splice like reorder.
   if (stereoEnabled.load() == enabled)
     return;
 
@@ -1641,18 +1640,12 @@ void TONE3000Processor::setStereoMode(bool enabled) {
 
   alignLaneLengths();
 
-  // Every lane that can run in the Right graph must be prepared together.
-  // Preparing only Right would leave effects parked in HeadRight,
-  // ParallelRight or TailRight with stale channel/layout state after a mode
-  // switch. A Right-origin route is also the active mono graph when it is
-  // the only split, so it needs preparation in that case too.
-  if (enabled || chainBranchRight.active) {
-    prepareChain(lane(ChainSide::HeadRight));
-    prepareChain(lane(ChainSide::Right));
-    prepareChain(lane(ChainSide::ParallelRight));
-    if (chainMergeRight.active)
-      prepareChain(lane(ChainSide::TailRight));
-  }
+  // A mode switch changes the channel shape seen by every route lane.
+  // Re-prepare Left in either direction, and Right whenever it will be
+  // audible in stereo or retained as the selected mono route.
+  prepareRoute(ChainSide::Left);
+  if (enabled || chainBranchRight.active)
+    prepareRoute(ChainSide::Right);
 
   refreshVst3LatencyCompensation();
   triggerAsyncUpdate();

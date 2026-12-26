@@ -1022,6 +1022,7 @@ private:
   // Prepare every engine in a chain for the current chain rate (see
   // chainSampleRate) and chain-domain block size. Holds no lock.
   void prepareChain(std::vector<std::unique_ptr<ChainBlock>>& blocks);
+  void prepareRoute(ChainSide home);
 
   // (Re)design one block's rate-dependent linear stages (EQ biquads, spectrum
   // analyzer) for the current chain rate. prepareChain covers the blocks that

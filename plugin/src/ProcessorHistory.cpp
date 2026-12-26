@@ -351,17 +351,12 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
 
   const bool snapRightMonoRoute =
       !snapStereo && chainBranchRight.active && !chainBranch.active;
-  const bool prepareRightGraph = snapStereo || snapRightMonoRoute;
-  if (prepareRightGraph && !wasStereo && !preserveCachedVst3State) {
-    if (chainBranchRight.active) {
-      prepareChain(lane(ChainSide::HeadRight));
-      prepareChain(lane(ChainSide::Right));
-      prepareChain(lane(ChainSide::ParallelRight));
-      if (chainMergeRight.active)
-        prepareChain(lane(ChainSide::TailRight));
-    } else {
-      prepareChain(lane(ChainSide::Right));
-    }
+  if (!preserveCachedVst3State) {
+    // A restore may change which side is mono, stereo, or parallel. Prepare
+    // the whole active graph, not just the ordinary Right Main lane.
+    prepareRoute(ChainSide::Left);
+    if (snapStereo || snapRightMonoRoute)
+      prepareRoute(ChainSide::Right);
   }
 
   requeueNamEnginesForVoiceCount();

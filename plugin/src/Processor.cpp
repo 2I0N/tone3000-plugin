@@ -666,6 +666,18 @@ double TONE3000Processor::getTailLengthSeconds() const {
 // sizes up to chainDomainBlockSize(). Host-rate changes only ever re-prepare
 // because the domain block size depends on the host block size; oversampling
 // changes re-prepare because the rate itself moves.
+void TONE3000Processor::prepareRoute(ChainSide home) {
+  if (branchFor(home).active) {
+    prepareChain(lane(routeHeadSide(home)));
+    prepareChain(lane(home));
+    prepareChain(lane(routeParallelSide(home)));
+    if (mergeFor(home).active)
+      prepareChain(lane(routeTailSide(home)));
+  } else {
+    prepareChain(lane(home));
+  }
+}
+
 void TONE3000Processor::prepareChain(std::vector<std::unique_ptr<ChainBlock>>& blocks) {
   const int domainBlockSize = chainDomainBlockSize();
   const double chainRate = chainSampleRate();
