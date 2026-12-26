@@ -1625,41 +1625,38 @@ juce::var TONE3000Processor::getMeterLevels() const {
 // STEREO MODE
 // ####################
 void TONE3000Processor::setStereoMode(bool enabled) {
-  // Mono ↔ stereo rewires the whole routing (one chain on both channels ↔
-  // two independent lanes) with no single block to fade, so mute-splice like
-  // reorder. Cheap early-out first: no fade when nothing changes.
+  // Mono ↔ stereo rewires the whole routing graph. Mute-splice like reorder.
   if (stereoEnabled.load() == enabled)
     return;
 
   ChainEditFade editFade(*this);
   juce::ScopedLock lock(chainMutex);
-
   if (stereoEnabled.load() == enabled)
     return;
 
   pushChainHistory();
-
-  auto& right = lane(ChainSide::Right);
   stereoEnabled.store(enabled);
-
   if (!enabled)
     pendingAddSide = ChainSide::Left;
 
-  // The selected route remains intact across the mode change. In mono mode
-  // its source is rendered on the mono channel; in stereo mode it returns to
-  // its selected Left/Right output. The independent channel only runs in
-  // stereo mode.
   alignLaneLengths();
 
-  // Make sure the right chain's engines are ready to run in the chain domain.
-  if (enabled)
-    prepareChain(right);
-  refreshVst3LatencyCompensation();
-  triggerAsyncUpdate();  // setLatencySamples must run off the audio thread
+  // Every lane that can run in the Right graph must be prepared together.
+  // Preparing only Right would leave effects parked in HeadRight,
+  // ParallelRight or TailRight with stale channel/layout state after a mode
+  // switch. A Right-origin route is also the active mono graph when it is
+  // the only split, so it needs preparation in that case too.
+  if (enabled || chainBranchRight.active) {
+    prepareChain(lane(ChainSide::HeadRight));
+    prepareChain(lane(ChainSide::Right));
+    prepareChain(lane(ChainSide::ParallelRight));
+    if (chainMergeRight.active)
+      prepareChain(lane(ChainSide::TailRight));
+  }
 
-  // Dual mono only applies to a mono chain, so with it selected the mode
-  // switch moves the NAM voice requirement (see wantedNamVoices): rebuild
-  // the engines and hold this fade until they land, like a preset load.
+  refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();
+
   if (requeueNamEnginesForVoiceCount())
     editFade.releaseWhenChainLoadsSettle();
 

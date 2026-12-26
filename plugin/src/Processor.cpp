@@ -2401,7 +2401,11 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
     rtParallelLanes = false;
     if (rtStereoChains && multiCore)
       rtParallelLanes =
-          laneHasWork(lane(ChainSide::Left)) && laneHasWork(lane(ChainSide::Right));
+          (laneHasWork(lane(ChainSide::Left)) || laneHasWork(lane(ChainSide::Head)) ||
+           laneHasWork(lane(ChainSide::Parallel)) || laneHasWork(lane(ChainSide::Tail))) &&
+          (laneHasWork(lane(ChainSide::Right)) || laneHasWork(lane(ChainSide::HeadRight)) ||
+           laneHasWork(lane(ChainSide::ParallelRight)) ||
+           laneHasWork(lane(ChainSide::TailRight)));
 
     // Hosts occasionally exceed the block size they promised in prepareToPlay.
     // Feed the chain stage in prepared-size slices so the boundary's internal

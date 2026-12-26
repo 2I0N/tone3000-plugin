@@ -280,14 +280,12 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
   // single insert get padded there.
 }
 
-TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
-    const juce::ValueTree& stored, bool preserveCachedVst3State) {
+TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::ValueTree& stored,
+                                                bool preserveCachedVst3State) {
   Lane retired;
   if (!stored.isValid())
     return retired;
   const juce::ValueTree snapshot = chain_snapshot::migrated(stored);
-  // The restored chain is the whole truth: an audition ends here, its block
-  // reconciled like any other the snapshot does not hold.
   audition.reset();
 
   const auto homeOf = [&](const char* property) {
@@ -323,13 +321,8 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   chainMergeRight.home = ChainSide::Right;
   chainMergeRight.mergeFromParallel = static_cast<bool>(
       snapshot.getProperty("mergeRightFromParallel", false));
-  // Before any block loads: the placement sets the voice count they build.
   spreadPre.store(static_cast<bool>(snapshot.getProperty("spreadPre", false)));
 
-  // Park the live blocks of every lane by id, so the ones the snapshot still
-  // holds move back in, whichever lane it has them in, with their engines
-  // and model caches intact. A lane whose routing is not set has no tree and
-  // comes back empty.
   BlockPool live;
   for (auto& l : lanes) {
     for (auto& b : l)
@@ -340,8 +333,6 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   for (const ChainSide side : kChainSides)
     reconcileChainFromTree(snapshot.getChildWithName(chainSideTreeName(side)), lane(side), live,
                            preserveCachedVst3State);
-  // Whatever is still parked was removed by this restore; the caller
-  // destroys those after releasing chainMutex (engine teardown is heavy).
   for (auto& [id, b] : live) {
     if (b && b->type == ChainBlockType::VST3 && b->vst3Instance != nullptr &&
         b->vst3Listener != nullptr) {
@@ -356,33 +347,27 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   const bool wasStereo = stereoEnabled.load();
   const bool snapStereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
   stereoEnabled.store(snapStereo);
-
-  // Every lane gets its shape for the restored routing, so the rig comes
-  // back exactly as it looked when the snapshot was taken.
   alignLaneLengths();
 
-  // Mirrors setStereoMode: the right chain's engines must be ready before the
-  // audio thread starts running them. (The other lanes are always live, so
-  // their blocks are prepared as they load, like the Left chain's.)
   const bool snapRightMonoRoute =
       !snapStereo && chainBranchRight.active && !chainBranch.active;
-  if ((snapStereo || snapRightMonoRoute) && !wasStereo && !preserveCachedVst3State)
-    prepareChain(lane(ChainSide::Right));
+  const bool prepareRightGraph = snapStereo || snapRightMonoRoute;
+  if (prepareRightGraph && !wasStereo && !preserveCachedVst3State) {
+    if (chainBranchRight.active) {
+      prepareChain(lane(ChainSide::HeadRight));
+      prepareChain(lane(ChainSide::Right));
+      prepareChain(lane(ChainSide::ParallelRight));
+      if (chainMergeRight.active)
+        prepareChain(lane(ChainSide::TailRight));
+    } else {
+      prepareChain(lane(ChainSide::Right));
+    }
+  }
 
-  // Engines kept by the reconciliation were built for the voice count in
-  // force when they loaded. A restore can move the requirement (a stereo
-  // snapshot landing while dual mono is selected, a different Spread
-  // placement, a DAW state carrying a different input mode than the
-  // instance had), so re-check it here; every
-  // restore path holds its fade until the queued loads settle.
   requeueNamEnginesForVoiceCount();
-
-  // Restores can add/remove/retire IR blocks wholesale (undo/redo, presets,
-  // project load), so resync the host-facing tail length.
   refreshIrTailLength();
   refreshVst3LatencyCompensation();
   triggerAsyncUpdate();
-
   bumpChainRevision();
   return retired;
 }
