@@ -275,10 +275,10 @@ bool ChainState::live(ChainSide side) const {
     case ChainSide::head: return branch.has_value();
     case ChainSide::tail: return merge.has_value();
     case ChainSide::parallel: return branch.has_value();
-    case ChainSide::headRight: return branchRight.has_value();
-    case ChainSide::tailRight: return mergeRight.has_value();
-    case ChainSide::parallelRight: return branchRight.has_value();
-    case ChainSide::right: return chainRight.has_value() || branchRight.has_value();
+    case ChainSide::headRight: return stereoEnabled && branchRight.has_value();
+    case ChainSide::tailRight: return stereoEnabled && mergeRight.has_value();
+    case ChainSide::parallelRight: return stereoEnabled && branchRight.has_value();
+    case ChainSide::right: return stereoEnabled && chainRight.has_value();
     case ChainSide::left: return true;
   }
   return false;

@@ -816,9 +816,7 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
   const bool down = key == juce::KeyPress::downKey;
   const int count = static_cast<int>(lanes_.of(*side).size());
   const auto& state = services_.chain.state();
-  const ChainSide home = state.branch
-                             ? chainSideFromString(juce::String(state.branch->home))
-                             : (originSide_ == ChainSide::parallel ? ChainSide::left : originSide_);
+  const ChainSide home = routeHomeOf(*side);
 
   const auto enter = [&](ChainSide to, bool atStart) {
     moveActiveTo(to, atStart ? 0 : static_cast<int>(lanes_.of(to).size()));
@@ -830,12 +828,11 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
     else moveActiveTo(*side, index + (left ? -1 : 1));
   } else if (up || down) {
     std::vector<ChainSide> rows;
-    if (state.branch) {
-      const ChainSide other = home == ChainSide::left ? ChainSide::right : ChainSide::left;
-      rows = {home, ChainSide::parallel};
-      if (state.stereoEnabled) rows.push_back(other);
-    } else if (state.stereoEnabled) {
-      rows = {ChainSide::left, ChainSide::right};
+    rows.push_back(ChainSide::left);
+    if (state.branch) rows.push_back(ChainSide::parallel);
+    if (state.stereoEnabled) {
+      rows.push_back(ChainSide::right);
+      if (state.branchRight) rows.push_back(ChainSide::parallelRight);
     }
     std::sort(rows.begin(), rows.end(), [&](ChainSide a, ChainSide b) {
       return lane(a).getY() < lane(b).getY();
@@ -844,9 +841,15 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
 
     const auto current = std::find(rows.begin(), rows.end(), *side);
     if (current == rows.end()) {
-      // A shared prefix/suffix enters the selected main path at the nearest end.
-      const ChainSide target = rows[up ? 0 : rows.size() - 1];
-      enter(target, *side == ChainSide::head || up);
+      const auto closest = std::min_element(rows.begin(), rows.end(), [&](ChainSide a, ChainSide b) {
+        const float y = static_cast<float>(lane(*side).getY() + lane(*side).tileSize() / 2);
+        const float ay = static_cast<float>(lane(a).getY() + lane(a).tileSize() / 2);
+        const float by = static_cast<float>(lane(b).getY() + lane(b).tileSize() / 2);
+        return std::abs(y - ay) < std::abs(y - by);
+      });
+      if (closest == rows.end()) return false;
+      const bool atStart = *side == routeHeadSide(home) || (*side != routeTailSide(home) && up);
+      enter(*closest, atStart);
     } else {
       const int row = static_cast<int>(current - rows.begin());
       const int nextRow = row + (up ? -1 : 1);
