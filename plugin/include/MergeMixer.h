@@ -58,6 +58,7 @@ struct MergeMixerParams {
   bool alignEnabled = false;
   float alignOffset = 0.5f;  // alignOffset, normalized bipolar; 0.5 = 0 ms
   bool stereoBus = false;    // false: mono law, pans inert
+  bool parallelPaths = false; // true: linear main/parallel crossfade (unity at centre)
 };
 
 class MergeMixer {
@@ -126,6 +127,14 @@ public:
 
 private:
   static ImageGains gainsFor(const MergeMixerParams& p) {
+    if (p.parallelPaths) {
+      const float parallel = juce::jlimit(0.0f, 1.0f, p.balance);
+      const float main = 1.0f - parallel;
+      // This is a linear crossfade, not the old stereo-bus mono fold.
+      // Identical main/parallel signals therefore sum to unity at every
+      // balance position, including either extreme.
+      return {main, main, parallel, parallel};
+    }
     return imageMatrixGains(p.stereoBus, !p.stereoBus, p.balance, p.panLeft, p.panRight,
                             p.soloLeft, p.soloRight, p.invertLeft, p.invertRight);
   }

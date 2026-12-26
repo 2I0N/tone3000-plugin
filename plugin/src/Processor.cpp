@@ -1715,7 +1715,8 @@ MergeMixerParams TONE3000Processor::mergeMixerParams(bool stereoBus) const {
             .invertRight = chainBranch.phaseInverted,
             .alignEnabled = chainBranch.phaseAligned,
             .alignOffset = alignNorm,
-            .stereoBus = false};
+            .stereoBus = false,
+            .parallelPaths = true};
   }
   return {.balance = cacheOutputBalance,
           .outputGainDb = chainMerge.levelDb,
@@ -1852,8 +1853,11 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
     // Split balance controls the level entering each path. At centre both
     // paths remain at unity; gain moves are smoothed over 20 ms.
     const float split = juce::jlimit(0.0f, 1.0f, chainBranch.splitBalance);
-    const float gainA = juce::Decibels::decibelsToGain((0.5f - split) * 24.0f);
-    const float gainB = juce::Decibels::decibelsToGain((split - 0.5f) * 24.0f);
+    // At centre both copies are unity. Towards either extreme, attenuate the
+    // opposite branch and compensate the active branch so a dry, identical
+    // pair remains unity after the default 50/50 merge.
+    const float gainA = 2.0f * (1.0f - split);
+    const float gainB = 2.0f * split;
     branchInputGainA.setTargetValue(gainA);
     branchInputGainB.setTargetValue(gainB);
     if (branchInputGainA.isSmoothing() || branchInputGainB.isSmoothing() ||

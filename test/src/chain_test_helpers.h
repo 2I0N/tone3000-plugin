@@ -180,7 +180,8 @@ inline bool waitForChainLoaded(TONE3000Processor& proc, int timeoutMs = 20000) {
   while (juce::Time::getMillisecondCounter() < deadline) {
     const juce::var state = proc.getChainState(-1);
     bool allLoaded = true;
-    for (const auto* lane : {state["chain"].getArray(), state["chainRight"].getArray()}) {
+    for (const char* key : {"chain", "chainRight", "chainHead", "chainParallel", "chainTail"}) {
+      const auto* lane = state[key].getArray();
       if (lane == nullptr)
         continue;
       for (const auto& item : *lane)
