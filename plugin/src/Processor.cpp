@@ -1779,6 +1779,8 @@ void TONE3000Processor::prepareChainDomainBuffers() {
   vst3CompDelayR.prepare(kMaxVst3CompDelaySamples);
   vst3CompDelayMonoL.prepare(kMaxVst3CompDelaySamples);
   vst3CompDelayMonoR.prepare(kMaxVst3CompDelaySamples);
+  vst3CompDelayOther.prepare(kMaxVst3CompDelaySamples);
+  vst3CompDelaySelected.prepare(kMaxVst3CompDelaySamples);
   refreshVst3LatencyCompensation();
 }
 
@@ -1881,6 +1883,7 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
       float* otherPointers[] = {outputs[1 - selected]};
       juce::AudioBuffer<float> otherBuffer(otherPointers, 1, numFrames);
       processLane(otherSide(home), otherBuffer);
+      vst3CompDelayOther.process(outputs[1 - selected], numFrames);
     }
 
     // Match VST3-reported latency between the two paths. In mono mode there
@@ -1929,6 +1932,8 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
         processLane(ChainSide::Tail, tailBuffer);
       }
     }
+    if (stereoPair)
+      vst3CompDelaySelected.process(outputs[selected], numFrames);
     return;
   }
 

@@ -1976,6 +1976,10 @@ private:
   // processes a stereo-capable effect path before/after the parallel split.
   LaneDelayLine vst3CompDelayMonoL;
   LaneDelayLine vst3CompDelayMonoR;
+  // The unselected stereo channel and the post-merge selected output can
+  // need a common delay so both output channels have equal total latency.
+  LaneDelayLine vst3CompDelayOther;
+  LaneDelayLine vst3CompDelaySelected;
 
   // Hosted VST3 manager (message thread).
   std::unique_ptr<t3k::vst3::HostManager> vst3Host_;

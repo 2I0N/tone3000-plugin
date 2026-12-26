@@ -2332,10 +2332,20 @@ void TONE3000Processor::refreshVst3LatencyCompensation() {
     const int untouchedLatency = stereoEnabled.load()
                                      ? laneLatencyBase(lane(otherSide(chainBranch.home)))
                                      : 0;
+    // Keep both output channels time-aligned. Delay whichever complete path
+    // is faster after the selected parallel pair has been summed.
+    vst3CompDelayOther.setDelay(stereoEnabled.load()
+                                    ? juce::jmax(0, pairLatency - untouchedLatency)
+                                    : 0);
+    vst3CompDelaySelected.setDelay(stereoEnabled.load()
+                                       ? juce::jmax(0, untouchedLatency - pairLatency)
+                                       : 0);
     totalBase = std::max(pairLatency, untouchedLatency);
   } else {
     vst3CompDelayMonoL.setDelay(0);
     vst3CompDelayMonoR.setDelay(0);
+    vst3CompDelayOther.setDelay(0);
+    vst3CompDelaySelected.setDelay(0);
     const int left = laneLatencyBase(lane(ChainSide::Left));
     const int right = stereoEnabled.load() ? laneLatencyBase(lane(ChainSide::Right)) : 0;
     if (left > right) {
