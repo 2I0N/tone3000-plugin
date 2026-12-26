@@ -15,6 +15,9 @@ juce::String toString(ChainSide side) {
     case ChainSide::right: return "right";
     case ChainSide::tail: return "tail";
     case ChainSide::parallel: return "parallel";
+    case ChainSide::headRight: return "headRight";
+    case ChainSide::tailRight: return "tailRight";
+    case ChainSide::parallelRight: return "parallelRight";
     case ChainSide::left: break;
   }
   return "left";
@@ -26,10 +29,13 @@ ChainSide chainSideFromString(const juce::String& s) {
 }
 juce::String laneName(ChainSide side, bool stereo) {
   switch (side) {
-    case ChainSide::head: return "Shared chain before the branch";
-    case ChainSide::tail: return "Shared chain after the merge";
+    case ChainSide::head: return "Left chain before split";
+    case ChainSide::tail: return "Left chain after merge";
     case ChainSide::right: return "Right chain";
-    case ChainSide::parallel: return "Parallel path";
+    case ChainSide::parallel: return "Left parallel path";
+    case ChainSide::headRight: return "Right chain before split";
+    case ChainSide::tailRight: return "Right chain after merge";
+    case ChainSide::parallelRight: return "Right parallel path";
     case ChainSide::left: break;
   }
   return stereo ? "Left chain" : "Chain";
@@ -217,7 +223,7 @@ ChainState ChainState::parse(const juce::var& v) {
     s.chainRight = list<ChainItem>(v, "chainRight", parseItem);
   if (v["branch"].isObject()) {
     s.branch = ChainBranch{};
-    s.branch->home = str(v["branch"], "home", "left").toStdString();
+    s.branch->home = "left";
     s.branch->splitBalance = static_cast<float>(num(v["branch"], "splitBalance", 0.5));
     s.branch->mergeBalance = static_cast<float>(num(v["branch"], "mergeBalance", 0.5));
     s.branch->phaseOffsetMs = static_cast<float>(num(v["branch"], "phaseOffsetMs", 0.0));
@@ -230,6 +236,22 @@ ChainState ChainState::parse(const juce::var& v) {
     s.merge = ChainMerge{};
     s.merge->fromParallel = boolean(v["merge"], "fromParallel", false);
     s.chainTail = list<ChainItem>(v, "chainTail", parseItem);
+  }
+  if (v["branchRight"].isObject()) {
+    s.branchRight = ChainBranch{};
+    s.branchRight->home = "right";
+    s.branchRight->splitBalance = static_cast<float>(num(v["branchRight"], "splitBalance", 0.5));
+    s.branchRight->mergeBalance = static_cast<float>(num(v["branchRight"], "mergeBalance", 0.5));
+    s.branchRight->phaseOffsetMs = static_cast<float>(num(v["branchRight"], "phaseOffsetMs", 0.0));
+    s.branchRight->phaseInverted = boolean(v["branchRight"], "phaseInverted", false);
+    s.branchRight->phaseAligned = boolean(v["branchRight"], "phaseAligned", false);
+    s.chainHeadRight = list<ChainItem>(v, "chainHeadRight", parseItem);
+    s.chainParallelRight = list<ChainItem>(v, "chainParallelRight", parseItem);
+  }
+  if (v["mergeRight"].isObject()) {
+    s.mergeRight = ChainMerge{};
+    s.mergeRight->fromParallel = boolean(v["mergeRight"], "fromParallel", false);
+    s.chainTailRight = list<ChainItem>(v, "chainTailRight", parseItem);
   }
   return s;
 }
@@ -252,12 +274,14 @@ bool ChainState::live(ChainSide side) const {
   switch (side) {
     case ChainSide::head: return branch.has_value();
     case ChainSide::tail: return merge.has_value();
-    case ChainSide::right: return chainRight.has_value() || (branch && branch->home == "right");
     case ChainSide::parallel: return branch.has_value();
-    case ChainSide::left:
-      return !(branch && !stereoEnabled && branch->home == "right");
+    case ChainSide::headRight: return branchRight.has_value();
+    case ChainSide::tailRight: return mergeRight.has_value();
+    case ChainSide::parallelRight: return branchRight.has_value();
+    case ChainSide::right: return chainRight.has_value() || branchRight.has_value();
+    case ChainSide::left: return true;
   }
-  return true;
+  return false;
 }
 
 bool ChainState::severalLanes() const {
@@ -279,11 +303,15 @@ std::vector<const ChainItem*> ChainState::toneBlocks() const {
 
 std::vector<const ChainItem*> ChainState::pathBlocks(ChainSide chain) const {
   std::vector<const ChainItem*> out;
-  if (branch && (chain == ChainSide::parallel || toString(chain).toStdString() == branch->home))
-    appendTones(out, lane(ChainSide::head));
+  const ChainSide home = routeHomeOf(chain);
+  const bool right = home == ChainSide::right;
+  const auto& branchState = right ? branchRight : branch;
+  const auto& mergeState = right ? mergeRight : merge;
+  if (branchState && (chain == home || chain == routeParallelSide(home)))
+    appendTones(out, lane(routeHeadSide(home)));
   appendTones(out, lane(chain));
-  if (merge && (chain == ChainSide::parallel || toString(chain).toStdString() == branch->home))
-    appendTones(out, lane(ChainSide::tail));
+  if (mergeState && (chain == home || chain == routeParallelSide(home)))
+    appendTones(out, lane(routeTailSide(home)));
   return out;
 }
 
@@ -294,6 +322,9 @@ const std::vector<ChainItem>& ChainState::lane(ChainSide side) const {
     case ChainSide::tail: return chainTail;
     case ChainSide::right: return chainRight ? *chainRight : none;
     case ChainSide::parallel: return chainParallel;
+    case ChainSide::headRight: return chainHeadRight;
+    case ChainSide::tailRight: return chainTailRight;
+    case ChainSide::parallelRight: return chainParallelRight;
     case ChainSide::left: break;
   }
   return chain;

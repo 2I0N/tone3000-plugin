@@ -13,12 +13,33 @@ namespace t3k::ui {
 
 // Shared prefix/suffix, source channels and the second path of a
 // channel-local parallel split.
-enum class ChainSide { head, left, right, tail, parallel };
-inline constexpr ChainSide kChainSides[] = {ChainSide::head, ChainSide::left, ChainSide::right,
-                                             ChainSide::tail, ChainSide::parallel};
+enum class ChainSide {
+  head, left, right, tail, parallel,
+  headRight, tailRight, parallelRight
+};
+inline constexpr ChainSide kChainSides[] = {
+    ChainSide::head, ChainSide::left, ChainSide::right, ChainSide::tail,
+    ChainSide::parallel, ChainSide::headRight, ChainSide::tailRight,
+    ChainSide::parallelRight};
 inline constexpr size_t kNumLanes = std::size(kChainSides);
 inline bool isChain(ChainSide side) {
-  return side == ChainSide::left || side == ChainSide::right || side == ChainSide::parallel;
+  return side == ChainSide::left || side == ChainSide::right ||
+         side == ChainSide::parallel || side == ChainSide::parallelRight;
+}
+inline ChainSide routeHeadSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::headRight : ChainSide::head;
+}
+inline ChainSide routeParallelSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::parallelRight : ChainSide::parallel;
+}
+inline ChainSide routeTailSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::tailRight : ChainSide::tail;
+}
+inline ChainSide routeHomeOf(ChainSide side) {
+  return side == ChainSide::right || side == ChainSide::headRight ||
+                 side == ChainSide::parallelRight || side == ChainSide::tailRight
+             ? ChainSide::right
+             : ChainSide::left;
 }
 juce::String toString(ChainSide side);
 ChainSide chainSideFromString(const juce::String& s);
@@ -224,8 +245,9 @@ struct ChainState {
   std::optional<std::vector<ChainItem>> chainRight;
   // Shared and parallel lanes; each is empty unless its routing is set.
   std::vector<ChainItem> chainHead, chainTail, chainParallel;
-  std::optional<ChainBranch> branch;
-  std::optional<ChainMerge> merge;
+  std::vector<ChainItem> chainHeadRight, chainTailRight, chainParallelRight;
+  std::optional<ChainBranch> branch, branchRight;
+  std::optional<ChainMerge> merge, mergeRight;
 
   // The `{ revision, unchanged: true }` short reply.
   static bool isUnchanged(const juce::var& response);
