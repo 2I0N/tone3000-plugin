@@ -40,9 +40,9 @@ public:
 
   // Rebuild from a lane snapshot (native's, or the optimistic mirror).
   void setItems(const std::vector<ChainItem>& items, int tileSize);
-  // The routings this lane's gaps offer: none on a shared lane, in mono
-  // mode, while a drag is in flight (gap hit targets would fight drops), or
-  // once the rig has that routing (there is one branch and one merge).
+  // The routings this lane's gaps offer. Source lanes can offer a split;
+  // the selected Main and Parallel lanes can offer the join. Gap hit targets
+  // are hidden while a drag is in flight or once the corresponding route exists.
   void setRouting(bool stereo, bool canBranch, bool canMerge);
   // Whether the rail runs on past the first slot to the lane's left edge
   // and past the last slot to its right edge: set where a branch or merge

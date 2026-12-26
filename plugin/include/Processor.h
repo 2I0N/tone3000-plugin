@@ -1269,17 +1269,16 @@ private:
   ChainSide pendingAddSide{ChainSide::Left};
   juce::CriticalSection chainMutex;
 
-  // Routing state (see the public setChainBranch / setChainMerge), guarded
-  // by chainMutex. A shared lane is live while `active`; `home` is the
-  // chain its blocks were taken from and return to when the routing is
-  // cleared. Invariant: not active ⇒ that shared lane is empty.
+  // Routing state (see setChainBranch / setChainMerge), guarded by
+  // chainMutex. Head and Parallel are active while a channel-local split
+  // exists; Tail is active only after an explicit join. `home` records the
+  // selected source channel and is the lane the split returns to.
   //
-  // processChainStage is one fixed sequence over the lanes, where every
-  // topology is the same sequence with empty segments:
-  //   head    lane(Head), then (stereo mode) copied to both chains
-  //   chains  lane(Left) ∥ lane(Right) in stereo mode, lane(Left) in mono
-  //   merge   (stereo mode) both chains mixed onto one bus (MergeMixer)
-  //   tail    lane(Tail) on the bus, like a mono chain
+  // processChainStage runs this signal order:
+  //   Head -> duplicate selected channel -> Main and Parallel
+  //   Main + Parallel -> sum on the selected channel
+  //   Tail -> optional post-sum processing
+  // The unselected stereo channel continues through its own lane, untouched.
   struct SharedLane {
     bool active{false};
     ChainSide home{ChainSide::Left};
@@ -1309,7 +1308,7 @@ private:
   int midChainLimit(ChainSide side) const {
     return namFollows(side) ? static_cast<int>(lane(side).size()) : lastNamIndex(lane(side));
   }
-  // The merge bus is mono: a loaded, enabled NAM sits in the tail.
+  // A loaded, enabled NAM in Tail follows the selected Main and Parallel paths.
   bool mergeTailHasNam() const { return laneHasNam(lane(ChainSide::Tail)); }
 
   // The merge point's DSP, at the chain rate. `mergeMixerSnapPending` makes

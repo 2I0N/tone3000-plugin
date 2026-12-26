@@ -1472,11 +1472,10 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   // chain until it is committed.
   if (!auditionBlockId.empty())
     state->setProperty("auditionBlockId", juce::String(auditionBlockId));
-  // Routing. `branch`: `chainHead` holds the blocks ahead of the branch
-  // point, which feed both chains. `merge`: `chainTail` holds the blocks
-  // after the merge point; `mono` says the chains are summed to one signal
-  // there (a NAM in the tail, or a mono rig) instead of placed on a stereo
-  // bus by the pans. Both are objects so they can grow fields.
+  // Routing. `branch` identifies the selected source channel and its
+  // split/merge balances plus route-specific phase correction. `chainHead`
+  // feeds Main and Parallel; an explicit `merge` moves the post-join suffix
+  // into `chainTail`. The unselected stereo channel is never part of this join.
   if (branched) {
     juce::DynamicObject::Ptr branch = new juce::DynamicObject();
     branch->setProperty("home", juce::String(branchHome));
@@ -1596,9 +1595,10 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   if (!enabled)
     pendingAddSide = chainBranch.active ? chainBranch.home : ChainSide::Left;
 
-  // The routing and the shared lanes stay as they are: mono mode plays the
-  // Left path through the same rig. The tail's baseline counts the chains
-  // the mode shows.
+  // The selected route remains intact across the mode change. In mono mode
+  // its source is rendered on the mono channel; in stereo mode it returns to
+  // its selected Left/Right output. The independent channel only runs in
+  // stereo mode.
   alignLaneLengths();
 
   // Make sure the right chain's engines are ready to run in the chain domain.
@@ -1621,19 +1621,16 @@ void TONE3000Processor::setStereoMode(bool enabled) {
 // CHAIN ROUTING
 // ####################
 
-// Give every lane its shape for the routing. On screen the rig is rows of
-// slots in three sections: the head, the chains side by side, the tail.
+// Shape the channel-local graph. The selected Main and Parallel lanes are
+// independent paths after Head and may join into Tail. The other stereo lane
+// remains a separate source path.
 //
-//  - A shared lane without its routing (a stale restore) would be
-//    unreachable: its blocks go back to their home chain.
-//  - A row always ends in the baseline of free slots (normalizeLaneInserts),
-//    counted against the columns ahead of it. That is the tail on a merged
-//    rig, the chains otherwise.
-//  - The lanes ahead of the last one (the head; the chains of a merged rig)
-//    hold exactly what the user put in them, and at least one slot: an
-//    empty one is a dry path. Nothing is added to or trimmed from them, so
-//    a branch or merge point sits straight against their end blocks, and
-//    an empty slot dragged in stays where it was dropped.
+// - A lane without its routing is folded back into its source chain.
+// - Active path lanes keep the slots the user placed; an empty slot is a
+//   dry path. Trailing inserts are normalized against the preceding
+//   columns, with Tail carrying the shared post-join baseline when merged.
+// - Removing a split returns Head to the front and Parallel to the end of
+//   the selected source lane; removing a merge returns Tail to its origin.
 //
 // Pure bookkeeping: callers own history/revision/fade.
 void TONE3000Processor::alignLaneLengths() {

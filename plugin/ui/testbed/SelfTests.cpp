@@ -2463,15 +2463,11 @@ struct RoutingTests : juce::UnitTest {
       return t != nullptr && t->blockId() == blockId;
     }));
   }
-  // The pan rail's MONO chip: the chains are summed at the merge.
+  // The legacy merged-bus MONO chip; channel-local Main/Parallel routing
+  // must not display it because it never joins Left and Right.
   static bool monoChipShown(PluginRoot& root) {
     auto* chip = drive::byHelpPrefix(root, "Merged:");
     return chip != nullptr && chip->isShowing();
-  }
-  static Clickable* settingsButton(PluginRoot& root, const juce::String& title) {
-    return dynamic_cast<Clickable*>(drive::find(root, [&](juce::Component& c) {
-      return c.getTitle() == title && c.isShowing();
-    }));
   }
   static GalleryLane* laneOf(PluginRoot& root, ChainSide side) {
     return dynamic_cast<GalleryLane*>(drive::find(root, [&](juce::Component& c) {

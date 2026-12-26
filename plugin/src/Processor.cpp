@@ -1743,15 +1743,19 @@ int TONE3000Processor::lastNamIndex(const Lane& l) {
 bool TONE3000Processor::namFollows(ChainSide side) const {
   switch (side) {
     case ChainSide::Head:
-      // Head feeds the two parallel paths only. The untouched stereo
-      // channel is independent and must not affect its NAM level hand-off.
+      // Head feeds Main and Parallel, so a NAM in either route or after their
+      // join follows the Head. The independent stereo channel is not part
+      // of this path.
       return laneHasNam(lane(chainBranch.home)) ||
              laneHasNam(lane(ChainSide::Parallel)) ||
-             mergeTailHasNam();
+             (chainMerge.active && mergeTailHasNam());
     case ChainSide::Left:
     case ChainSide::Right:
+      // Only the selected source channel reaches the parallel join and Tail.
+      return chainBranch.active && chainMerge.active &&
+             side == chainBranch.home && mergeTailHasNam();
     case ChainSide::Parallel:
-      return mergeTailHasNam();
+      return chainBranch.active && chainMerge.active && mergeTailHasNam();
     case ChainSide::Tail:
       break;
   }
