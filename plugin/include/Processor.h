@@ -1349,7 +1349,7 @@ private:
   juce::LinearSmoothedValue<float> branchInputGainB{1.0f};
   juce::LinearSmoothedValue<float> branchInputGainARight{1.0f};
   juce::LinearSmoothedValue<float> branchInputGainBRight{1.0f};
-  void processParallelRoute(ChainSide home, float* selected, int channels, int numFrames);
+  void processParallelRoute(ChainSide home, juce::AudioBuffer<float>& selected, int numFrames);
   // Size everything that lives in the chain domain for its current rate and
   // block size. Caller holds chainMutex.
   void prepareChainDomainBuffers();
