@@ -484,7 +484,9 @@ void ChainView::layoutColumn() {
   const bool rightBranched = showRight && state.branchRight.has_value();
   const bool leftMerged = state.merge.has_value();
   const bool rightMerged = showRight && state.mergeRight.has_value();
-  const int leftRows = leftBranched ? 2 : 1;
+  // A Right-origin mono rig hides the dormant Left channel and starts the
+  // active Right route at the first visible row.
+  const int leftRows = rightMonoRoute ? 0 : (leftBranched ? 2 : 1);
   const int rightRows = showRight ? (rightBranched ? 2 : 1) : 0;
   const int rowCount = leftRows + rightRows;
   const int height = scroller_->getHeight();
@@ -701,8 +703,8 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
                               !state.branch && state.branchRight.has_value();
   const bool showRight = stereo() || rightMonoRoute;
-  ChainSide home = ChainSide::left;
-  if (showRight) {
+  ChainSide home = rightMonoRoute ? ChainSide::right : ChainSide::left;
+  if (showRight && !rightMonoRoute) {
     const auto& bottomLeftLane = lane(state.branch ? ChainSide::parallel : ChainSide::left);
     const int seam = bottomLeftLane.getBottom() + gallery::kLaneGap / 2;
     if (centre.y > seam)
@@ -835,10 +837,12 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
     else moveActiveTo(*side, index + (left ? -1 : 1));
   } else if (up || down) {
     std::vector<ChainSide> rows;
-    rows.push_back(ChainSide::left);
-    if (state.branch) rows.push_back(ChainSide::parallel);
     const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
                                 !state.branch && state.branchRight.has_value();
+    if (!rightMonoRoute) {
+      rows.push_back(ChainSide::left);
+      if (state.branch) rows.push_back(ChainSide::parallel);
+    }
     if (state.stereoEnabled || rightMonoRoute) {
       rows.push_back(ChainSide::right);
       if (state.branchRight) rows.push_back(ChainSide::parallelRight);
