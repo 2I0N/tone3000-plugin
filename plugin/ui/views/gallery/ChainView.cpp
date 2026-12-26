@@ -366,11 +366,14 @@ std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) co
 void ChainView::applyRouting(bool interactive) {
   const auto& state = services_.chain.state();
   for (const auto home : {ChainSide::left, ChainSide::right}) {
-    const bool available = home == ChainSide::left || stereo();
+    const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
+                                !state.branch && state.branchRight.has_value();
+    const bool available = home == ChainSide::left || stereo() || rightMonoRoute;
+    const bool canCreateBranch = home == ChainSide::left || stereo();
     const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
     const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
     for (const auto side : {home, routeParallelSide(home)}) {
-      const bool canBranch = interactive && available && side == home && !branch;
+      const bool canBranch = interactive && available && canCreateBranch && side == home && !branch;
       const bool canMerge = interactive && available && branch.has_value() && !merge &&
                             (side == home || side == routeParallelSide(home));
       lane(side).setRouting(stereo(), canBranch, canMerge);
@@ -474,7 +477,9 @@ void ChainView::layoutColumn() {
   const int tileSizePx = tileSize();
   const int junction = gallery::kJunctionGap;
   const auto& state = services_.chain.state();
-  const bool showRight = stereo() || state.branchRight.has_value() || state.mergeRight.has_value();
+  const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
+                              !state.branch && state.branchRight.has_value();
+  const bool showRight = stereo() || rightMonoRoute;
   const bool leftBranched = state.branch.has_value();
   const bool rightBranched = showRight && state.branchRight.has_value();
   const bool leftMerged = state.merge.has_value();
@@ -693,7 +698,9 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const auto centre = column_->getLocalPoint(&overlay, ghost_->getBounds().getCentre());
   const int tileSizePx = tileSize();
   const auto& state = services_.chain.state();
-  const bool showRight = stereo() || state.branchRight.has_value() || state.mergeRight.has_value();
+  const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
+                              !state.branch && state.branchRight.has_value();
+  const bool showRight = stereo() || rightMonoRoute;
   ChainSide home = ChainSide::left;
   if (showRight) {
     const auto& bottomLeftLane = lane(state.branch ? ChainSide::parallel : ChainSide::left);
@@ -830,7 +837,9 @@ bool ChainView::tileKey(GalleryTile& tile, const juce::KeyPress& key) {
     std::vector<ChainSide> rows;
     rows.push_back(ChainSide::left);
     if (state.branch) rows.push_back(ChainSide::parallel);
-    if (state.stereoEnabled) {
+    const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
+                                !state.branch && state.branchRight.has_value();
+    if (state.stereoEnabled || rightMonoRoute) {
       rows.push_back(ChainSide::right);
       if (state.branchRight) rows.push_back(ChainSide::parallelRight);
     }

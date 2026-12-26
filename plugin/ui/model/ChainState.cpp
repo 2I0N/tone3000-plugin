@@ -271,15 +271,17 @@ std::optional<ChainSide> ChainState::sideOf(const std::string& blockId) const {
 }
 
 bool ChainState::live(ChainSide side) const {
+  const bool rightMonoRoute = !stereoEnabled && activeSide == ChainSide::right &&
+                              !branch.has_value() && branchRight.has_value();
   switch (side) {
     case ChainSide::head: return branch.has_value();
     case ChainSide::tail: return merge.has_value();
     case ChainSide::parallel: return branch.has_value();
-    case ChainSide::headRight: return stereoEnabled && branchRight.has_value();
-    case ChainSide::tailRight: return stereoEnabled && mergeRight.has_value();
-    case ChainSide::parallelRight: return stereoEnabled && branchRight.has_value();
-    case ChainSide::right: return stereoEnabled && chainRight.has_value();
-    case ChainSide::left: return true;
+    case ChainSide::headRight: return (stereoEnabled || rightMonoRoute) && branchRight.has_value();
+    case ChainSide::tailRight: return (stereoEnabled || rightMonoRoute) && mergeRight.has_value();
+    case ChainSide::parallelRight: return (stereoEnabled || rightMonoRoute) && branchRight.has_value();
+    case ChainSide::right: return (stereoEnabled || rightMonoRoute) && chainRight.has_value();
+    case ChainSide::left: return !rightMonoRoute;
   }
   return false;
 }
