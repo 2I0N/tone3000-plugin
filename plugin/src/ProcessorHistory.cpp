@@ -364,7 +364,9 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   // Mirrors setStereoMode: the right chain's engines must be ready before the
   // audio thread starts running them. (The other lanes are always live, so
   // their blocks are prepared as they load, like the Left chain's.)
-  if (snapStereo && !wasStereo && !preserveCachedVst3State)
+  const bool snapRightMonoRoute =
+      !snapStereo && chainBranchRight.active && !chainBranch.active;
+  if ((snapStereo || snapRightMonoRoute) && !wasStereo && !preserveCachedVst3State)
     prepareChain(lane(ChainSide::Right));
 
   // Engines kept by the reconciliation were built for the voice count in
