@@ -27,7 +27,8 @@ public:
     Stopped,
     Recording,
     Playing,
-    Overdubbing
+    Overdubbing,
+    Paused
   };
 
   using BeatEvent = TransportBeatEvent;
@@ -123,7 +124,7 @@ public:
   bool needsTransport() const noexcept {
     const auto state = getState();
     return state == State::Recording || state == State::Playing ||
-           state == State::Overdubbing ||
+           state == State::Overdubbing || state == State::Paused ||
            pendingCommand_.load(std::memory_order_acquire) != kNoCommand;
   }
 
@@ -147,6 +148,10 @@ public:
 
   void requestStopImmediately() noexcept {
     pendingCommand_.store(kImmediateStopCommand, std::memory_order_release);
+  }
+
+  void requestPause() noexcept {
+    pendingCommand_.store(kPauseCommand, std::memory_order_release);
   }
 
   void requestStopAtPreviousBar() noexcept {
@@ -288,6 +293,7 @@ private:
   static constexpr int kEndOverdubCommand = 8;
   static constexpr int kEndOverdubAtPreviousBarCommand = 9;
   static constexpr int kClearCommand = 10;
+  static constexpr int kPauseCommand = 11;
 
   void resetAudioState() noexcept {
     audioState_ = State::Empty;
@@ -372,7 +378,8 @@ private:
 
       case kClearCommand:
         // Clear only an inactive loop; active recording and overdub are protected.
-        if (audioState_ == State::Stopped || audioState_ == State::Empty) {
+        if (audioState_ == State::Stopped || audioState_ == State::Paused ||
+            audioState_ == State::Empty) {
           loopLength_ = 0;
           writePosition_ = 0;
           playPosition_ = 0;
@@ -393,10 +400,20 @@ private:
 
       case kPlayCommand:
         if (loopLength_ > 0 &&
-            (audioState_ == State::Stopped || audioState_ == State::Empty)) {
-          playPosition_ = 0;
+            (audioState_ == State::Stopped || audioState_ == State::Empty ||
+             audioState_ == State::Paused)) {
+          // A stopped loop starts at its beginning. A paused loop resumes from
+          // the exact sample at which the pause command was applied.
+          if (audioState_ != State::Paused)
+            playPosition_ = 0;
+          reportedPlayPosition_.store(playPosition_, std::memory_order_release);
           publishState(State::Playing);
         }
+        break;
+
+      case kPauseCommand:
+        if (audioState_ == State::Playing)
+          publishState(State::Paused);
         break;
 
       case kStopCommand:
@@ -479,11 +496,13 @@ private:
 
     const int pending = pendingCommand_.load(std::memory_order_acquire);
     if (pending == kImmediateStopCommand || pending == kPreviousBarStopCommand ||
-        pending == kEndOverdubAtPreviousBarCommand || pending == kClearCommand) {
+        pending == kEndOverdubAtPreviousBarCommand || pending == kClearCommand ||
+        pending == kPauseCommand) {
       const int command =
           pendingCommand_.exchange(kNoCommand, std::memory_order_acq_rel);
       if (command == kImmediateStopCommand || command == kPreviousBarStopCommand ||
-          command == kEndOverdubAtPreviousBarCommand || command == kClearCommand)
+          command == kEndOverdubAtPreviousBarCommand || command == kClearCommand ||
+          command == kPauseCommand)
         applyCommand(command);
     }
 

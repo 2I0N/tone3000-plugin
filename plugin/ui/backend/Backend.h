@@ -69,9 +69,11 @@ public:
   virtual std::string pasteChainBlock(const juce::String& side, int index) = 0;
   virtual bool swapChains() = 0;
   virtual bool setChainBranch(const juce::String& side, const std::string& afterBlockId) = 0;
-  virtual bool clearChainBranch() = 0;
+  virtual bool clearChainBranch(const juce::String& side) = 0;
   virtual bool setChainMerge(const juce::String& side, const std::string& afterBlockId) = 0;
-  virtual bool clearChainMerge() = 0;
+  virtual bool clearChainMerge(const juce::String& side) = 0;
+  virtual bool setChainBranchBalance(float balance, const juce::String& side) { return false; }
+  virtual bool setChainMergeBalance(float balance, const juce::String& side) { return false; }
   virtual void setStereoMode(bool enabled) = 0;
   virtual void setInputMode(const juce::String& mode) = 0;
   // Spread before the chain (true) or after it (see Processor.h, setSpreadPre).
@@ -182,6 +184,9 @@ public:
   virtual void requestLooperPlay() {}
   virtual void requestLooperStop() {}
   virtual void requestLooperStopImmediately() { requestLooperStop(); }
+  virtual void requestLooperPause() {}
+  // App-wide Space shortcut: toggles looper playback when a loop is available.
+  virtual bool toggleLooperPlayback() { return false; }
   virtual void requestLooperStopAtPreviousBar() { requestLooperStop(); }
   virtual void requestLooperStopAtNearestBar() { requestLooperStop(); }
   virtual void resetLooperTransportBarPhase() {}

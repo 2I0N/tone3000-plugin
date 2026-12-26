@@ -475,6 +475,33 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
     modal->takeFocus();
     return true;
   }
+  // Space toggles looper playback from any screen. Preserve normal Space
+  // activation for focused buttons, text editors and open popovers.
+  const bool spaceShortcutAllowed =
+      key.isKeyCode(juce::KeyPress::spaceKey) &&
+      !key.getModifiers().isAnyModifierKeyDown() &&
+      root_.frontModal() == nullptr &&
+      !root_.hasOpenPopover() &&
+      (focused == nullptr ||
+       (!root_.keysBelongElsewhere(*focused) &&
+        dynamic_cast<juce::Button*>(focused) == nullptr));
+  if (spaceShortcutAllowed) {
+    if (spaceKeyDown_)
+      return true;
+    spaceKeyDown_ = true;
+
+    if (root_.looperShown() && root_.looper_ != nullptr &&
+        (focused == nullptr || root_.looper_->isParentOf(focused)) &&
+        root_.looper_->keyPressed(key))
+      return true;
+
+    if (root_.services_.backend.toggleLooperPlayback())
+      return true;
+
+    // No loop, or an incompatible recording state: leave the key unclaimed.
+    spaceKeyDown_ = false;
+  }
+
   // Shift+F10 (and the Applications key): the context menu or Advanced
   // panel of the focused control, or of the group it sits in.
   if (a11y::isContextMenuKey(key)) {
@@ -492,7 +519,8 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
     return true;
   // The recorder's transport keys remain available after a mouse-open:
   // Space = play/stop, R = record/stop, P = play/stop, O = overdub.
-  if (root_.looperShown() && root_.looper_ != nullptr &&
+  if (!key.isKeyCode(juce::KeyPress::spaceKey) &&
+      root_.looperShown() && root_.looper_ != nullptr &&
       (focused == nullptr || root_.looper_->isParentOf(focused)) &&
       (focused == nullptr || !root_.keysBelongElsewhere(*focused)) &&
       root_.looper_->keyPressed(key))
@@ -521,6 +549,13 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
 }
 
 bool PluginRoot::FocusPolicy::keyStateChanged(bool, juce::Component*) {
+  // KeyListener::keyStateChanged is not tied to a particular key. Check the
+  // physical state so unrelated key releases cannot rearm Space prematurely.
+  if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey)) {
+    spaceKeyDown_ = false;
+    if (root_.looperShown() && root_.looper_ != nullptr)
+      root_.looper_->keyStateChanged(false);
+  }
 #if JUCE_WINDOWS
   // JUCE reports VK_APPS through key-state callbacks rather than keyPressed.
   const bool down = juce::KeyPress::isKeyCurrentlyDown(a11y::kApplicationsKey);

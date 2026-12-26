@@ -36,6 +36,25 @@
 #include "LooperEngine.h"
 #include "Vst3Host.h"
 
+// VST3 instances run at the 48 kHz chain base rate, while the parallel
+// compensation rings run at the current oversampled chain rate. Keep this
+// conversion in one small, testable place so latency values and ring capacity
+// always use the same units.
+namespace vst3_latency_compensation {
+inline constexpr int kMaxBaseRateDelaySamples = 96000;  // 2 s at 48 kHz
+
+inline int toChainSamples(int baseRateSamples, int factor) noexcept {
+  const int safeLatency = juce::jlimit(0, kMaxBaseRateDelaySamples, baseRateSamples);
+  const int safeFactor = juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+  return safeLatency * safeFactor;
+}
+
+inline int ringCapacity(int factor) noexcept {
+  return kMaxBaseRateDelaySamples *
+         juce::jlimit(1, ChainOversampler::kMaxFactor, factor);
+}
+}  // namespace vst3_latency_compensation
+
 class TONE3000Processor;
 
 class TONE3000Processor : public juce::AudioProcessor,
@@ -415,34 +434,18 @@ public:
   void setStereoMode(bool enabled);
   bool isStereoMode() const { return stereoEnabled.load(); }
 
-  // Chain routing: the two chains of a stereo rig can share blocks at
-  // either end. The shared blocks live in lanes of their own, so the rig is
-  // four lanes in signal order:
-  //
-  //   Head ──┬── Left ──┬── Tail
-  //          └── Right ─┘
-  //
-  // A branch makes the Head live: its blocks run once and feed both chains.
-  // A merge makes the Tail live: the MergeMixer mixes the chains onto one
-  // bus and the Tail's blocks run on it (stereo, or mono when a NAM follows;
-  // see MergeMixer.h). Branch point and merge point are the boundaries
-  // between lanes. They belong to no block and no chain, so nothing an edit
-  // does moves or removes them.
-  //
-  // setChainBranch(side, afterBlockId), "branch here": the blocks of chain
-  // `side` up to and including the slot `afterBlockId` become the Head.
-  // setChainMerge(side, afterBlockId), "merge here": the blocks of chain
-  // `side` after that slot become the Tail.
-  // There is one branch and one merge at most, and neither moves: a set
-  // call on a rig that already has that routing is rejected. The clear
-  // calls return the shared blocks to the chain they were taken from.
-  // Routing is set and cleared in stereo mode; each call is one undo step.
-  // Mono mode plays the Left path through the same rig, Head → Left → Tail,
-  // so only the Right chain drops out.
+  // Chain routing: one source channel can be split into two parallel paths.
+  // The selected prefix moves to Head; the selected channel then feeds its
+  // Main lane and Parallel. In stereo mode the other source channel remains
+  // independent. The two paths are summed at the explicit merge point (with
+  // any following effects in Tail), or at the chain output when no explicit
+  // Tail is present. Structural edits are fade-spliced.
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
-  bool clearChainBranch();
+  bool clearChainBranch(const juce::String& side = {});
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
-  bool clearChainMerge();
+  bool clearChainMerge(const juce::String& side = {});
+  bool setChainBranchBalance(float balance, const juce::String& side = "left");
+  bool setChainMergeBalance(float balance, const juce::String& side = "left");
 
   // How a stereo source feeds the chain(s). Interfaces usually expose stereo
   // pairs (line 1+2) even when only one jack is plugged in, and a DAW's
@@ -669,7 +672,17 @@ public:
     pendingLooperRecordWithCountIn.store(false, std::memory_order_release);
     looper.cancelPendingCommand();
   }
-  void requestLooperPlay() noexcept { looper.requestPlay(); }
+  void requestLooperPlay() noexcept {
+    // Start or resume the shared sample clock before queuing playback. If it
+    // was paused, startTransport() resumes its saved phase rather than zeroing it.
+    if (!metronome.isTransportRunning())
+      metronome.startTransport();
+    looper.requestPlay();
+  }
+  void requestLooperPause() noexcept {
+    looper.requestPause();
+    metronome.pauseTransport();
+  }
   void requestLooperStop() noexcept { looper.requestStop(); }
   void requestLooperStopImmediately() noexcept { looper.requestStopImmediately(); }
   void requestLooperStopAtPreviousBar() noexcept { looper.requestStopAtPreviousBar(); }
@@ -1028,6 +1041,7 @@ private:
   // Prepare every engine in a chain for the current chain rate (see
   // chainSampleRate) and chain-domain block size. Holds no lock.
   void prepareChain(std::vector<std::unique_ptr<ChainBlock>>& blocks);
+  void prepareRoute(ChainSide home);
 
   // (Re)design one block's rate-dependent linear stages (EQ biquads, spectrum
   // analyzer) for the current chain rate. prepareChain covers the blocks that
@@ -1275,40 +1289,47 @@ private:
   ChainSide pendingAddSide{ChainSide::Left};
   juce::CriticalSection chainMutex;
 
-  // Routing state (see the public setChainBranch / setChainMerge), guarded
-  // by chainMutex. A shared lane is live while `active`; `home` is the
-  // chain its blocks were taken from and return to when the routing is
-  // cleared. Invariant: not active ⇒ that shared lane is empty.
+  // Routing state (see setChainBranch / setChainMerge), guarded by
+  // chainMutex. Head and Parallel are active while a channel-local split
+  // exists; Tail is active only after an explicit join. `home` records the
+  // selected source channel and is the lane the split returns to.
   //
-  // processChainStage is one fixed sequence over the lanes, where every
-  // topology is the same sequence with empty segments:
-  //   head    lane(Head), then (stereo mode) copied to both chains
-  //   chains  lane(Left) ∥ lane(Right) in stereo mode, lane(Left) in mono
-  //   merge   (stereo mode) both chains mixed onto one bus (MergeMixer)
-  //   tail    lane(Tail) on the bus, like a mono chain
+  // processChainStage runs this signal order:
+  //   Head -> duplicate selected channel -> Main and Parallel
+  //   Main + Parallel -> sum on the selected channel
+  //   Tail -> optional post-sum processing
+  // The unselected stereo channel continues through its own lane, untouched.
   struct SharedLane {
     bool active{false};
     ChainSide home{ChainSide::Left};
+    float splitBalance{0.5f};
+    float mergeBalance{0.5f};
+    float phaseOffsetMs{0.0f};
+    bool phaseInverted{false};
+    bool phaseAligned{false};
+    bool mergeFromParallel{false};
   };
-  SharedLane chainBranch;  // lane(Head)
-  SharedLane chainMerge;   // lane(Tail)
-  // The chains run through the MergeMixer: merged, in stereo mode.
-  bool mergeMixing() const { return chainMerge.active && stereoEnabled.load(); }
-  // The gestures behind the public calls: `laneSide` is the shared lane
-  // (Head for a branch, Tail for a merge), `shared` its routing state.
-  bool setSharedLane(SharedLane& shared, ChainSide laneSide, const juce::String& side,
-                     const std::string& afterBlockId);
-  bool clearSharedLane(SharedLane& shared, ChainSide laneSide);
-  // A branched stereo rig has a single (mono) source: the head runs on one
-  // signal, and a stereo feed would silently drop a channel.
-  bool branchNeedsMonoInput() const { return chainBranch.active && stereoEnabled.load(); }
-  // Put the input mode on a definite channel when the rig needs one.
-  // (Presets don't carry the input mode, and mono mode takes any feed, so
-  // every way into a branched stereo rig calls this.)
-  void enforceBranchInputMode() {
-    if (branchNeedsMonoInput() && isStereoFeed(getInputMode()))
-      inputMode.store(static_cast<int>(InputMode::Left));
+  // Left and Right each own a complete prefix / Main+Parallel / suffix graph.
+  // The original names remain the Left route for snapshot compatibility.
+  SharedLane chainBranch;
+  SharedLane chainMerge;
+  SharedLane chainBranchRight{false, ChainSide::Right};
+  SharedLane chainMergeRight{false, ChainSide::Right};
+  SharedLane& branchFor(ChainSide home) {
+    return home == ChainSide::Right ? chainBranchRight : chainBranch;
   }
+  const SharedLane& branchFor(ChainSide home) const {
+    return home == ChainSide::Right ? chainBranchRight : chainBranch;
+  }
+  SharedLane& mergeFor(ChainSide home) {
+    return home == ChainSide::Right ? chainMergeRight : chainMerge;
+  }
+  const SharedLane& mergeFor(ChainSide home) const {
+    return home == ChainSide::Right ? chainMergeRight : chainMerge;
+  }
+  bool anyChainBranchActive() const { return chainBranch.active || chainBranchRight.active; }
+  bool anyChainMergeActive() const { return chainMerge.active || chainMergeRight.active; }
+  bool mergeMixing() const { return anyChainBranchActive(); }
 
   // NAM level context, shared by the audio loop and getChainState. Call
   // with chainMutex held.
@@ -1323,8 +1344,10 @@ private:
   int midChainLimit(ChainSide side) const {
     return namFollows(side) ? static_cast<int>(lane(side).size()) : lastNamIndex(lane(side));
   }
-  // The merge bus is mono: a loaded, enabled NAM sits in the tail.
-  bool mergeTailHasNam() const { return laneHasNam(lane(ChainSide::Tail)); }
+  // A loaded NAM in either route's Tail follows that route's Main and Parallel.
+  bool mergeTailHasNam(ChainSide home) const {
+    return laneHasNam(lane(routeTailSide(home)));
+  }
 
   // The merge point's DSP, at the chain rate. `mergeMixerSnapPending` makes
   // the audio thread jump the mixer straight to the live parameters on its
@@ -1333,8 +1356,20 @@ private:
   // mixer starts from the parameters each time it comes into use (which
   // always happens under silence). Guarded by chainMutex.
   MergeMixer mergeMixer;
+  MergeMixer branchMergeMixerRight;  // second internal channel of a mono Left route
+  MergeMixer mergeMixerRight;
+  MergeMixer branchMergeMixerRightRight;
   bool mergeMixerSnapPending{true};
-  MergeMixerParams mergeMixerParams(bool stereoBus) const;
+  bool mergeMixerRightSnapPending{true};
+  MergeMixerParams mergeMixerParams(ChainSide home, bool stereoBus) const;
+  // Independent preallocated parallel buffers and split trims for each route.
+  juce::AudioBuffer<float> parallelScratch;
+  juce::AudioBuffer<float> parallelScratchRight;
+  juce::LinearSmoothedValue<float> branchInputGainA{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainB{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainARight{1.0f};
+  juce::LinearSmoothedValue<float> branchInputGainBRight{1.0f};
+  void processParallelRoute(ChainSide home, juce::AudioBuffer<float>& selected, int numFrames);
   // Size everything that lives in the chain domain for its current rate and
   // block size. Caller holds chainMutex.
   void prepareChainDomainBuffers();
@@ -1915,9 +1950,10 @@ private:
   // applies the mute stage, and writes the result to the parameters; see
   // the public startAutoOffset/pollAutoOffset above).
   AutoOffset autoOffset;
+  ChainSide autoOffsetTargetHome{ChainSide::Left};
 
-  // Chain-domain latency compensation for parallel stereo lanes (Left vs Right)
-  // when one lane hosts a higher-latency VST3 effect than the other.
+  // Chain-domain latency compensation for each route's Main/Parallel pair,
+  // plus final Left/Right output alignment.
   struct LaneDelayLine {
     juce::AudioBuffer<float> buffer;
     int writePos = 0;
@@ -1952,9 +1988,19 @@ private:
       }
     }
   };
-  static constexpr int kMaxVst3CompDelaySamples = 96000;  // 2 s at 48 kHz
+  static constexpr int kMaxVst3CompDelaySamples =
+      vst3_latency_compensation::kMaxBaseRateDelaySamples;
   LaneDelayLine vst3CompDelayL;
   LaneDelayLine vst3CompDelayR;
+  LaneDelayLine vst3CompDelayMonoL;
+  LaneDelayLine vst3CompDelayMonoR;
+  LaneDelayLine vst3CompDelayMainRight;
+  LaneDelayLine vst3CompDelayParallelRight;
+  LaneDelayLine vst3CompDelayMainRight2;
+  LaneDelayLine vst3CompDelayParallelRight2;
+  // Final output-channel matching after each route has been independently summed.
+  LaneDelayLine vst3CompDelayOther;
+  LaneDelayLine vst3CompDelaySelected;
 
   // Hosted VST3 manager (message thread).
   std::unique_ptr<t3k::vst3::HostManager> vst3Host_;

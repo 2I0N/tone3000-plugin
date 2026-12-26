@@ -105,11 +105,21 @@ bool ProcessorBackend::swapChains() { return processor_.swapChains(); }
 bool ProcessorBackend::setChainBranch(const juce::String& side, const std::string& afterBlockId) {
   return processor_.setChainBranch(side, afterBlockId);
 }
-bool ProcessorBackend::clearChainBranch() { return processor_.clearChainBranch(); }
+bool ProcessorBackend::clearChainBranch(const juce::String& side) {
+  return processor_.clearChainBranch(side);
+}
 bool ProcessorBackend::setChainMerge(const juce::String& side, const std::string& afterBlockId) {
   return processor_.setChainMerge(side, afterBlockId);
 }
-bool ProcessorBackend::clearChainMerge() { return processor_.clearChainMerge(); }
+bool ProcessorBackend::clearChainMerge(const juce::String& side) {
+  return processor_.clearChainMerge(side);
+}
+bool ProcessorBackend::setChainBranchBalance(float balance, const juce::String& side) {
+  return processor_.setChainBranchBalance(balance, side);
+}
+bool ProcessorBackend::setChainMergeBalance(float balance, const juce::String& side) {
+  return processor_.setChainMergeBalance(balance, side);
+}
 void ProcessorBackend::setStereoMode(bool enabled) { processor_.setStereoMode(enabled); }
 void ProcessorBackend::setSpreadPre(bool pre) { processor_.setSpreadPre(pre); }
 void ProcessorBackend::setInputMode(const juce::String& mode) {
@@ -336,6 +346,24 @@ void ProcessorBackend::cancelLooperPendingCommand() { processor_.cancelLooperPen
 void ProcessorBackend::requestLooperPlay() { processor_.requestLooperPlay(); }
 void ProcessorBackend::requestLooperStop() { processor_.requestLooperStop(); }
 void ProcessorBackend::requestLooperStopImmediately() { processor_.requestLooperStopImmediately(); }
+void ProcessorBackend::requestLooperPause() { processor_.requestLooperPause(); }
+bool ProcessorBackend::toggleLooperPlayback() {
+  if (!processor_.hasLooperLoop())
+    return false;
+
+  switch (processor_.getLooperState()) {
+    case LooperEngine::State::Playing:
+      processor_.requestLooperPause();
+      return true;
+    case LooperEngine::State::Paused:
+    case LooperEngine::State::Stopped:
+      processor_.requestLooperPlay();
+      return true;
+    default:
+      // Space does not interrupt recording or an active overdub.
+      return false;
+  }
+}
 void ProcessorBackend::requestLooperStopAtPreviousBar() { processor_.requestLooperStopAtPreviousBar(); }
 void ProcessorBackend::requestLooperStopAtNearestBar() { processor_.requestLooperStopAtNearestBar(); }
 void ProcessorBackend::resetLooperTransportBarPhase() { processor_.resetLooperTransportBarPhase(); }

@@ -5,49 +5,23 @@
 #include "StereoOffset.h"
 
 /**
- * The merge point of a merged stereo rig: mixes the two chains onto the bus
- * the shared tail lane processes. Runs inside the chain stage, at the chain
- * rate (48 kHz × oversampling factor).
+ * Audio-thread mixer used at a channel-local parallel join. Both inputs are
+ * versions of the same selected source channel: Main and Parallel. The
+ * selected channel is mixed back in place; a second instance handles the
+ * second internal channel of a mono chain when a stereo-capable block has
+ * produced one.
  *
- * The merge joins the two *chains*, not necessarily the two *channels*: from
- * here on the blocks are shared, and the bus they run on is as wide as what
- * follows can use.
+ * The parallel-path law is a linear crossfade. At centre, each path is 0.5;
+ * identical paths therefore reconstruct unity. The optional fractional
+ * delay and polarity inversion are applied to Parallel before the sum, as
+ * produced by the route-specific Auto Align measurement.
  *
- *  - Stereo bus (`stereoBus`): the chains are placed with the image matrix's
- *    balance × constant-power pan law, exactly as the post-chain image stage
- *    places two unmerged chains. At the default hard pans the Left chain is
- *    the bus's left channel and the Right chain its right, so IRs in the tail
- *    process each side on its own (a stereo IR in true stereo).
- *  - Mono bus: out = ½(balL·L + balR·R) on both channels, the image matrix's
- *    mono law. Used when something after the merge is mono by nature (a NAM
- *    in the tail) or the rig cannot reproduce stereo. ½(x + x) == x exactly
- *    in float: two chains carrying the same signal merge back to it bit for
- *    bit.
- *
- * Everything that relates the two chains to each other has to act before
- * they are mixed, so it lives here rather than in the post-chain image
- * stage, in this order:
- *
- *  1. Align: the corrective delay on one chain (the align* parameters), by a
- *     StereoOffset prepared at the chain rate. Only the delay applies. The
- *     deck sections (wobble, crossover, diffuse) are held off whatever their
- *     parameters say: the shared blocks may sum the chains (a pan toward
- *     center, a NAM in the tail), where they would be a chorus, a low-band
- *     misalignment and a comb.
- *  2. Mix: the 2×2 matrix from imageMatrixGains: balance trim · solo ·
- *     polarity per chain, then the pans or the mono law.
- *
- * Gains are keyed by side (Left / Right): the two chains are symmetric and
- * neither owns the tail.
- * All four gains ride 20 ms smoothers (the image matrix's ramp), so balance
- * and pan moves, solos, polarity flips and the bus changing width (a tail
- * NAM toggled) glide instead of stepping.
- *
- * Audio thread only (correlation() is the one cross-thread read); zero
- * allocation after prepare().
+ * All four matrix gains use 20 ms smoothers. The implementation is audio-
+ * thread-only after prepare(): no allocation and no locking in process().
  */
 struct MergeMixerParams {
   float balance = 0.5f;  // outputBalance, normalized; 0.5 = centered
+  float outputGainDb = 0.0f;  // Shared tail level after the two-chain matrix.
   float panLeft = 0.0f;  // chainPanLeft / chainPanRight; 0 = hard left
   float panRight = 1.0f;
   bool soloLeft = false;
@@ -57,6 +31,7 @@ struct MergeMixerParams {
   bool alignEnabled = false;
   float alignOffset = 0.5f;  // alignOffset, normalized bipolar; 0.5 = 0 ms
   bool stereoBus = false;    // false: mono law, pans inert
+  bool parallelPaths = false; // true: linear main/parallel crossfade (unity at centre)
 };
 
 class MergeMixer {
@@ -65,6 +40,7 @@ public:
     aligner.prepare(chainSampleRate, maxBlockSize);
     for (auto* gain : {&gainLtoL, &gainLtoR, &gainRtoL, &gainRtoR})
       gain->reset(chainSampleRate, kGainRampSeconds);
+    outputGain.reset(chainSampleRate, kGainRampSeconds);
     snapTo({});
   }
 
@@ -77,6 +53,8 @@ public:
     gainLtoR.setCurrentAndTargetValue(g.lToR);
     gainRtoL.setCurrentAndTargetValue(g.rToL);
     gainRtoR.setCurrentAndTargetValue(g.rToR);
+    outputGain.setCurrentAndTargetValue(
+        juce::Decibels::decibelsToGain(params.outputGainDb));
     aligner.forceIdle();
   }
 
@@ -97,18 +75,21 @@ public:
     gainLtoR.setTargetValue(g.lToR);
     gainRtoL.setTargetValue(g.rToL);
     gainRtoR.setTargetValue(g.rToR);
+    outputGain.setTargetValue(juce::Decibels::decibelsToGain(params.outputGainDb));
     for (int i = 0; i < numSamples; ++i) {
       const float chainL = left[i];
       const float chainR = right[i];
       const float lToL = gainLtoL.getNextValue(), rToL = gainRtoL.getNextValue();
       const float lToR = gainLtoR.getNextValue(), rToR = gainRtoR.getNextValue();
-      const float busL = chainL * lToL + chainR * rToL;
+      const float mergeGain = outputGain.getNextValue();
+      const float busL = (chainL * lToL + chainR * rToL) * mergeGain;
       // Equal rows are one signal: the right side takes the left's value
       // rather than a second sum, which a compiler may round differently
       // (it is free to fuse either product into the add).
       const bool oneSignal = lToR == lToL && rToR == rToL;
       left[i] = busL;
-      right[i] = oneSignal ? busL : chainL * lToR + chainR * rToR;
+      right[i] = oneSignal ? busL
+                           : (chainL * lToR + chainR * rToR) * mergeGain;
     }
   }
 
@@ -119,6 +100,17 @@ public:
 
 private:
   static ImageGains gainsFor(const MergeMixerParams& p) {
+    if (p.parallelPaths) {
+      const float parallel = juce::jlimit(0.0f, 1.0f, p.balance);
+      const float main = 1.0f - parallel;
+      const float parallelPolarity = p.invertRight ? -1.0f : 1.0f;
+      // This is a linear crossfade, not the old stereo-bus mono fold.
+      // Identical main/parallel signals therefore sum to unity at every
+      // balance position, including either extreme. Auto Align's polarity
+      // result is applied to the parallel route before the sum.
+      const float parallelGain = parallel * parallelPolarity;
+      return {main, main, parallelGain, parallelGain};
+    }
     return imageMatrixGains(p.stereoBus, !p.stereoBus, p.balance, p.panLeft, p.panRight,
                             p.soloLeft, p.soloRight, p.invertLeft, p.invertRight);
   }
@@ -130,4 +122,5 @@ private:
   juce::LinearSmoothedValue<float> gainLtoR{0.5f};
   juce::LinearSmoothedValue<float> gainRtoL{0.5f};
   juce::LinearSmoothedValue<float> gainRtoR{0.5f};
+  juce::LinearSmoothedValue<float> outputGain{1.0f};
 };

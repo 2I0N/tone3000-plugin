@@ -11,14 +11,36 @@
 
 namespace t3k::ui {
 
-// The lanes of the chain, in signal order: `head` (shared, ahead of a
-// branch), the `left` and `right` chains (left alone in mono mode), `tail`
-// (shared, after a merge).
-enum class ChainSide { head, left, right, tail };
-inline constexpr ChainSide kChainSides[] = {ChainSide::head, ChainSide::left, ChainSide::right, ChainSide::tail};
+// Shared prefix/suffix, source channels and the second path of a
+// channel-local parallel split.
+enum class ChainSide {
+  head, left, right, tail, parallel,
+  headRight, tailRight, parallelRight
+};
+inline constexpr ChainSide kChainSides[] = {
+    ChainSide::head, ChainSide::left, ChainSide::right, ChainSide::tail,
+    ChainSide::parallel, ChainSide::headRight, ChainSide::tailRight,
+    ChainSide::parallelRight};
 inline constexpr size_t kNumLanes = std::size(kChainSides);
-// The two parallel chains.
-inline bool isChain(ChainSide side) { return side == ChainSide::left || side == ChainSide::right; }
+inline bool isChain(ChainSide side) {
+  return side == ChainSide::left || side == ChainSide::right ||
+         side == ChainSide::parallel || side == ChainSide::parallelRight;
+}
+inline ChainSide routeHeadSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::headRight : ChainSide::head;
+}
+inline ChainSide routeParallelSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::parallelRight : ChainSide::parallel;
+}
+inline ChainSide routeTailSide(ChainSide home) {
+  return home == ChainSide::right ? ChainSide::tailRight : ChainSide::tail;
+}
+inline ChainSide routeHomeOf(ChainSide side) {
+  return side == ChainSide::right || side == ChainSide::headRight ||
+                 side == ChainSide::parallelRight || side == ChainSide::tailRight
+             ? ChainSide::right
+             : ChainSide::left;
+}
 juce::String toString(ChainSide side);
 ChainSide chainSideFromString(const juce::String& s);
 // A lane's accessible name. The Left chain is "Chain" while it is the only
@@ -174,14 +196,19 @@ struct ActivePreset {
   juce::String name;
 };
 
-// The rig's routing. A branched rig runs the blocks of `chainHead` once and
-// feeds both chains from them; a merged rig joins the chains and runs the
-// blocks of `chainTail` on the result. `mono`: the chains are summed to one
-// signal at the merge (an amp in the tail, or a mono rig) instead of being
-// placed on a stereo bus by the pans.
-struct ChainBranch {};
+// The rig's routing. A split runs `chainHead` once, then feeds the selected
+// source channel's Main and Parallel paths. A merge joins those paths only;
+// the other stereo source channel remains independent.
+struct ChainBranch {
+  std::string home = "left";
+  float splitBalance = 0.5f;
+  float mergeBalance = 0.5f;
+  float phaseOffsetMs = 0.0f;
+  bool phaseInverted = false;
+  bool phaseAligned = false;
+};
 struct ChainMerge {
-  bool mono = false;
+  bool fromParallel = false;
 };
 
 struct ChainState {
@@ -216,10 +243,11 @@ struct ChainState {
   bool vst3HostingEnabled = false;
   std::vector<ChainItem> chain;
   std::optional<std::vector<ChainItem>> chainRight;
-  // The shared lanes; each is empty unless its routing is set.
-  std::vector<ChainItem> chainHead, chainTail;
-  std::optional<ChainBranch> branch;
-  std::optional<ChainMerge> merge;
+  // Shared and parallel lanes; each is empty unless its routing is set.
+  std::vector<ChainItem> chainHead, chainTail, chainParallel;
+  std::vector<ChainItem> chainHeadRight, chainTailRight, chainParallelRight;
+  std::optional<ChainBranch> branch, branchRight;
+  std::optional<ChainMerge> merge, mergeRight;
 
   // The `{ revision, unchanged: true }` short reply.
   static bool isUnchanged(const juce::var& response);

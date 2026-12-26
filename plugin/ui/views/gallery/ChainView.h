@@ -1,13 +1,9 @@
-// Chain gallery (ChainView.tsx): blocks as square image tiles in horizontal
-// lanes over a ghost rail of plus circles. The lanes sit in signal order:
-// the shared head (a branched rig), the chain or the two L/R chains (stereo,
-// with the pan rail on the left), the shared tail (a merged rig). In stereo
-// a shared lane is centred between the two chains, and the branch and merge
-// points are drawn where the rails split and join. This component owns the
-// drag orchestration: the lane lists are mirrored into optimistic local
-// state, so cross-lane drags reflow the target lane live and drops land
-// without any snap-back while the native roundtrip completes. Tap/click
-// opens the detail takeover.
+// Chain gallery: square tone tiles in horizontal lanes over a ghost rail.
+// A split creates a shared Head, a selected Main lane, a Parallel lane and,
+// in stereo mode, an untouched source-channel lane. An optional Tail follows
+// the sum. This component owns drag orchestration and the hover-revealed
+// split/merge balance controls. Lane lists are mirrored into optimistic
+// local state so cross-lane drags reflow without waiting for the native roundtrip.
 #pragma once
 
 #include <array>
@@ -69,6 +65,7 @@ public:
 private:
   class Ghost;
   class Column;
+  class JunctionControl;
   // The items of every lane, indexed by ChainSide.
   struct Lanes {
     std::array<std::vector<ChainItem>, kNumLanes> items;
@@ -77,14 +74,14 @@ private:
     std::optional<ChainSide> sideOf(const std::string& id) const;
     const ChainItem* find(ChainSide side, const std::string& id) const;
   };
-  // A branch or merge point: the dot that removes it (GalleryLane::
-  // makeJunction) and, while that routing is set, where the rails meet, in
-  // column coordinates: `x`, the shared lane's edge on the middle line and
-  // each chain's edge on its row.
+  // A split/merge junction: hover reveals a draggable balance control;
+  // double-click/right-click (or Delete while focused) removes the routing.
+  // The row coordinates and edges define the three connected rail segments.
   struct Junction {
-    std::unique_ptr<juce::Component> dot;
+    std::unique_ptr<JunctionControl> dot;
     std::optional<int> x;
-    int sharedEdge = 0, leftEdge = 0, rightEdge = 0;
+    int sharedEdge = 0, mainEdge = 0, parallelEdge = 0;
+    float sharedY = 0.0f, mainY = 0.0f, parallelY = 0.0f;
   };
   // Id of the ⌥-duplicate stand-in: the inert copy of the dragged block that
   // holds its home slot while the standard drag machinery runs untouched.
@@ -98,15 +95,15 @@ private:
   GalleryLane& lane(ChainSide side) { return *laneViews_[static_cast<size_t>(side)]; }
   bool live(ChainSide side) const { return services_.chain.state().live(side); }
   // The lane before / after `side` in signal order that a tile stepping off
-  // its end lands in (`home`: the chain to pick where there are two).
+  // its end lands in (`home`: the selected source channel).
   std::optional<ChainSide> laneBefore(ChainSide side, ChainSide home) const;
   std::optional<ChainSide> laneAfter(ChainSide side, ChainSide home) const;
-  // Routing dots follow the state; none while a drag is in flight.
+  // Routing junctions expose balance controls on hover; none while sorting.
   void applyRouting(bool interactive);
   // The keyboard focus is on a routing dot.
   bool routingFocused() const;
   void focusRouting(const Junction& point, const std::vector<std::string>& ahead);
-  bool stereo() const { return live(ChainSide::right); }
+  bool stereo() const { return services_.chain.state().stereoEnabled; }
   int tileSize() const;
 
   // Drag machinery (pointer and keyboard share it).
@@ -135,7 +132,15 @@ private:
   std::unique_ptr<Column> column_;
   bool restorePending_ = true;
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
-  Junction branchPoint_, mergePoint_;
+  std::array<Junction, 2> branchPoints_, mergePoints_;
+  Junction& branchPoint(ChainSide home) { return branchPoints_[home == ChainSide::right ? 1 : 0]; }
+  const Junction& branchPoint(ChainSide home) const {
+    return branchPoints_[home == ChainSide::right ? 1 : 0];
+  }
+  Junction& mergePoint(ChainSide home) { return mergePoints_[home == ChainSide::right ? 1 : 0]; }
+  const Junction& mergePoint(ChainSide home) const {
+    return mergePoints_[home == ChainSide::right ? 1 : 0];
+  }
   std::unique_ptr<Ghost> ghost_;
   juce::Point<int> grabOffset_;
 };

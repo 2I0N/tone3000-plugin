@@ -149,7 +149,10 @@ void GalleryLane::setItems(const std::vector<ChainItem>& items, int tileSize) {
 
 void GalleryLane::setRouting(bool stereo, bool canBranch, bool canMerge) {
   canBranch_ = canBranch && isChain(side_);
-  canMerge_ = canMerge && isChain(side_);
+  // A parallel path cannot itself be split into another route yet, but it
+  // can be the source of the shared Tail when the two paths rejoin.
+  canMerge_ = canMerge && (isChain(side_) || side_ == ChainSide::parallel ||
+                            side_ == ChainSide::parallelRight);
   const auto title = laneName(side_, stereo);
   if (getTitle() != title) setTitle(title);
   syncRoutingGaps();
@@ -217,26 +220,12 @@ void GalleryLane::wire(GalleryTile& tile) {
   }
 }
 
-std::unique_ptr<juce::Component> GalleryLane::makeJunction(Services& services, help::Key hint, const juce::String& title,
-                                                           std::function<void()> onClear) {
-  auto dot = std::make_unique<RoutingGap>(services.pointer, RoutingGap::Spec{}, std::vector<ContextMenu::Item>{});
-  dot->setHelpText(help::text(hint));
-  dot->setTitle(title);
-  // The click hides the dot itself: act once this call has unwound, if the
-  // dot (and so its owner) is still there.
-  dot->onClick = [safe = juce::Component::SafePointer<juce::Component>(dot.get()), onClear = std::move(onClear)] {
-    juce::MessageManager::callAsync([safe, onClear] {
-      if (safe != nullptr) onClear();
-    });
-  };
-  return dot;
-}
 
-// A dot on every gap between a tone block and the next slot, opening a menu
-// of the routings the rig can still take: "Branch here" shares this chain's
-// blocks up to the gap (they become the head), "Merge here" shares the ones
-// after it (the tail). The rows are glyphs: the pictures say it, the hint bar
-// and the accessible names carry the words.
+
+// A dot on each eligible gap opens a menu of the routing edits available
+// there. "Branch here" moves the selected source prefix into Head; "Merge
+// here" moves the suffix of Main or Parallel into Tail after their sum. The
+// rows are glyphs; the hint bar and accessible names carry the words.
 void GalleryLane::syncRoutingGaps() {
   std::vector<RoutingGap::Spec> wanted;
   if (canBranch_ || canMerge_)

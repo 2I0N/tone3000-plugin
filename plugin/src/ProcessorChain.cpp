@@ -8,16 +8,29 @@
 
 bool TONE3000Processor::laneLive(ChainSide side) const {
   switch (side) {
-    case ChainSide::Right: return stereoEnabled.load();
-    case ChainSide::Head: return chainBranch.active;
+    case ChainSide::Head:
+    case ChainSide::Parallel: return chainBranch.active;
     case ChainSide::Tail: return chainMerge.active;
-    case ChainSide::Left: break;
+    case ChainSide::HeadRight:
+    case ChainSide::ParallelRight: return chainBranchRight.active;
+    case ChainSide::TailRight: return chainMergeRight.active;
+    case ChainSide::Right:
+      return stereoEnabled.load() || chainBranchRight.active || chainMergeRight.active;
+    case ChainSide::Left: return true;
   }
-  return true;
+  return false;
 }
 
 ChainSide TONE3000Processor::activeEditSide() const {
-  return laneLive(pendingAddSide) ? pendingAddSide : ChainSide::Left;
+  // Mono mode runs one graph. Prefer a Right-origin route only when it is
+  // the sole active split; when both stereo routes existed before the mode
+  // change, Left is the deterministic mono fallback used by the audio path.
+  if (!stereoEnabled.load())
+    return chainBranchRight.active && !chainBranch.active ? ChainSide::Right
+                                                           : ChainSide::Left;
+  if (laneLive(pendingAddSide))
+    return pendingAddSide;
+  return ChainSide::Left;
 }
 
 // The lane loadTone inserts into: the one the UI armed before launching the
@@ -926,7 +939,7 @@ bool TONE3000Processor::moveBlockToChain(const std::string& blockId, const juce:
   // moved across would be undone on the spot. On a routed rig the lanes
   // next to a branch or merge point hold exactly what the user puts in
   // them, and an empty slot carried across is how room is made there.
-  if (isInsertBlock(*it) && !chainBranch.active && !chainMerge.active) {
+  if (isInsertBlock(*it) && !anyChainBranchActive() && !anyChainMergeActive()) {
     DBG("moveBlockToChain: insert slots stay in their lane");
     return false;
   }
@@ -1206,9 +1219,15 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   };
 
   juce::uint32 revision = 0;
-  std::vector<BlockRow> left, right, head, tail;
-  bool stereo = false, canUndo = false, canRedo = false, branched = false, merged = false,
-       mergeMono = false;
+  std::vector<BlockRow> left, right, head, tail, parallel;
+  std::vector<BlockRow> headRight, tailRight, parallelRight;
+  bool stereo = false, canUndo = false, canRedo = false;
+  bool branched = false, merged = false, mergeFromParallel = false;
+  bool branchedRight = false, mergedRight = false, mergeFromParallelRight = false;
+  float splitBalance = 0.5f, mergeBalance = 0.5f, phaseOffsetMs = 0.0f;
+  float splitBalanceRight = 0.5f, mergeBalanceRight = 0.5f, phaseOffsetMsRight = 0.0f;
+  bool phaseInverted = false, phaseAligned = false;
+  bool phaseInvertedRight = false, phaseAlignedRight = false;
   bool canPaste = false, atDefault = false, stereoIr = false;
   std::string auditionBlockId;
   juce::String presetId, presetName, activeSide;
@@ -1253,7 +1272,10 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
 
     auto copyLane = [&](ChainSide side, std::vector<BlockRow>& out) {
       const Lane& l = lane(side);
-      const bool onChain = stereo && side != ChainSide::Tail;
+      const ChainSide routeHome = routeHomeOf(side);
+      const bool onChain = branchFor(routeHome).active
+                               ? stereo
+                               : (stereo && side != routeTailSide(routeHome));
       // The same NAM level context the audio loop uses (processLane).
       const int lastNamIndex = midChainLimit(side);
 
@@ -1318,13 +1340,35 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
 
     branched = chainBranch.active;
     merged = chainMerge.active;
-    if (branched)
+    branchedRight = chainBranchRight.active;
+    mergedRight = chainMergeRight.active;
+    if (branched) {
+      splitBalance = chainBranch.splitBalance;
+      mergeBalance = chainBranch.mergeBalance;
+      phaseOffsetMs = chainBranch.phaseOffsetMs;
+      phaseInverted = chainBranch.phaseInverted;
+      phaseAligned = chainBranch.phaseAligned;
       copyLane(ChainSide::Head, head);
+      copyLane(ChainSide::Parallel, parallel);
+    }
+    if (branchedRight) {
+      splitBalanceRight = chainBranchRight.splitBalance;
+      mergeBalanceRight = chainBranchRight.mergeBalance;
+      phaseOffsetMsRight = chainBranchRight.phaseOffsetMs;
+      phaseInvertedRight = chainBranchRight.phaseInverted;
+      phaseAlignedRight = chainBranchRight.phaseAligned;
+      copyLane(ChainSide::HeadRight, headRight);
+      copyLane(ChainSide::ParallelRight, parallelRight);
+    }
     copyLane(ChainSide::Left, left);
-    if (stereo)
+    if (stereo || branchedRight)
       copyLane(ChainSide::Right, right);
     if (merged)
       copyLane(ChainSide::Tail, tail);
+    if (mergedRight)
+      copyLane(ChainSide::TailRight, tailRight);
+    mergeFromParallel = chainMerge.mergeFromParallel;
+    mergeFromParallelRight = chainMergeRight.mergeFromParallel;
 
     canUndo = chainHistory.canUndo();
     canRedo = chainHistory.canRedo();
@@ -1334,8 +1378,10 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     atDefault = isChainAtDefault();
     presetId = activePresetId;
     presetName = activePresetName;
-    if (merged)
-      mergeMono = !stereo || !stereoOut || mergeTailHasNam();
+    if (merged || mergedRight)
+      mergeMono = (!stereo || !stereoOut ||
+                   (merged && mergeTailHasNam(ChainSide::Left)) ||
+                   (mergedRight && mergeTailHasNam(ChainSide::Right)));
     activeSide = chainSideName(activeEditSide());
   }
 
@@ -1418,14 +1464,22 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   juce::DynamicObject::Ptr state = new juce::DynamicObject();
   state->setProperty("revision", static_cast<int>(revision));
   state->setProperty("chain", serializeChain(left));
-  if (stereo)
+  // A Right-origin route can remain the active mono graph after stereo mode
+  // is disabled. Publish its Main lane so the gallery can render and edit it.
+  if (stereo || branchedRight || mergedRight)
     state->setProperty("chainRight", serializeChain(right));
-  // The shared lanes; each present exactly when its routing (`branch`,
-  // `merge`) is.
-  if (branched)
+  if (branched) {
     state->setProperty("chainHead", serializeChain(head));
+    state->setProperty("chainParallel", serializeChain(parallel));
+  }
   if (merged)
     state->setProperty("chainTail", serializeChain(tail));
+  if (branchedRight) {
+    state->setProperty("chainHeadRight", serializeChain(headRight));
+    state->setProperty("chainParallelRight", serializeChain(parallelRight));
+  }
+  if (mergedRight)
+    state->setProperty("chainTailRight", serializeChain(tailRight));
   // History flags ride along with the chain state: they only ever change
   // together with a revision bump (mutation, undo/redo or a state load).
   state->setProperty("canUndo", canUndo);
@@ -1449,19 +1503,41 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   // chain until it is committed.
   if (!auditionBlockId.empty())
     state->setProperty("auditionBlockId", juce::String(auditionBlockId));
-  // Routing. `branch`: `chainHead` holds the blocks ahead of the branch
-  // point, which feed both chains. `merge`: `chainTail` holds the blocks
-  // after the merge point; `mono` says the chains are summed to one signal
-  // there (a NAM in the tail, or a mono rig) instead of placed on a stereo
-  // bus by the pans. Both are objects so they can grow fields.
-  if (branched)
-    state->setProperty("branch", juce::var(new juce::DynamicObject()));
+  // Routing. `branch` identifies the selected source channel and its
+  // split/merge balances plus route-specific phase correction. `chainHead`
+  // feeds Main and Parallel; an explicit `merge` moves the post-join suffix
+  // into `chainTail`. The unselected stereo channel is never part of this join.
+  if (branched) {
+    juce::DynamicObject::Ptr branch = new juce::DynamicObject();
+    branch->setProperty("home", "left");
+    branch->setProperty("splitBalance", splitBalance);
+    branch->setProperty("mergeBalance", mergeBalance);
+    branch->setProperty("phaseOffsetMs", phaseOffsetMs);
+    branch->setProperty("phaseInverted", phaseInverted);
+    branch->setProperty("phaseAligned", phaseAligned);
+    state->setProperty("branch", juce::var(branch.get()));
+  }
   if (merged) {
     juce::DynamicObject::Ptr merge = new juce::DynamicObject();
-    merge->setProperty("mono", mergeMono);
+    merge->setProperty("fromParallel", mergeFromParallel);
     state->setProperty("merge", juce::var(merge.get()));
   }
-  state->setProperty("activeSide", activeSide);
+  if (branchedRight) {
+    juce::DynamicObject::Ptr branch = new juce::DynamicObject();
+    branch->setProperty("home", "right");
+    branch->setProperty("splitBalance", splitBalanceRight);
+    branch->setProperty("mergeBalance", mergeBalanceRight);
+    branch->setProperty("phaseOffsetMs", phaseOffsetMsRight);
+    branch->setProperty("phaseInverted", phaseInvertedRight);
+    branch->setProperty("phaseAligned", phaseAlignedRight);
+    state->setProperty("branchRight", juce::var(branch.get()));
+  }
+  if (mergedRight) {
+    juce::DynamicObject::Ptr merge = new juce::DynamicObject();
+    merge->setProperty("fromParallel", mergeFromParallelRight);
+    state->setProperty("mergeRight", juce::var(merge.get()));
+  }
+  state->setProperty("activeSide", juce::String(activeSide));
   // True when a real stereo source feeds the plugin (stereo host bus or a
   // stereo standalone input device); drives the faceplate input-mode button
   // and the dual input meters.
@@ -1520,9 +1596,13 @@ juce::var TONE3000Processor::getMeterLevels() const {
     // the routing state. Hold time is a few property writes, so contention
     // with the audio thread is negligible even at per-frame polling rates.
     juce::ScopedLock lock(chainMutex);
-    root->setProperty("correlation", !stereoEnabled.load()    ? spreadCorrelation.value()
-                                     : mergeMixing() ? mergeMixer.correlation()
-                                                            : stereoOffset.correlation());
+    const ChainSide correlationHome = routeHomeOf(activeEditSide());
+    const float branchCorrelation =
+        correlationHome == ChainSide::Right ? mergeMixerRight.correlation()
+                                             : mergeMixer.correlation();
+    root->setProperty("correlation", mergeMixing() ? branchCorrelation
+                                     : !stereoEnabled.load() ? spreadCorrelation.value()
+                                                             : stereoOffset.correlation());
     for (const auto& chain : lanes) {
       for (const auto& block : chain) {
         if (block->type == ChainBlockType::INSERT)
@@ -1545,40 +1625,31 @@ juce::var TONE3000Processor::getMeterLevels() const {
 // STEREO MODE
 // ####################
 void TONE3000Processor::setStereoMode(bool enabled) {
-  // Mono ↔ stereo rewires the whole routing (one chain on both channels ↔
-  // two independent lanes) with no single block to fade, so mute-splice like
-  // reorder. Cheap early-out first: no fade when nothing changes.
   if (stereoEnabled.load() == enabled)
     return;
 
   ChainEditFade editFade(*this);
   juce::ScopedLock lock(chainMutex);
-
   if (stereoEnabled.load() == enabled)
     return;
 
   pushChainHistory();
-
-  auto& right = lane(ChainSide::Right);
   stereoEnabled.store(enabled);
-
   if (!enabled)
     pendingAddSide = ChainSide::Left;
 
-  // The routing and the shared lanes stay as they are: mono mode plays the
-  // Left path through the same rig. The tail's baseline counts the chains
-  // the mode shows.
   alignLaneLengths();
-  enforceBranchInputMode();
 
-  // Make sure the right chain's engines are ready to run in the chain domain.
-  if (enabled)
-    prepareChain(right);
+  // A mode switch changes the channel shape seen by every route lane.
+  // Re-prepare Left in either direction, and Right whenever it will be
+  // audible in stereo or retained as the selected mono route.
+  prepareRoute(ChainSide::Left);
+  if (enabled || chainBranchRight.active)
+    prepareRoute(ChainSide::Right);
+
   refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();
 
-  // Dual mono only applies to a mono chain, so with it selected the mode
-  // switch moves the NAM voice requirement (see wantedNamVoices): rebuild
-  // the engines and hold this fade until they land, like a preset load.
   if (requeueNamEnginesForVoiceCount())
     editFade.releaseWhenChainLoadsSettle();
 
@@ -1590,151 +1661,261 @@ void TONE3000Processor::setStereoMode(bool enabled) {
 // CHAIN ROUTING
 // ####################
 
-// Give every lane its shape for the routing. On screen the rig is rows of
-// slots in three sections: the head, the chains side by side, the tail.
-//
-//  - A shared lane without its routing (a stale restore) would be
-//    unreachable: its blocks go back to their home chain.
-//  - A row always ends in the baseline of free slots (normalizeLaneInserts),
-//    counted against the columns ahead of it. That is the tail on a merged
-//    rig, the chains otherwise.
-//  - The lanes ahead of the last one (the head; the chains of a merged rig)
-//    hold exactly what the user put in them, and at least one slot: an
-//    empty one is a dry path. Nothing is added to or trimmed from them, so
-//    a branch or merge point sits straight against their end blocks, and
-//    an empty slot dragged in stays where it was dropped.
+// Shape two independent channel-local graphs. Each side owns its own
+// prefix, Main/Parallel pair and optional post-merge suffix.
 //
 // Pure bookkeeping: callers own history/revision/fade.
 void TONE3000Processor::alignLaneLengths() {
-  Lane& head = lane(ChainSide::Head);
-  Lane& left = lane(ChainSide::Left);
-  Lane& right = lane(ChainSide::Right);
-  Lane& tail = lane(ChainSide::Tail);
-
-  if (!chainBranch.active && !head.empty()) {
-    // A head that held no tone was only its one empty slot: nothing to
-    // return, and the home chain keeps its own slots where they are.
-    if (!std::all_of(head.begin(), head.end(), isInsertBlock)) {
-      Lane& home = lane(chainBranch.home);
-      home.insert(home.begin(), std::make_move_iterator(head.begin()),
-                  std::make_move_iterator(head.end()));
-    }
-    head.clear();
-  }
-  if (!chainMerge.active && !tail.empty()) {
-    Lane& home = lane(chainMerge.home);
-    home.insert(home.end(), std::make_move_iterator(tail.begin()),
-                std::make_move_iterator(tail.end()));
-    tail.clear();
-  }
-
-  const auto keepOneSlot = [](Lane& l) {
-    if (l.empty())
-      l.push_back(makeInsertBlock());
+  const auto keepOneSlot = [](Lane& current) {
+    if (current.empty())
+      current.push_back(makeInsertBlock());
   };
-  if (chainBranch.active)
-    keepOneSlot(head);
-  const int headColumns = static_cast<int>(head.size());
+  const auto normalizeRoute = [&](ChainSide home) {
+    SharedLane& branch = branchFor(home);
+    SharedLane& merge = mergeFor(home);
+    Lane& head = lane(routeHeadSide(home));
+    Lane& main = lane(home);
+    Lane& parallel = lane(routeParallelSide(home));
+    Lane& tail = lane(routeTailSide(home));
 
-  if (!chainMerge.active) {
-    normalizeLaneInserts(left, headColumns);
-    normalizeLaneInserts(right, headColumns);
-    return;
-  }
-  keepOneSlot(left);
-  keepOneSlot(right);
-  const size_t chainColumns = stereoEnabled.load() ? std::max(left.size(), right.size()) : left.size();
-  normalizeLaneInserts(tail, headColumns + static_cast<int>(chainColumns));
-}
-
-// Make a routing: stereo mode, on a slot of the Left or the Right chain,
-// while the rig has none of that kind. A branch takes that chain's blocks
-// up to and including the slot into the head; a merge takes the blocks
-// past the slot into the tail.
-bool TONE3000Processor::setSharedLane(SharedLane& shared, ChainSide laneSide,
-                                      const juce::String& side, const std::string& afterBlockId) {
-  // Rerouting the chains is structural (no single block to fade), so
-  // mute-splice like reorder.
-  ChainEditFade editFade(*this);
-  juce::ScopedLock lock(chainMutex);
-
-  const auto home = chainSideFromName(side);
-  const bool onChain = home == ChainSide::Left || home == ChainSide::Right;
-  const int afterIdx =
-      stereoEnabled.load() && onChain ? slotIndexIn(lane(*home), afterBlockId) : -1;
-  if (shared.active || afterIdx < 0) {
-    DBG("Routing rejected: already set, or not a slot of a chain in stereo mode");
-    return false;
-  }
-
-  pushChainHistory();
-
-  Lane& chain = lane(*home);
-  Lane& sharedBlocks = lane(laneSide);
-  const auto cut = chain.begin() + afterIdx + 1;
-  if (laneSide == ChainSide::Head) {
-    sharedBlocks.assign(std::make_move_iterator(chain.begin()), std::make_move_iterator(cut));
-    chain.erase(chain.begin(), cut);
-  } else {
-    sharedBlocks.assign(std::make_move_iterator(cut), std::make_move_iterator(chain.end()));
-    chain.erase(cut, chain.end());
-    // The merge sits straight against both chains' last blocks: the free
-    // slots they ended in are the tail's from here on.
-    for (const ChainSide s : {ChainSide::Left, ChainSide::Right}) {
-      Lane& l = lane(s);
-      while (l.size() > 1 && isInsertBlock(l.back()))
-        l.pop_back();
+    if (!merge.active && !tail.empty()) {
+      Lane& destination = branch.active && merge.mergeFromParallel ? parallel : main;
+      destination.insert(destination.end(), std::make_move_iterator(tail.begin()),
+                         std::make_move_iterator(tail.end()));
+      tail.clear();
     }
-  }
-  shared = {true, *home};
-  alignLaneLengths();
-  enforceBranchInputMode();
+    if (!branch.active) {
+      if (!head.empty()) {
+        main.insert(main.begin(), std::make_move_iterator(head.begin()),
+                    std::make_move_iterator(head.end()));
+        head.clear();
+      }
+      if (!parallel.empty()) {
+        main.insert(main.end(), std::make_move_iterator(parallel.begin()),
+                    std::make_move_iterator(parallel.end()));
+        parallel.clear();
+      }
+      normalizeLaneInserts(main);
+      return;
+    }
 
-  bumpChainRevision();
-  DBG("Chains " << (laneSide == ChainSide::Head ? "branched" : "merged") << " after block "
-                << afterBlockId << " of the " << side << " chain");
-  return true;
+    keepOneSlot(head);
+    keepOneSlot(parallel);
+    const int headColumns = static_cast<int>(head.size());
+    if (merge.active) {
+      keepOneSlot(main);
+      const int pathColumns = static_cast<int>(std::max(main.size(), parallel.size()));
+      normalizeLaneInserts(tail, headColumns + pathColumns);
+    } else {
+      normalizeLaneInserts(main, headColumns);
+      normalizeLaneInserts(parallel, headColumns);
+    }
+  };
+
+  // Keep the dormant Right graph structurally valid too. This matters when
+  // a Right-origin route is flattened while mono, then stereo is enabled
+  // again and the original Left chain must still be available.
+  normalizeRoute(ChainSide::Left);
+  normalizeRoute(ChainSide::Right);
 }
 
+// Add a split after the selected channel's slot. Left and Right are separate
+// graphs, so each may have a split at a different point at the same time.
 bool TONE3000Processor::setChainBranch(const juce::String& side,
                                        const std::string& afterBlockId) {
-  return setSharedLane(chainBranch, ChainSide::Head, side, afterBlockId);
+  ChainEditFade editFade(*this);
+  juce::ScopedLock lock(chainMutex);
+  const auto home = chainSideFromName(side);
+  if (!home || (*home != ChainSide::Left && *home != ChainSide::Right) ||
+      (*home == ChainSide::Right && !stereoEnabled.load()) ||
+      branchFor(*home).active)
+    return false;
+
+  Lane& source = lane(*home);
+  const int after = slotIndexIn(source, afterBlockId);
+  if (after < 0)
+    return false;
+
+  pushChainHistory();
+  auto cut = source.begin() + after + 1;
+  Lane& head = lane(routeHeadSide(*home));
+  Lane& parallel = lane(routeParallelSide(*home));
+  head.assign(std::make_move_iterator(source.begin()), std::make_move_iterator(cut));
+  source.erase(source.begin(), cut);
+  parallel.clear();
+  parallel.push_back(makeInsertBlock());
+
+  SharedLane& branch = branchFor(*home);
+  SharedLane& merge = mergeFor(*home);
+  branch.active = true;
+  branch.home = *home;
+  branch.splitBalance = 0.5f;
+  branch.mergeBalance = 0.5f;
+  branch.phaseOffsetMs = 0.0f;
+  branch.phaseInverted = false;
+  branch.phaseAligned = false;
+  merge.active = false;
+  merge.home = *home;
+  merge.mergeFromParallel = false;
+
+  // Make the newly created route the selected one for route-specific
+  // operations such as Auto Align when both stereo branches are active.
+  pendingAddSide = *home;
+  alignLaneLengths();
+  refreshVst3LatencyCompensation();
+  if (*home == ChainSide::Right)
+    mergeMixerRightSnapPending = true;
+  else
+    mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
+  bumpChainRevision();
+  return true;
 }
 
 bool TONE3000Processor::setChainMerge(const juce::String& side,
                                       const std::string& afterBlockId) {
-  return setSharedLane(chainMerge, ChainSide::Tail, side, afterBlockId);
-}
-
-// Shared by the two clear calls: the shared lane's blocks return to their
-// home chain (alignLaneLengths moves them).
-bool TONE3000Processor::clearSharedLane(SharedLane& shared, ChainSide laneSide) {
-  {
-    juce::ScopedLock lock(chainMutex);
-    if (!shared.active || !stereoEnabled.load())
-      return false;  // nothing to clear: no fade, no history entry
-  }
-
   ChainEditFade editFade(*this);
   juce::ScopedLock lock(chainMutex);
-  if (!shared.active || !stereoEnabled.load())
+  const auto sourceSide = chainSideFromName(side);
+  if (!sourceSide)
+    return false;
+  const ChainSide home = routeHomeOf(*sourceSide);
+  if ((*sourceSide != home && *sourceSide != routeParallelSide(home)) ||
+      !branchFor(home).active || mergeFor(home).active)
     return false;
 
+  Lane& source = lane(*sourceSide);
+  const int after = slotIndexIn(source, afterBlockId);
+  if (after < 0)
+    return false;
+
+  const ChainSide otherPathSide =
+      *sourceSide == home ? routeParallelSide(home) : home;
+  Lane& otherPath = lane(otherPathSide);
+  if (after + 1 < static_cast<int>(otherPath.size())) {
+    for (auto it = otherPath.begin() + after + 1; it != otherPath.end(); ++it)
+      if (!isInsertBlock(*it))
+        return false;
+  }
+
   pushChainHistory();
-  shared.active = false;
-  if (pendingAddSide == laneSide)
-    pendingAddSide = shared.home;
+  Lane& tail = lane(routeTailSide(home));
+  auto cut = source.begin() + after + 1;
+  tail.assign(std::make_move_iterator(cut), std::make_move_iterator(source.end()));
+  source.erase(cut, source.end());
+  if (after + 1 < static_cast<int>(otherPath.size()))
+    otherPath.erase(otherPath.begin() + after + 1, otherPath.end());
+
+  SharedLane& merge = mergeFor(home);
+  merge.active = true;
+  merge.home = home;
+  merge.mergeFromParallel = *sourceSide == routeParallelSide(home);
+  for (const ChainSide pathSide : {home, routeParallelSide(home)}) {
+    Lane& current = lane(pathSide);
+    while (current.size() > 1 && isInsertBlock(current.back()))
+      current.pop_back();
+  }
   alignLaneLengths();
+  refreshVst3LatencyCompensation();
+  if (home == ChainSide::Right)
+    mergeMixerRightSnapPending = true;
+  else
+    mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
   bumpChainRevision();
   return true;
 }
 
-bool TONE3000Processor::clearChainBranch() {
-  return clearSharedLane(chainBranch, ChainSide::Head);
+bool TONE3000Processor::clearChainMerge(const juce::String& side) {
+  ChainEditFade editFade(*this);
+  juce::ScopedLock lock(chainMutex);
+  const ChainSide home = side.isEmpty()
+                             ? (chainMergeRight.active && !chainMerge.active
+                                    ? ChainSide::Right : ChainSide::Left)
+                             : routeHomeOf(chainSideFromName(side).value_or(ChainSide::Left));
+  SharedLane& merge = mergeFor(home);
+  if (!merge.active)
+    return false;
+  pushChainHistory();
+  merge.active = false;
+  alignLaneLengths();
+  refreshVst3LatencyCompensation();
+  if (home == ChainSide::Right)
+    mergeMixerRightSnapPending = true;
+  else
+    mergeMixerSnapPending = true;
+  triggerAsyncUpdate();
+  bumpChainRevision();
+  return true;
 }
 
-bool TONE3000Processor::clearChainMerge() {
-  return clearSharedLane(chainMerge, ChainSide::Tail);
+bool TONE3000Processor::clearChainBranch(const juce::String& side) {
+  ChainEditFade editFade(*this);
+  juce::ScopedLock lock(chainMutex);
+  const ChainSide home = side.isEmpty()
+                             ? (chainBranchRight.active && !chainBranch.active
+                                    ? ChainSide::Right : ChainSide::Left)
+                             : routeHomeOf(chainSideFromName(side).value_or(ChainSide::Left));
+  SharedLane& branch = branchFor(home);
+  if (!branch.active || mergeFor(home).active)
+    return false;
+  pushChainHistory();
+  branch.active = false;
+
+  // If Right is the selected mono rig, promote its complete path into the
+  // ordinary Left lane before removing the split. Keep the former Left
+  // channel on Right so a later stereo switch restores both channels.
+  const bool promoteRightMonoRoute =
+      home == ChainSide::Right && !stereoEnabled.load() && !chainBranch.active;
+  if (promoteRightMonoRoute) {
+    std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
+    std::swap(lane(ChainSide::Head), lane(ChainSide::HeadRight));
+    std::swap(lane(ChainSide::Parallel), lane(ChainSide::ParallelRight));
+    std::swap(lane(ChainSide::Tail), lane(ChainSide::TailRight));
+    pendingAddSide = ChainSide::Left;
+  } else if (pendingAddSide == routeParallelSide(home) ||
+             pendingAddSide == routeHeadSide(home) ||
+             pendingAddSide == routeTailSide(home)) {
+    pendingAddSide = home;
+  }
+
+  alignLaneLengths();
+  refreshVst3LatencyCompensation();
+  mergeMixerSnapPending = true;
+  mergeMixerRightSnapPending = true;
+  triggerAsyncUpdate();
+  bumpChainRevision();
+  return true;
+}
+
+bool TONE3000Processor::setChainBranchBalance(float balance, const juce::String& side) {
+  if (!std::isfinite(balance))
+    return false;
+  balance = juce::jlimit(0.0f, 1.0f, balance);
+  const ChainSide home = routeHomeOf(chainSideFromName(side).value_or(ChainSide::Left));
+  juce::ScopedLock lock(chainMutex);
+  SharedLane& branch = branchFor(home);
+  if (!branch.active || std::abs(branch.splitBalance - balance) < 0.0005f)
+    return false;
+  pushChainHistory("branch-split-balance:" + juce::String(chainSideName(home)));
+  branch.splitBalance = balance;
+  deferredRevisionBump();
+  return true;
+}
+
+bool TONE3000Processor::setChainMergeBalance(float balance, const juce::String& side) {
+  if (!std::isfinite(balance))
+    return false;
+  balance = juce::jlimit(0.0f, 1.0f, balance);
+  const ChainSide home = routeHomeOf(chainSideFromName(side).value_or(ChainSide::Left));
+  juce::ScopedLock lock(chainMutex);
+  SharedLane& branch = branchFor(home);
+  if (!branch.active || std::abs(branch.mergeBalance - balance) < 0.0005f)
+    return false;
+  pushChainHistory("branch-merge-balance:" + juce::String(chainSideName(home)));
+  branch.mergeBalance = balance;
+  deferredRevisionBump();
+  return true;
 }
 
 void TONE3000Processor::setActiveEditChain(const juce::String& side) {
@@ -1757,12 +1938,26 @@ bool TONE3000Processor::swapChains() {
   // global uniqueness is preserved); each lane's slot invariant moves
   // wholesale with its blocks.
   std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
-
-  // The shared lanes stay where they are; only their home chains moved.
-  chainBranch.home = otherSide(chainBranch.home);
-  chainMerge.home = otherSide(chainMerge.home);
+  std::swap(lane(ChainSide::Head), lane(ChainSide::HeadRight));
+  std::swap(lane(ChainSide::Parallel), lane(ChainSide::ParallelRight));
+  std::swap(lane(ChainSide::Tail), lane(ChainSide::TailRight));
+  std::swap(chainBranch, chainBranchRight);
+  std::swap(chainMerge, chainMergeRight);
+  chainBranch.home = ChainSide::Left;
+  chainMerge.home = ChainSide::Left;
+  chainBranchRight.home = ChainSide::Right;
+  chainMergeRight.home = ChainSide::Right;
+  if (pendingAddSide == ChainSide::Left || pendingAddSide == ChainSide::Right)
+    pendingAddSide = otherSide(pendingAddSide);
+  else if (pendingAddSide == ChainSide::Head) pendingAddSide = ChainSide::HeadRight;
+  else if (pendingAddSide == ChainSide::HeadRight) pendingAddSide = ChainSide::Head;
+  else if (pendingAddSide == ChainSide::Parallel) pendingAddSide = ChainSide::ParallelRight;
+  else if (pendingAddSide == ChainSide::ParallelRight) pendingAddSide = ChainSide::Parallel;
+  else if (pendingAddSide == ChainSide::Tail) pendingAddSide = ChainSide::TailRight;
+  else if (pendingAddSide == ChainSide::TailRight) pendingAddSide = ChainSide::Tail;
   alignLaneLengths();
   refreshVst3LatencyCompensation();
+  triggerAsyncUpdate();
 
   // Polarity flips describe the captures, so they travel with their lanes
   // (pans stay put: they're image placement, not chain state).
@@ -1909,8 +2104,9 @@ bool TONE3000Processor::toggleBlockPower(int position, bool rightLane) {
   {
     juce::ScopedLock lock(chainMutex);
     int seen = 0;
+    const ChainSide home = rightLane ? ChainSide::Right : ChainSide::Left;
     for (const ChainSide side :
-         {ChainSide::Head, rightLane ? ChainSide::Right : ChainSide::Left, ChainSide::Tail}) {
+         {routeHeadSide(home), home, routeTailSide(home)}) {
       for (const auto& block : lane(side)) {
         if (block->type == ChainBlockType::INSERT || seen++ != position)
           continue;
@@ -2176,40 +2372,87 @@ void TONE3000Processor::prepareVst3Block(ChainBlock& block) {
 }
 
 void TONE3000Processor::refreshVst3LatencyCompensation() {
-  auto laneLatencyBase = [](const Lane& l) {
+  const auto laneLatencyBase = [](const Lane& current) {
     int sum = 0;
-    for (const auto& b : l)
-      if (b && b->type == ChainBlockType::VST3 && b->loaded && b->enabled &&
-          b->vst3Instance != nullptr)
-        sum += juce::jmax(0, b->vst3LatencySamples.load());
+    for (const auto& block : current)
+      if (block && block->type == ChainBlockType::VST3 && block->loaded &&
+          block->enabled && block->vst3Instance != nullptr)
+        sum += juce::jmax(0, block->vst3LatencySamples.load());
     return sum;
   };
 
-  if (stereoEnabled.load()) {
-    const int latL = laneLatencyBase(lane(ChainSide::Left));
-    const int latR = laneLatencyBase(lane(ChainSide::Right));
-    if (latL > latR) {
-      vst3CompDelayL.setDelay(0);
-      vst3CompDelayR.setDelay(latL - latR);
-    } else if (latR > latL) {
-      vst3CompDelayL.setDelay(latR - latL);
-      vst3CompDelayR.setDelay(0);
-    } else {
-      vst3CompDelayL.setDelay(0);
-      vst3CompDelayR.setDelay(0);
-    }
+  const auto routeLatency = [&](ChainSide home) {
+    if (!branchFor(home).active)
+      return laneLatencyBase(lane(home));
+    const int head = laneLatencyBase(lane(routeHeadSide(home)));
+    const int main = laneLatencyBase(lane(home));
+    const int parallel = laneLatencyBase(lane(routeParallelSide(home)));
+    const int tail = mergeFor(home).active
+                         ? laneLatencyBase(lane(routeTailSide(home)))
+                         : 0;
+    return head + std::max(main, parallel) + tail;
+  };
+
+  // Plugin latency is reported in base-rate samples, whereas these rings
+  // process the oversampled chain buffers. Convert before comparing/applying
+  // the per-lane and final Left/Right compensation.
+  const int oversampleFactor = juce::jmax(1, chainOversampleFactor.load());
+  const auto toChainSamples = [oversampleFactor](int baseRateSamples) {
+    return vst3_latency_compensation::toChainSamples(baseRateSamples, oversampleFactor);
+  };
+  const auto setPairDelays = [](int mainLatency, int parallelLatency,
+                                LaneDelayLine& mainDelay,
+                                LaneDelayLine& parallelDelay) {
+    mainDelay.setDelay(juce::jmax(0, parallelLatency - mainLatency));
+    parallelDelay.setDelay(juce::jmax(0, mainLatency - parallelLatency));
+  };
+
+  if (chainBranch.active) {
+    const int main = laneLatencyBase(lane(ChainSide::Left));
+    const int parallel = laneLatencyBase(lane(ChainSide::Parallel));
+    setPairDelays(toChainSamples(main), toChainSamples(parallel),
+                  vst3CompDelayL, vst3CompDelayR);
+    setPairDelays(toChainSamples(main), toChainSamples(parallel),
+                  vst3CompDelayMonoL, vst3CompDelayMonoR);
   } else {
     vst3CompDelayL.setDelay(0);
     vst3CompDelayR.setDelay(0);
+    vst3CompDelayMonoL.setDelay(0);
+    vst3CompDelayMonoR.setDelay(0);
   }
 
-  const int head = laneLatencyBase(lane(ChainSide::Head));
-  const int left = laneLatencyBase(lane(ChainSide::Left));
-  const int right = stereoEnabled.load() ? laneLatencyBase(lane(ChainSide::Right)) : 0;
-  const int tail = laneLatencyBase(lane(ChainSide::Tail));
-  const int totalBase = head + std::max(left, right) + tail;
+  if (chainBranchRight.active) {
+    const int mainRight = laneLatencyBase(lane(ChainSide::Right));
+    const int parallelRight = laneLatencyBase(lane(ChainSide::ParallelRight));
+    setPairDelays(toChainSamples(mainRight), toChainSamples(parallelRight),
+                  vst3CompDelayMainRight, vst3CompDelayParallelRight);
+    setPairDelays(toChainSamples(mainRight), toChainSamples(parallelRight),
+                  vst3CompDelayMainRight2, vst3CompDelayParallelRight2);
+  } else {
+    vst3CompDelayMainRight.setDelay(0);
+    vst3CompDelayParallelRight.setDelay(0);
+    vst3CompDelayMainRight2.setDelay(0);
+    vst3CompDelayParallelRight2.setDelay(0);
+  }
 
-  const double ratio = hostSampleRate > 0.0 ? (hostSampleRate / kChainBaseSampleRate) : 1.0;
+  const bool stereo = stereoEnabled.load();
+  const int leftLatency = routeLatency(ChainSide::Left);
+  const int rightLatency = routeLatency(ChainSide::Right);
+  if (stereo) {
+    vst3CompDelayOther.setDelay(toChainSamples(juce::jmax(0, rightLatency - leftLatency)));
+    vst3CompDelaySelected.setDelay(toChainSamples(juce::jmax(0, leftLatency - rightLatency)));
+  } else {
+    vst3CompDelayOther.setDelay(0);
+    vst3CompDelaySelected.setDelay(0);
+  }
+
+  const ChainSide monoHome =
+      chainBranchRight.active && !chainBranch.active ? ChainSide::Right : ChainSide::Left;
+  const int totalBase = stereo ? std::max(leftLatency, rightLatency)
+                               : routeLatency(monoHome);
+  const double ratio = hostSampleRate > 0.0
+                           ? hostSampleRate / kChainBaseSampleRate
+                           : 1.0;
   vst3TotalLatencyHostSamples.store(static_cast<int>(std::lround(totalBase * ratio)));
 }
 

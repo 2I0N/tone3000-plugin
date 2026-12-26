@@ -34,45 +34,72 @@ inline ChainBlockType chainBlockTypeFromString(const juce::String& s) {
   return ChainBlockType::IR;
 }
 
-// The lanes of the chain, in signal order: Head, then Left and Right side by
-// side, then Tail. Left and Right are the two chains of stereo mode (Left
-// alone is the chain in mono mode). Head and Tail are the shared lanes of a
-// stereo rig: Head holds the blocks ahead of a branch, which run once and
-// feed both chains; Tail holds the blocks after a merge, which both chains
-// run through once they have joined. A shared lane holds blocks only while
-// its routing is set.
-enum class ChainSide { Head, Left, Right, Tail };
+// Head holds the selected channel's shared prefix. Left and Right remain
+// independent source channels in stereo mode. Parallel is the second
+// processing path for the selected channel; Tail holds its shared suffix.
+enum class ChainSide {
+  Head, Left, Right, Tail, Parallel,
+  HeadRight, TailRight, ParallelRight
+};
 
-constexpr int kNumLanes = 4;
-inline constexpr ChainSide kChainSides[kNumLanes] = {ChainSide::Head, ChainSide::Left,
-                                                     ChainSide::Right, ChainSide::Tail};
+constexpr int kNumLanes = 8;
+inline constexpr ChainSide kChainSides[kNumLanes] = {
+    ChainSide::Head, ChainSide::Left, ChainSide::Right, ChainSide::Tail,
+    ChainSide::Parallel, ChainSide::HeadRight, ChainSide::TailRight,
+    ChainSide::ParallelRight};
 inline int laneIndex(ChainSide side) { return static_cast<int>(side); }
-// The other of the two parallel chains (Left / Right only).
+// Main-channel counterpart. Call only with Left or Right.
 inline ChainSide otherSide(ChainSide side) {
   return side == ChainSide::Right ? ChainSide::Left : ChainSide::Right;
+}
+inline ChainSide routeHeadSide(ChainSide home) {
+  return home == ChainSide::Right ? ChainSide::HeadRight : ChainSide::Head;
+}
+inline ChainSide routeParallelSide(ChainSide home) {
+  return home == ChainSide::Right ? ChainSide::ParallelRight : ChainSide::Parallel;
+}
+inline ChainSide routeTailSide(ChainSide home) {
+  return home == ChainSide::Right ? ChainSide::TailRight : ChainSide::Tail;
+}
+inline ChainSide routeHomeOf(ChainSide side) {
+  return side == ChainSide::HeadRight || side == ChainSide::ParallelRight ||
+                 side == ChainSide::TailRight || side == ChainSide::Right
+             ? ChainSide::Right
+             : ChainSide::Left;
+}
+inline bool isRouteLane(ChainSide side) {
+  return side == ChainSide::Head || side == ChainSide::Parallel || side == ChainSide::Tail ||
+         side == ChainSide::HeadRight || side == ChainSide::ParallelRight ||
+         side == ChainSide::TailRight;
 }
 inline const char* chainSideName(ChainSide side) {
   switch (side) {
     case ChainSide::Head: return "head";
     case ChainSide::Tail: return "tail";
     case ChainSide::Right: return "right";
+    case ChainSide::Parallel: return "parallel";
+    case ChainSide::HeadRight: return "headRight";
+    case ChainSide::TailRight: return "tailRight";
+    case ChainSide::ParallelRight: return "parallelRight";
     case ChainSide::Left: break;
   }
   return "left";
 }
-// The lane a name from the UI or a snapshot refers to, if it is one.
 inline std::optional<ChainSide> chainSideFromName(const juce::String& name) {
   for (const ChainSide side : kChainSides)
     if (name == chainSideName(side))
       return side;
   return std::nullopt;
 }
-// The child of a ChainSnapshot that stores the lane's blocks.
 inline const char* chainSideTreeName(ChainSide side) {
   switch (side) {
     case ChainSide::Head: return "HeadChainBlocks";
     case ChainSide::Tail: return "TailChainBlocks";
     case ChainSide::Right: return "RightChainBlocks";
+    case ChainSide::Parallel: return "ParallelChainBlocks";
+    case ChainSide::HeadRight: return "HeadRightChainBlocks";
+    case ChainSide::TailRight: return "TailRightChainBlocks";
+    case ChainSide::ParallelRight: return "ParallelRightChainBlocks";
     case ChainSide::Left: break;
   }
   return "ChainBlocks";

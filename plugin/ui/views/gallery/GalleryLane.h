@@ -5,10 +5,10 @@
 // chain view joins the lane to a branch or merge point there (setRailEnds),
 // so the signal path reads unbroken whatever sits in the end slot. Add tiles
 // draw the same rail over themselves (railAt is the one rule for both).
-// In stereo, hover-revealed routing dots live on the connector gaps of the
-// two chains and open a menu that branches or merges the chains at that
-// gap. The dots on the branch and merge points themselves belong to no lane
-// (makeJunction). Tiles are keyed by block id and reused across resyncs.
+// Routing-gap dots live on the selected source and Parallel lanes. They open
+// a small menu for creating a split or placing the explicit join. The two
+// balance handles at the actual junctions are owned by ChainView. Tiles are
+// keyed by block id and reused across resyncs.
 #pragma once
 
 #include <juce_gui_basics/juce_gui_basics.h>
@@ -40,14 +40,10 @@ public:
 
   // Rebuild from a lane snapshot (native's, or the optimistic mirror).
   void setItems(const std::vector<ChainItem>& items, int tileSize);
-  // The routings this lane's gaps offer: none on a shared lane, in mono
-  // mode, while a drag is in flight (gap hit targets would fight drops), or
-  // once the rig has that routing (there is one branch and one merge).
+  // The routings this lane's gaps offer. Source lanes can offer a split;
+  // the selected Main and Parallel lanes can offer the join. Gap hit targets
+  // are hidden while a drag is in flight or once the corresponding route exists.
   void setRouting(bool stereo, bool canBranch, bool canMerge);
-  // The dot on a branch or merge point: a click removes that routing. The
-  // chain view places it where the lanes meet.
-  static std::unique_ptr<juce::Component> makeJunction(Services& services, help::Key hint, const juce::String& title,
-                                                       std::function<void()> onClear);
   // Whether the rail runs on past the first slot to the lane's left edge
   // and past the last slot to its right edge: set where a branch or merge
   // point meets that end of the lane.

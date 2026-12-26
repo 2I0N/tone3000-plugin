@@ -26,14 +26,35 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   if (chainBranch.active) {
     snapshot.setProperty("branched", true, nullptr);
     snapshot.setProperty("branchSide", chainSideName(chainBranch.home), nullptr);
+    snapshot.setProperty("branchSplitBalance", chainBranch.splitBalance, nullptr);
+    snapshot.setProperty("branchMergeBalance", chainBranch.mergeBalance, nullptr);
+    snapshot.setProperty("branchPhaseOffsetMs", chainBranch.phaseOffsetMs, nullptr);
+    snapshot.setProperty("branchPhaseInverted", chainBranch.phaseInverted, nullptr);
+    snapshot.setProperty("branchPhaseAligned", chainBranch.phaseAligned, nullptr);
   }
   if (chainMerge.active) {
     snapshot.setProperty("merged", true, nullptr);
-    snapshot.setProperty("mergeSide", chainSideName(chainMerge.home), nullptr);
+    snapshot.setProperty("mergeSide", "left", nullptr);
+    snapshot.setProperty("mergeFromParallel", chainMerge.mergeFromParallel, nullptr);
+  }
+  if (chainBranchRight.active) {
+    snapshot.setProperty("branchedRight", true, nullptr);
+    snapshot.setProperty("branchRightSplitBalance", chainBranchRight.splitBalance, nullptr);
+    snapshot.setProperty("branchRightMergeBalance", chainBranchRight.mergeBalance, nullptr);
+    snapshot.setProperty("branchRightPhaseOffsetMs", chainBranchRight.phaseOffsetMs, nullptr);
+    snapshot.setProperty("branchRightPhaseInverted", chainBranchRight.phaseInverted, nullptr);
+    snapshot.setProperty("branchRightPhaseAligned", chainBranchRight.phaseAligned, nullptr);
+  }
+  if (chainMergeRight.active) {
+    snapshot.setProperty("mergedRight", true, nullptr);
+    snapshot.setProperty("mergeRightFromParallel", chainMergeRight.mergeFromParallel, nullptr);
   }
   for (const ChainSide side : kChainSides) {
-    if ((side == ChainSide::Head && !chainBranch.active) ||
-        (side == ChainSide::Tail && !chainMerge.active))
+    if (((side == ChainSide::Head || side == ChainSide::Parallel) && !chainBranch.active) ||
+        (side == ChainSide::Tail && !chainMerge.active) ||
+        ((side == ChainSide::HeadRight || side == ChainSide::ParallelRight) &&
+         !chainBranchRight.active) ||
+        (side == ChainSide::TailRight && !chainMergeRight.active))
       continue;
     juce::ValueTree tree(chainSideTreeName(side));
     serializeChainToTree(lane(side), tree, includeModelData);
@@ -259,29 +280,49 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
   // single insert get padded there.
 }
 
-TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
-    const juce::ValueTree& stored, bool preserveCachedVst3State) {
+TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::ValueTree& stored,
+                                                bool preserveCachedVst3State) {
   Lane retired;
   if (!stored.isValid())
     return retired;
   const juce::ValueTree snapshot = chain_snapshot::migrated(stored);
-  // The restored chain is the whole truth: an audition ends here, its block
-  // reconciled like any other the snapshot does not hold.
   audition.reset();
 
   const auto homeOf = [&](const char* property) {
     return snapshot.getProperty(property).toString() == "right" ? ChainSide::Right
                                                                 : ChainSide::Left;
   };
-  chainBranch = {static_cast<bool>(snapshot.getProperty("branched", false)), homeOf("branchSide")};
-  chainMerge = {static_cast<bool>(snapshot.getProperty("merged", false)), homeOf("mergeSide")};
-  // Before any block loads: the placement sets the voice count they build.
+  chainBranch.active = static_cast<bool>(snapshot.getProperty("branched", false));
+  chainBranch.home = homeOf("branchSide");
+  chainBranch.splitBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchSplitBalance", 0.5)));
+  chainBranch.mergeBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchMergeBalance", 0.5)));
+  chainBranch.phaseOffsetMs = static_cast<float>(snapshot.getProperty("branchPhaseOffsetMs", 0.0));
+  chainBranch.phaseInverted = static_cast<bool>(snapshot.getProperty("branchPhaseInverted", false));
+  chainBranch.phaseAligned = static_cast<bool>(snapshot.getProperty("branchPhaseAligned", false));
+  chainMerge.active = static_cast<bool>(snapshot.getProperty("merged", false));
+  chainMerge.home = ChainSide::Left;
+  chainMerge.mergeFromParallel = static_cast<bool>(snapshot.getProperty("mergeFromParallel", false));
+
+  chainBranchRight.active = static_cast<bool>(snapshot.getProperty("branchedRight", false));
+  chainBranchRight.home = ChainSide::Right;
+  chainBranchRight.splitBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchRightSplitBalance", 0.5)));
+  chainBranchRight.mergeBalance = juce::jlimit(
+      0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchRightMergeBalance", 0.5)));
+  chainBranchRight.phaseOffsetMs = static_cast<float>(
+      snapshot.getProperty("branchRightPhaseOffsetMs", 0.0));
+  chainBranchRight.phaseInverted = static_cast<bool>(
+      snapshot.getProperty("branchRightPhaseInverted", false));
+  chainBranchRight.phaseAligned = static_cast<bool>(
+      snapshot.getProperty("branchRightPhaseAligned", false));
+  chainMergeRight.active = static_cast<bool>(snapshot.getProperty("mergedRight", false));
+  chainMergeRight.home = ChainSide::Right;
+  chainMergeRight.mergeFromParallel = static_cast<bool>(
+      snapshot.getProperty("mergeRightFromParallel", false));
   spreadPre.store(static_cast<bool>(snapshot.getProperty("spreadPre", false)));
 
-  // Park the live blocks of every lane by id, so the ones the snapshot still
-  // holds move back in, whichever lane it has them in, with their engines
-  // and model caches intact. A lane whose routing is not set has no tree and
-  // comes back empty.
   BlockPool live;
   for (auto& l : lanes) {
     for (auto& b : l)
@@ -292,8 +333,6 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   for (const ChainSide side : kChainSides)
     reconcileChainFromTree(snapshot.getChildWithName(chainSideTreeName(side)), lane(side), live,
                            preserveCachedVst3State);
-  // Whatever is still parked was removed by this restore; the caller
-  // destroys those after releasing chainMutex (engine teardown is heavy).
   for (auto& [id, b] : live) {
     if (b && b->type == ChainBlockType::VST3 && b->vst3Instance != nullptr &&
         b->vst3Listener != nullptr) {
@@ -308,31 +347,22 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   const bool wasStereo = stereoEnabled.load();
   const bool snapStereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
   stereoEnabled.store(snapStereo);
-
-  // Every lane gets its shape for the restored routing, so the rig comes
-  // back exactly as it looked when the snapshot was taken.
   alignLaneLengths();
-  enforceBranchInputMode();
 
-  // Mirrors setStereoMode: the right chain's engines must be ready before the
-  // audio thread starts running them. (The other lanes are always live, so
-  // their blocks are prepared as they load, like the Left chain's.)
-  if (snapStereo && !wasStereo && !preserveCachedVst3State)
-    prepareChain(lane(ChainSide::Right));
+  const bool snapRightMonoRoute =
+      !snapStereo && chainBranchRight.active && !chainBranch.active;
+  if (!preserveCachedVst3State) {
+    // A restore may change which side is mono, stereo, or parallel. Prepare
+    // the whole active graph, not just the ordinary Right Main lane.
+    prepareRoute(ChainSide::Left);
+    if (snapStereo || snapRightMonoRoute)
+      prepareRoute(ChainSide::Right);
+  }
 
-  // Engines kept by the reconciliation were built for the voice count in
-  // force when they loaded. A restore can move the requirement (a stereo
-  // snapshot landing while dual mono is selected, a different Spread
-  // placement, a DAW state carrying a different input mode than the
-  // instance had), so re-check it here; every
-  // restore path holds its fade until the queued loads settle.
   requeueNamEnginesForVoiceCount();
-
-  // Restores can add/remove/retire IR blocks wholesale (undo/redo, presets,
-  // project load), so resync the host-facing tail length.
   refreshIrTailLength();
   refreshVst3LatencyCompensation();
-
+  triggerAsyncUpdate();
   bumpChainRevision();
   return retired;
 }
