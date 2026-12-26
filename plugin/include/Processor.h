@@ -415,35 +415,18 @@ public:
   void setStereoMode(bool enabled);
   bool isStereoMode() const { return stereoEnabled.load(); }
 
-  // Chain routing: the two chains of a stereo rig can share blocks at
-  // either end. The shared blocks live in lanes of their own, so the rig is
-  // four lanes in signal order:
-  //
-  //   Head ──┬── Left ──┬── Tail
-  //          └── Right ─┘
-  //
-  // A branch makes the Head live: its blocks run once and feed both chains.
-  // A merge makes the Tail live: the MergeMixer mixes the chains onto one
-  // bus and the Tail's blocks run on it (stereo, or mono when a NAM follows;
-  // see MergeMixer.h). Branch point and merge point are the boundaries
-  // between lanes. They belong to no block and no chain, so nothing an edit
-  // does moves or removes them.
-  //
-  // Split one source channel after the selected slot. Its prefix moves to
-  // Head, then that channel feeds its main lane and the Parallel lane. Stereo
-  // mode leaves the unselected channel untouched; mono mode uses Left.
-  // An explicit merge moves the shared suffix to Tail. Without one, the two
-  // paths sum at the chain output. Structural edits are fade-spliced.
+  // Chain routing: one source channel can be split into two parallel paths.
+  // The selected prefix moves to Head; the selected channel then feeds its
+  // Main lane and Parallel. In stereo mode the other source channel remains
+  // independent. The two paths are summed at the explicit merge point (with
+  // any following effects in Tail), or at the chain output when no explicit
+  // Tail is present. Structural edits are fade-spliced.
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId);
   bool clearChainBranch();
-  bool setChainBranchStereoSplit(bool stereo); // legacy API, unused
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId);
   bool clearChainMerge();
-  bool setChainMergeLevelDb(float levelDb); // legacy API, unused
   bool setChainBranchBalance(float balance);
   bool setChainMergeBalance(float balance);
-  static constexpr float kMinMergeLevelDb = -24.0f;
-  static constexpr float kMaxMergeLevelDb = 12.0f;
 
   // How a stereo source feeds the chain(s). Interfaces usually expose stereo
   // pairs (line 1+2) even when only one jack is plugged in, and a DAW's
@@ -1300,8 +1283,6 @@ private:
   struct SharedLane {
     bool active{false};
     ChainSide home{ChainSide::Left};
-    bool stereoSplit{false}; // retained only for old snapshots
-    float levelDb{0.0f};     // retained only for old snapshots
     float splitBalance{0.5f};
     float mergeBalance{0.5f};
     float phaseOffsetMs{0.0f};

@@ -209,13 +209,6 @@ bool ChainStore::clearBranch() {
                "Branch removed. The shared effects went back to their chain.", "Could not remove branch.");
 }
 
-bool ChainStore::setBranchStereoSplit(bool stereo) {
-  const bool changed = run([&] { return backend_.setChainBranchStereoSplit(stereo); });
-  if (changed)
-    help::announce(stereo ? "Branch split set to Stereo." : "Branch split set to Mono.");
-  return changed;
-}
-
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainMerge(toString(side), afterBlockId); },
                "Parallel paths merged. The following effects now process their sum.",
@@ -227,9 +220,6 @@ bool ChainStore::clearMerge() {
                "Merge removed. The shared effects went back to their chain.", "Could not remove merge.");
 }
 
-void ChainStore::setMergeLevelDb(double levelDb) {
-  backend_.setChainMergeLevelDb(static_cast<float>(levelDb));
-}
 void ChainStore::setBranchBalance(double balance) {
   backend_.setChainBranchBalance(static_cast<float>(balance));
 }

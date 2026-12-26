@@ -70,10 +70,8 @@ public:
   virtual bool swapChains() = 0;
   virtual bool setChainBranch(const juce::String& side, const std::string& afterBlockId) = 0;
   virtual bool clearChainBranch() = 0;
-  virtual bool setChainBranchStereoSplit(bool stereo) { return false; }
   virtual bool setChainMerge(const juce::String& side, const std::string& afterBlockId) = 0;
   virtual bool clearChainMerge() = 0;
-  virtual bool setChainMergeLevelDb(float levelDb) { return false; }
   virtual bool setChainBranchBalance(float balance) { return false; }
   virtual bool setChainMergeBalance(float balance) { return false; }
   virtual void setStereoMode(bool enabled) = 0;

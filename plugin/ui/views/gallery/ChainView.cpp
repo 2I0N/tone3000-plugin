@@ -270,11 +270,9 @@ void ChainView::syncFromNative() {
     rail_.setVisible(stereo());
     resized();
   }
-  // The chains reach the output as one mono signal: a mono rig, or a merge
-  // an amp follows. Any other merge keeps the pans: they place the chains
-  // on the bus the shared blocks process.
-  const bool mergedMono = state.stereoEnabled && state.stereoOutput && state.merge && state.merge->mono;
-  rail_.setMonoSum(state.stereoEnabled && (!state.stereoOutput || mergedMono), mergedMono);
+  // A channel-local parallel merge does not sum Left and Right together.
+  // The pan rail is mono only when the actual output device is mono.
+  rail_.setMonoSum(state.stereoEnabled && !state.stereoOutput, false);
   if (!dragging_) {
     lanes_ = native_;
     applyLanes();

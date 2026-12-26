@@ -1719,7 +1719,7 @@ MergeMixerParams TONE3000Processor::mergeMixerParams(bool stereoBus) const {
             .parallelPaths = true};
   }
   return {.balance = cacheOutputBalance,
-          .outputGainDb = chainMerge.levelDb,
+          .outputGainDb = 0.0f,
           .panLeft = cacheChainPanLeft,
           .panRight = cacheChainPanRight,
           .soloLeft = cacheChainSoloLeft,

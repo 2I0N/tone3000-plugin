@@ -26,7 +26,6 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   if (chainBranch.active) {
     snapshot.setProperty("branched", true, nullptr);
     snapshot.setProperty("branchSide", chainSideName(chainBranch.home), nullptr);
-    snapshot.setProperty("branchStereoSplit", false, nullptr);
     snapshot.setProperty("branchSplitBalance", chainBranch.splitBalance, nullptr);
     snapshot.setProperty("branchMergeBalance", chainBranch.mergeBalance, nullptr);
     snapshot.setProperty("branchPhaseOffsetMs", chainBranch.phaseOffsetMs, nullptr);
@@ -36,7 +35,6 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   if (chainMerge.active) {
     snapshot.setProperty("merged", true, nullptr);
     snapshot.setProperty("mergeSide", chainSideName(chainMerge.home), nullptr);
-    snapshot.setProperty("mergeLevelDb", 0.0f, nullptr);
     snapshot.setProperty("mergeFromParallel", chainMerge.mergeFromParallel, nullptr);
   }
   for (const ChainSide side : kChainSides) {
@@ -283,7 +281,6 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   };
   chainBranch.active = static_cast<bool>(snapshot.getProperty("branched", false));
   chainBranch.home = homeOf("branchSide");
-  chainBranch.stereoSplit = false;
   chainBranch.splitBalance = juce::jlimit(
       0.0f, 1.0f, static_cast<float>(snapshot.getProperty("branchSplitBalance", 0.5)));
   chainBranch.mergeBalance = juce::jlimit(
@@ -293,7 +290,6 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(
   chainBranch.phaseAligned = static_cast<bool>(snapshot.getProperty("branchPhaseAligned", false));
   chainMerge.active = static_cast<bool>(snapshot.getProperty("merged", false));
   chainMerge.home = chainBranch.home;
-  chainMerge.levelDb = 0.0f;
   chainMerge.mergeFromParallel = static_cast<bool>(snapshot.getProperty("mergeFromParallel", false));
   // Before any block loads: the placement sets the voice count they build.
   spreadPre.store(static_cast<bool>(snapshot.getProperty("spreadPre", false)));

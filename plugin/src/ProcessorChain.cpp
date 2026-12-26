@@ -1214,8 +1214,8 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   juce::uint32 revision = 0;
   std::vector<BlockRow> left, right, head, tail, parallel;
   bool stereo = false, canUndo = false, canRedo = false, branched = false, merged = false,
-       mergeMono = false, branchStereoSplit = false, mergeFromParallel = false;
-  float mergeLevelDb = 0.0f, splitBalance = 0.5f, mergeBalance = 0.5f, phaseOffsetMs = 0.0f;
+       mergeFromParallel = false;
+  float splitBalance = 0.5f, mergeBalance = 0.5f, phaseOffsetMs = 0.0f;
   bool phaseInverted = false, phaseAligned = false;
   std::string branchHome = "left";
   bool canPaste = false, atDefault = false, stereoIr = false;
@@ -1329,8 +1329,6 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
 
     branched = chainBranch.active;
     merged = chainMerge.active;
-    branchStereoSplit = false;
-    mergeLevelDb = 0.0f;
     if (branched) {
       branchHome = chainSideName(chainBranch.home);
       splitBalance = chainBranch.splitBalance;
@@ -1481,7 +1479,6 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   // bus by the pans. Both are objects so they can grow fields.
   if (branched) {
     juce::DynamicObject::Ptr branch = new juce::DynamicObject();
-    branch->setProperty("stereoSplit", branchStereoSplit);
     branch->setProperty("home", juce::String(branchHome));
     branch->setProperty("splitBalance", splitBalance);
     branch->setProperty("mergeBalance", mergeBalance);
@@ -1492,8 +1489,6 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   }
   if (merged) {
     juce::DynamicObject::Ptr merge = new juce::DynamicObject();
-    merge->setProperty("mono", mergeMono);
-    merge->setProperty("levelDb", mergeLevelDb);
     merge->setProperty("fromParallel", mergeFromParallel);
     state->setProperty("merge", juce::var(merge.get()));
   }
@@ -1727,7 +1722,6 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   parallel.push_back(makeInsertBlock());
   chainBranch.active = true;
   chainBranch.home = *home;
-  chainBranch.stereoSplit = false;
   chainBranch.splitBalance = 0.5f;
   chainBranch.mergeBalance = 0.5f;
   chainBranch.phaseOffsetMs = 0.0f;
@@ -1744,9 +1738,6 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   bumpChainRevision();
   return true;
 }
-
-// Kept for older callers, but the new graph always splits one selected channel.
-bool TONE3000Processor::setChainBranchStereoSplit(bool) { return false; }
 
 bool TONE3000Processor::setChainMerge(const juce::String& side,
                                       const std::string& afterBlockId) {
@@ -1787,7 +1778,6 @@ bool TONE3000Processor::setChainMerge(const juce::String& side,
   chainMerge.active = true;
   chainMerge.home = chainBranch.home;
   chainMerge.mergeFromParallel = *sourceSide == ChainSide::Parallel;
-  chainMerge.levelDb = 0.0f;
   for (const ChainSide path : {chainBranch.home, ChainSide::Parallel}) {
     Lane& l = lane(path);
     while (l.size() > 1 && isInsertBlock(l.back()))
@@ -1852,8 +1842,6 @@ bool TONE3000Processor::clearChainBranch() {
   bumpChainRevision();
   return true;
 }
-
-bool TONE3000Processor::setChainMergeLevelDb(float) { return false; }
 
 bool TONE3000Processor::setChainBranchBalance(float balance) {
   if (!std::isfinite(balance))

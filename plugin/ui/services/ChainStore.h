@@ -71,10 +71,8 @@ public:
   bool swapChains();
   bool setBranch(ChainSide side, const std::string& afterBlockId);
   bool clearBranch();
-  bool setBranchStereoSplit(bool stereo);
   bool setMerge(ChainSide side, const std::string& afterBlockId);
   bool clearMerge();
-  void setMergeLevelDb(double levelDb);
   void setBranchBalance(double balance);
   void setMergeBalance(double balance);
   // Fire-and-forget (safe at drag rates); no resync.

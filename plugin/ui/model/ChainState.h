@@ -175,11 +175,9 @@ struct ActivePreset {
   juce::String name;
 };
 
-// The rig's routing. A branched rig runs the blocks of `chainHead` once and
-// feeds both chains from them; a merged rig joins the chains and runs the
-// blocks of `chainTail` on the result. `mono`: the chains are summed to one
-// signal at the merge (an amp in the tail, or a mono rig) instead of being
-// placed on a stereo bus by the pans.
+// The rig's routing. A split runs `chainHead` once, then feeds the selected
+// source channel's Main and Parallel paths. A merge joins those paths only;
+// the other stereo source channel remains independent.
 struct ChainBranch {
   std::string home = "left";
   float splitBalance = 0.5f;
@@ -187,11 +185,8 @@ struct ChainBranch {
   float phaseOffsetMs = 0.0f;
   bool phaseInverted = false;
   bool phaseAligned = false;
-  bool stereoSplit = false; // legacy serialized field
 };
 struct ChainMerge {
-  bool mono = false; // legacy output-image field
-  float levelDb = 0.0f; // legacy output-gain field
   bool fromParallel = false;
 };
 

@@ -48,10 +48,8 @@ public:
   bool swapChains() override;
   bool setChainBranch(const juce::String& side, const std::string& afterBlockId) override;
   bool clearChainBranch() override;
-  bool setChainBranchStereoSplit(bool stereo) override;
   bool setChainMerge(const juce::String& side, const std::string& afterBlockId) override;
   bool clearChainMerge() override;
-  bool setChainMergeLevelDb(float levelDb) override;
   bool setChainBranchBalance(float balance) override;
   bool setChainMergeBalance(float balance) override;
   void setStereoMode(bool enabled) override;

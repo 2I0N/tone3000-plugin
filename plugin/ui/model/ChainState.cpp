@@ -217,7 +217,6 @@ ChainState ChainState::parse(const juce::var& v) {
     s.chainRight = list<ChainItem>(v, "chainRight", parseItem);
   if (v["branch"].isObject()) {
     s.branch = ChainBranch{};
-    s.branch->stereoSplit = boolean(v["branch"], "stereoSplit", false);
     s.branch->home = str(v["branch"], "home", "left").toStdString();
     s.branch->splitBalance = static_cast<float>(num(v["branch"], "splitBalance", 0.5));
     s.branch->mergeBalance = static_cast<float>(num(v["branch"], "mergeBalance", 0.5));
@@ -229,8 +228,6 @@ ChainState ChainState::parse(const juce::var& v) {
   }
   if (v["merge"].isObject()) {
     s.merge = ChainMerge{};
-    s.merge->mono = boolean(v["merge"], "mono", false);
-    s.merge->levelDb = static_cast<float>(num(v["merge"], "levelDb", 0.0));
     s.merge->fromParallel = boolean(v["merge"], "fromParallel", false);
     s.chainTail = list<ChainItem>(v, "chainTail", parseItem);
   }
