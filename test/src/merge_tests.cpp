@@ -54,7 +54,7 @@ TEST(ChainParallelMergeTest, MergeCanBePlacedOnTheParallelPathAndRemoved) {
   state = proc.getChainState(-1);
   EXPECT_FALSE(state["merge"].isObject());
   EXPECT_FALSE(state["chainTail"].isArray());
-  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+"}));
+  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+", "+", "+"}));
 
   ASSERT_TRUE(proc.undoChain());
   EXPECT_TRUE(proc.getChainState(-1)["merge"].isObject());
@@ -75,8 +75,8 @@ TEST(ChainParallelMergeTest, ClearingAMergeReturnsTheSuffixToItsOriginalPath) {
   ASSERT_TRUE(proc.clearChainMerge());
   state = proc.getChainState(-1);
   EXPECT_FALSE(state["merge"].isObject());
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-main", "blk-tail", "+"}));
-  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-main", "blk-tail", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+", "+", "+"}));
   EXPECT_TRUE(proc.clearChainBranch());
 }
 
@@ -108,8 +108,8 @@ TEST(ChainSnapshotMigrationTest, OldSharedStereoRoutingIsFlattenedWithoutDroppin
   EXPECT_FALSE(state["merge"].isObject());
   EXPECT_FALSE(state["chainHead"].isArray());
   EXPECT_FALSE(state["chainTail"].isArray());
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-head", "blk-left", "blk-tail", "+"}));
-  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-head", "blk-left", "blk-tail", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right", "+", "+", "+", "+"}));
 }
 
 TEST(ChainSnapshotMigrationTest, OldTapBranchesAreFlattenedIntoTheirSourceChain) {
@@ -132,6 +132,6 @@ TEST(ChainSnapshotMigrationTest, OldTapBranchesAreFlattenedIntoTheirSourceChain)
   const auto state = proc.getChainState(-1);
   EXPECT_FALSE(state["branch"].isObject());
   EXPECT_EQ(laneOf(state, "chainRight"),
-            (LaneIds{"blk-before", "blk-tap", "blk-after", "+"}));
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-left", "+", "+"}));
+            (LaneIds{"blk-before", "blk-tap", "blk-after", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-left", "+", "+", "+", "+"}));
 }

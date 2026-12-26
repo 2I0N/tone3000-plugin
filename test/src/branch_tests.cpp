@@ -32,7 +32,7 @@ TEST(ChainParallelTest, CanSplitAMonoChainAndClearWithoutDroppingEffects) {
   ASSERT_TRUE(state["branch"].isObject());
   EXPECT_EQ(state["branch"]["home"].toString(), "left");
   EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"blk-a"}));
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-b", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-b", "+", "+", "+"}));
   EXPECT_TRUE(state["chainParallel"].isArray());
 
   ASSERT_TRUE(proc.clearChainBranch());
@@ -40,7 +40,7 @@ TEST(ChainParallelTest, CanSplitAMonoChainAndClearWithoutDroppingEffects) {
   EXPECT_FALSE(state["branch"].isObject());
   EXPECT_FALSE(state["chainHead"].isArray());
   EXPECT_FALSE(state["chainParallel"].isArray());
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-a", "blk-b", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-a", "blk-b", "+", "+", "+"}));
 }
 
 TEST(ChainParallelTest, SplittingEitherStereoChannelLeavesTheOtherLaneUntouched) {
@@ -60,9 +60,9 @@ TEST(ChainParallelTest, SplittingEitherStereoChannelLeavesTheOtherLaneUntouched)
     EXPECT_EQ(state["branch"]["home"].toString(), splitRight ? "right" : "left");
     EXPECT_EQ(laneOf(state, "chainHead"),
               (LaneIds{splitRight ? "right-a" : "left-a"}));
-    EXPECT_EQ(laneOf(state, "chain"), splitRight ? leftBefore : LaneIds({"left-b", "+"}));
+    EXPECT_EQ(laneOf(state, "chain"), splitRight ? leftBefore : LaneIds({"left-b", "+", "+", "+"}));
     EXPECT_EQ(laneOf(state, "chainRight"),
-              splitRight ? LaneIds({"right-b", "+"}) : rightBefore);
+              splitRight ? LaneIds({"right-b", "+", "+", "+"}) : rightBefore);
     EXPECT_TRUE(state["chainParallel"].isArray());
   }
 }
@@ -77,16 +77,16 @@ TEST(ChainParallelTest, MovingBlocksIntoParallelKeepsBothPathsDistinct) {
 
   const auto split = proc.getChainState(-1);
   EXPECT_EQ(laneOf(split, "chainHead"), (LaneIds{"blk-shared"}));
-  EXPECT_EQ(laneOf(split, "chain"), (LaneIds{"blk-main", "blk-main-tail", "+"}));
-  EXPECT_EQ(laneOf(split, "chainParallel"), (LaneIds{"blk-parallel", "+"}));
-  EXPECT_EQ(laneOf(split, "chainRight"), (LaneIds{"blk-unselected", "+", "+"}));
+  EXPECT_EQ(laneOf(split, "chain"), (LaneIds{"blk-main", "blk-main-tail", "+", "+"}));
+  EXPECT_EQ(laneOf(split, "chainParallel"), (LaneIds{"blk-parallel", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(split, "chainRight"), (LaneIds{"blk-unselected", "+", "+", "+", "+"}));
 
   ASSERT_TRUE(proc.clearChainBranch());
   const auto flattened = laneOf(proc.getChainState(-1), "chain");
   for (const auto* id : {"blk-shared", "blk-main", "blk-main-tail", "blk-parallel"})
     EXPECT_NE(std::find(flattened.begin(), flattened.end(), id), flattened.end()) << id;
   EXPECT_EQ(laneOf(proc.getChainState(-1), "chainRight"),
-            (LaneIds{"blk-unselected", "+", "+"}));
+            (LaneIds{"blk-unselected", "+", "+", "+", "+"}));
 }
 
 TEST(ChainParallelTest, RightOriginSplitRemainsTheActiveMonoChainWhenStereoIsDisabled) {
@@ -100,13 +100,13 @@ TEST(ChainParallelTest, RightOriginSplitRemainsTheActiveMonoChainWhenStereoIsDis
   EXPECT_EQ(state["branch"]["home"].toString(), "right");
   EXPECT_EQ(state["activeSide"].toString(), "right");
   EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"blk-right"}));
-  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+", "+", "+"}));
 
   proc.setStereoMode(true);
   state = proc.getChainState(-1);
   EXPECT_TRUE(static_cast<bool>(state["stereoEnabled"]));
-  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-left", "+", "+"}));
-  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+"}));
+  EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-left", "+", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-right-tail", "+", "+", "+"}));
 }
 
 TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
@@ -149,6 +149,6 @@ TEST(ChainParallelTest, ParallelLaneAndBalancesSurviveAStateRoundTrip) {
   EXPECT_NEAR(static_cast<double>(state["branch"]["splitBalance"]), 0.31, 1e-6);
   EXPECT_NEAR(static_cast<double>(state["branch"]["mergeBalance"]), 0.72, 1e-6);
   EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"blk-shared"}));
-  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+"}));
-  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-leftover", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+", "+", "+"}));
+  EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-leftover", "+", "+", "+", "+"}));
 }
