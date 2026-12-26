@@ -1482,7 +1482,7 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   if (branched) {
     juce::DynamicObject::Ptr branch = new juce::DynamicObject();
     branch->setProperty("stereoSplit", branchStereoSplit);
-    branch->setProperty("home", branchHome);
+    branch->setProperty("home", juce::String(branchHome));
     branch->setProperty("splitBalance", splitBalance);
     branch->setProperty("mergeBalance", mergeBalance);
     branch->setProperty("phaseOffsetMs", phaseOffsetMs);
