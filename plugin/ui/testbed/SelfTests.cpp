@@ -2544,8 +2544,8 @@ struct RoutingTests : juce::UnitTest {
       expect(splitControl != nullptr, "split junction exposes its hover balance control");
       expect(mergeControl != nullptr, "merge junction exposes its hover balance control");
 
-      chain.setBranchBalance(0.25);
-      chain.setMergeBalance(0.75);
+      chain.setBranchBalance(0.25, ChainSide::left);
+      chain.setMergeBalance(0.75, ChainSide::left);
       expect(LiveScenario::until([&] {
         return chain.state().branch &&
                std::abs(chain.state().branch->splitBalance - 0.25f) < 0.001f &&
