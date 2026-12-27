@@ -1223,6 +1223,8 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   std::vector<BlockRow> headRight, tailRight, parallelRight;
   bool stereo = false, canUndo = false, canRedo = false;
   bool branched = false, merged = false, mergeFromParallel = false;
+  bool mergeGlobal = false, mergeMono = false;
+  juce::String mergeHome = "left";
   bool branchedRight = false, mergedRight = false, mergeFromParallelRight = false;
   float splitBalance = 0.5f, mergeBalance = 0.5f, phaseOffsetMs = 0.0f;
   float splitBalanceRight = 0.5f, mergeBalanceRight = 0.5f, phaseOffsetMsRight = 0.0f;
@@ -1368,6 +1370,9 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     if (mergedRight)
       copyLane(ChainSide::TailRight, tailRight);
     mergeFromParallel = chainMerge.mergeFromParallel;
+    mergeGlobal = chainMerge.stereoMerge;
+    mergeHome = chainSideName(chainMerge.home);
+    mergeMono = mergeGlobal && (!stereoOut || mergeTailHasNam(chainMerge.home));
     mergeFromParallelRight = chainMergeRight.mergeFromParallel;
 
     canUndo = chainHistory.canUndo();
@@ -1516,10 +1521,9 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   if (merged) {
     juce::DynamicObject::Ptr merge = new juce::DynamicObject();
     merge->setProperty("fromParallel", mergeFromParallel);
-    merge->setProperty("global", chainMerge.stereoMerge);
-    merge->setProperty("mono", chainMerge.stereoMerge &&
-                                      (!stereoOut || mergeTailHasNam(chainMerge.home)));
-    merge->setProperty("home", chainSideName(chainMerge.home));
+    merge->setProperty("global", mergeGlobal);
+    merge->setProperty("mono", mergeMono);
+    merge->setProperty("home", mergeHome);
     state->setProperty("merge", juce::var(merge.get()));
   }
   if (branchedRight) {
