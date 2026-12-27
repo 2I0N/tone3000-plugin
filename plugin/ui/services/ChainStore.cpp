@@ -211,8 +211,8 @@ bool ChainStore::clearBranch(ChainSide home) {
 
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainMerge(toString(side), afterBlockId); },
-               "Parallel paths merged. The following effects now process their sum.",
-               "Could not merge here. Choose a point on one of the two parallel paths.");
+               "Merge added. The following effects now process the combined signal.",
+               "Could not merge here. Choose a valid point on the signal chain.");
 }
 
 bool ChainStore::clearMerge(ChainSide home) {
