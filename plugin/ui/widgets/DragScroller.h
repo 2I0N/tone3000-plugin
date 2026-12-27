@@ -71,6 +71,10 @@ public:
   // to it (a field's label above it, the next row below). Default none.
   void setFocusMargin(int margin) { focusMargin_ = margin; }
 
+  // Register middle-button panning on the viewed content and all of its
+  // current descendants. Call after rebuilding dynamic child components.
+  void setMiddlePanTarget(juce::Component* target);
+
   // A press inside `c` has become a pan of a scroller around it, so the
   // release should not count as a click (Clickable does this itself).
   static bool panning(const juce::Component& c);
@@ -124,6 +128,7 @@ private:
   int focusMargin_ = 0;
   float wheelRemainder_ = 0;  // sub-pixel carry between wheel events
   std::unique_ptr<MiddlePanListener> middlePanListener_;
+  juce::Component::SafePointer<juce::Component> middlePanTarget_;
   bool middlePanning_ = false;
   juce::Point<int> middlePanLast_;
   // Who owns the current wheel burst, and when it last saw an event.
