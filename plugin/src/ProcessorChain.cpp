@@ -1630,6 +1630,20 @@ void TONE3000Processor::setStereoMode(bool enabled) {
     return;
 
   pushChainHistory();
+
+  // The stereo Left/Right merge is a stereo-only topology. Put its chosen
+  // suffix back on its source channel before entering mono mode, so the
+  // dormant second channel is never accidentally replaced by a shared tail.
+  if (!enabled && chainMerge.active && chainMerge.stereoMerge) {
+    Lane& source = lane(chainMerge.home);
+    Lane& tail = lane(ChainSide::Tail);
+    source.insert(source.end(), std::make_move_iterator(tail.begin()),
+                  std::make_move_iterator(tail.end()));
+    tail.clear();
+    chainMerge.active = false;
+    chainMerge.stereoMerge = false;
+  }
+
   stereoEnabled.store(enabled);
   if (!enabled)
     pendingAddSide = ChainSide::Left;
@@ -1713,6 +1727,16 @@ void TONE3000Processor::alignLaneLengths() {
   // again and the original Left chain must still be available.
   normalizeRoute(ChainSide::Left);
   normalizeRoute(ChainSide::Right);
+
+  // The restored stereo merge uses the same shared Tail as the channel-local
+  // graphs, but it follows both complete source channels rather than a
+  // Main/Parallel pair on one channel.
+  if (chainMerge.active && chainMerge.stereoMerge) {
+    keepOneSlot(lane(ChainSide::Tail));
+    const int pathColumns = static_cast<int>(
+        std::max(lane(ChainSide::Left).size(), lane(ChainSide::Right).size()));
+    normalizeLaneInserts(lane(ChainSide::Tail), pathColumns);
+  }
 }
 
 // Add a split after the selected channel's slot. Left and Right are separate
@@ -1724,7 +1748,7 @@ bool TONE3000Processor::setChainBranch(const juce::String& side,
   const auto home = chainSideFromName(side);
   if (!home || (*home != ChainSide::Left && *home != ChainSide::Right) ||
       (*home == ChainSide::Right && !stereoEnabled.load()) ||
-      branchFor(*home).active)
+      (chainMerge.active && chainMerge.stereoMerge) || branchFor(*home).active)
     return false;
 
   Lane& source = lane(*home);
@@ -1776,8 +1800,46 @@ bool TONE3000Processor::setChainMerge(const juce::String& side,
   if (!sourceSide)
     return false;
   const ChainSide home = routeHomeOf(*sourceSide);
+
+  // With no channel-local split, the familiar Stereo-mode Merge joins the
+  // Left and Right source chains and runs a shared Tail after their sum.
+  // It is intentionally exclusive with the newer per-channel parallel
+  // graphs: the two topologies have different signal-flow meanings.
+  if (!branchFor(home).active) {
+    if (!stereoEnabled.load() || anyChainBranchActive() || anyChainMergeActive() ||
+        (*sourceSide != ChainSide::Left && *sourceSide != ChainSide::Right))
+      return false;
+
+    Lane& source = lane(*sourceSide);
+    const int after = slotIndexIn(source, afterBlockId);
+    if (after < 0)
+      return false;
+
+    pushChainHistory();
+    Lane& tail = lane(ChainSide::Tail);
+    auto cut = source.begin() + after + 1;
+    tail.assign(std::make_move_iterator(cut), std::make_move_iterator(source.end()));
+    source.erase(cut, source.end());
+    for (const ChainSide channel : {ChainSide::Left, ChainSide::Right}) {
+      Lane& current = lane(channel);
+      while (current.size() > 1 && isInsertBlock(current.back()))
+        current.pop_back();
+    }
+
+    chainMerge.active = true;
+    chainMerge.home = *sourceSide;
+    chainMerge.mergeFromParallel = false;
+    chainMerge.stereoMerge = true;
+    alignLaneLengths();
+    refreshVst3LatencyCompensation();
+    mergeMixerSnapPending = true;
+    triggerAsyncUpdate();
+    bumpChainRevision();
+    return true;
+  }
+
   if ((*sourceSide != home && *sourceSide != routeParallelSide(home)) ||
-      !branchFor(home).active || mergeFor(home).active)
+      mergeFor(home).active)
     return false;
 
   Lane& source = lane(*sourceSide);
@@ -1825,6 +1887,27 @@ bool TONE3000Processor::setChainMerge(const juce::String& side,
 bool TONE3000Processor::clearChainMerge(const juce::String& side) {
   ChainEditFade editFade(*this);
   juce::ScopedLock lock(chainMutex);
+
+  // The global stereo merge owns one shared Tail and is always cleared as a
+  // whole, regardless of which channel's merge gap originally created it.
+  if (chainMerge.active && chainMerge.stereoMerge) {
+    pushChainHistory();
+    Lane& source = lane(chainMerge.home);
+    Lane& tail = lane(ChainSide::Tail);
+    source.insert(source.end(), std::make_move_iterator(tail.begin()),
+                  std::make_move_iterator(tail.end()));
+    tail.clear();
+    chainMerge.active = false;
+    chainMerge.stereoMerge = false;
+    chainMerge.mergeFromParallel = false;
+    alignLaneLengths();
+    refreshVst3LatencyCompensation();
+    mergeMixerSnapPending = true;
+    triggerAsyncUpdate();
+    bumpChainRevision();
+    return true;
+  }
+
   const ChainSide home = side.isEmpty()
                              ? (chainMergeRight.active && !chainMerge.active
                                     ? ChainSide::Right : ChainSide::Left)
@@ -1948,13 +2031,20 @@ bool TONE3000Processor::swapChains() {
   std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
   std::swap(lane(ChainSide::Head), lane(ChainSide::HeadRight));
   std::swap(lane(ChainSide::Parallel), lane(ChainSide::ParallelRight));
-  std::swap(lane(ChainSide::Tail), lane(ChainSide::TailRight));
+  const bool globalStereoMerge = chainMerge.active && chainMerge.stereoMerge;
+  if (globalStereoMerge) {
+    // The shared stereo Tail stays shared; only the source channel chosen
+    // as its merge point changes sides.
+    chainMerge.home = otherSide(chainMerge.home);
+  } else {
+    std::swap(lane(ChainSide::Tail), lane(ChainSide::TailRight));
+    std::swap(chainMerge, chainMergeRight);
+    chainMerge.home = ChainSide::Left;
+    chainMergeRight.home = ChainSide::Right;
+  }
   std::swap(chainBranch, chainBranchRight);
-  std::swap(chainMerge, chainMergeRight);
   chainBranch.home = ChainSide::Left;
-  chainMerge.home = ChainSide::Left;
   chainBranchRight.home = ChainSide::Right;
-  chainMergeRight.home = ChainSide::Right;
   if (pendingAddSide == ChainSide::Left || pendingAddSide == ChainSide::Right)
     pendingAddSide = otherSide(pendingAddSide);
   else if (pendingAddSide == ChainSide::Head) pendingAddSide = ChainSide::HeadRight;
