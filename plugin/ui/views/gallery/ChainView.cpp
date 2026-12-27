@@ -198,12 +198,16 @@ public:
 ChainView::ChainView(Services& services)
     : services_(services),
       rail_(services),
-      scroller_(std::make_unique<DragScroller>(DragScroller::Axis::horizontal)),
+      scroller_(std::make_unique<DragScroller>(DragScroller::Axis::both)),
       column_(std::make_unique<Column>()) {
   addChildComponent(rail_);
   scroller_->setViewedComponent(column_.get(), false);
   scroller_->setFocusMargin(gallery::kEdgeFadeWidth);
   scroller_->onScroll = [this] { saveScroll(); };
+  scroller_->onZoom = [this](float delta) {
+    // The wheel's normalized delta works for both notched mice and trackpads.
+    setZoom(zoom_ * std::pow(1.12f, delta));
+  };
   addAndMakeVisible(*scroller_);
 
   for (const auto side : kChainSides) {
@@ -291,7 +295,19 @@ ChainView::~ChainView() {
   services_.chain.removeListener(this);
 }
 
-int ChainView::tileSize() const { return gallery::tileSize(stereo()); }
+int ChainView::tileSize() const {
+  return juce::jmax(48, juce::roundToInt(static_cast<float>(gallery::tileSize(stereo())) * zoom_));
+}
+
+void ChainView::setZoom(float factor) {
+  if (dragging_) return;
+  const float next = juce::jlimit(0.45f, 1.35f, factor);
+  if (std::abs(next - zoom_) < 0.001f) return;
+  const auto before = scroller_->getViewPosition();
+  zoom_ = next;
+  applyLanes();  // rebuilds tile geometry and both scroll extents
+  scroller_->setViewPosition(before);
+}
 
 // State
 void ChainView::chainChanged(const ChainState&) { syncFromNative(); }
@@ -504,11 +520,15 @@ void ChainView::layoutColumn() {
   const int leftRows = rightMonoRoute ? 0 : (leftBranched ? 2 : 1);
   const int rightRows = showRight ? (rightBranched ? 2 : 1) : 0;
   const int rowCount = leftRows + rightRows;
-  const int height = scroller_->getHeight();
-  const int lanesHeight = tileSizePx * rowCount + gallery::kLaneGap * (rowCount - 1);
+  const int laneGap = juce::jmax(12, juce::roundToInt(gallery::kLaneGap * zoom_));
+  const int verticalMargin = juce::jmax(20, juce::roundToInt(gallery::kEdgeFadeWidth * zoom_));
+  const int lanesHeight = tileSizePx * rowCount + laneGap * juce::jmax(0, rowCount - 1);
+  // Let the viewed component grow vertically when all channel rows do not
+  // fit. A short single-row chain remains centred in the available viewport.
+  const int height = juce::jmax(scroller_->getHeight(), lanesHeight + verticalMargin * 2);
   const int top = (height - lanesHeight) / 2;
   const auto rowY = [&](int row) {
-    return static_cast<float>(top + row * (tileSizePx + gallery::kLaneGap) + tileSizePx / 2);
+    return static_cast<float>(top + row * (tileSizePx + laneGap) + tileSizePx / 2);
   };
 
   const auto layoutRoute = [&](ChainSide home, int mainRow, bool branched, bool merged) {
@@ -583,15 +603,25 @@ void ChainView::layoutColumn() {
 
   column_->setSize(std::max(scroller_->getWidth(), xEnd + gallery::kEdgeFadeWidth), height);
   column_->repaint();
+
+  if (restorePending_ && scroller_->getWidth() > 0 &&
+      (!lanes_.of(ChainSide::left).empty() || !lanes_.of(ChainSide::right).empty())) {
+    restorePending_ = false;
+    const int savedX = services_.prefs.session[UiPrefs::kChainScroll].getIntValue();
+    const int savedY = services_.prefs.session[UiPrefs::kChainScrollY].getIntValue();
+    if (savedX > 0 || savedY > 0) scroller_->setViewPosition(savedX, savedY);
+  }
 }
 
 void ChainView::saveScroll() {
   if (restorePending_) return;  // layout clamps before the restore, not the user
   services_.prefs.session[UiPrefs::kChainScroll] = juce::String(scroller_->getViewPositionX());
+  services_.prefs.session[UiPrefs::kChainScrollY] = juce::String(scroller_->getViewPositionY());
 }
 
 void ChainView::returnToGallery() {
   services_.prefs.session.erase(UiPrefs::kChainScroll);
+  services_.prefs.session.erase(UiPrefs::kChainScrollY);
   scroller_->setViewPosition(0, 0);
 }
 
