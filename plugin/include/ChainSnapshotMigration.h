@@ -28,6 +28,12 @@ inline juce::ValueTree migrated(const juce::ValueTree& snapshot) {
   static const juce::Identifier branchAfter("branchAfterBlockId");
   static const juce::Identifier branchSide("branchSide");
 
+  // New global stereo-merge snapshots already use the channel-local lane
+  // names and the shared Tail. Do not flatten this topology as if it were
+  // the obsolete legacy Head/Left/Right/Tail routing.
+  if (static_cast<bool>(snapshot.getProperty("mergeGlobal", false)))
+    return snapshot;
+
   const bool leftParallel = snapshot.getChildWithName(parallelLane).isValid();
   const bool rightParallel = snapshot.getChildWithName("ParallelRightChainBlocks").isValid();
   const bool hasLegacyTap = snapshot.hasProperty(branchAfter);
