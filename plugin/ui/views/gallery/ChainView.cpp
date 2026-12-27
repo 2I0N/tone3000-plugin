@@ -367,6 +367,7 @@ void ChainView::applyLanes() {
   applyRouting(!dragging_);
   describeTiles();
   layoutColumn();
+  scroller_->setMiddlePanTarget(column_.get());
   if (!focusedId.empty())
     if (const auto side = lanes_.sideOf(focusedId))
       if (auto* moved = lane(*side).tileFor(focusedId))
