@@ -138,8 +138,9 @@ TEST(ChainParallelMergeTest, RightRouteCanMergeFromParallelAndRestoreItsOwnSuffi
   state = proc.getChainState(-1);
   EXPECT_TRUE(state["branch"].isObject());
   EXPECT_FALSE(state["branchRight"].isObject());
+  EXPECT_EQ(laneOf(state, "chainHead"), (LaneIds{"left-a"}));
   EXPECT_EQ(laneOf(state, "chain"),
-            (LaneIds{"left-a", "left-b", "+", "+", "+"}));
+            (LaneIds{"left-b", "+", "+", "+"}));
   const auto flattenedRight = laneOf(state, "chainRight");
   EXPECT_NE(std::find(flattenedRight.begin(), flattenedRight.end(), "right-a"),
             flattenedRight.end());
