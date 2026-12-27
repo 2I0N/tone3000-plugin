@@ -6,18 +6,51 @@
 
 #include <algorithm>
 
-TEST(ChainParallelMergeTest, MergeRequiresAnActiveParallelSplit) {
+TEST(ChainStereoMergeTest, MergeWithoutASplitJoinsBothStereoChannelsIntoSharedTail) {
   ChainTestProcessor proc;
-  seedStereoChains(proc, {"blk-a"}, {});
+  seedStereoChains(proc, {"blk-left", "blk-left-tail"}, {"blk-right", "blk-right-tail"});
+
+  ASSERT_TRUE(proc.setChainMerge("left", "blk-left"));
+  auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["merge"].isObject());
+  EXPECT_TRUE(static_cast<bool>(state["merge"]["global"]));
+  EXPECT_EQ(state["merge"]["home"].toString(), "left");
+  EXPECT_EQ(laneOf(state, "chainTail").front(), "blk-left-tail");
+  EXPECT_EQ(laneOf(state, "chain").front(), "blk-left");
+  EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-right");
+
+  // A global stereo merge and channel-local splits are mutually exclusive.
+  EXPECT_FALSE(proc.setChainBranch("left", "blk-left"));
+
+  // The shared merge can be removed from its single junction even when the
+  // caller identifies the other stereo lane.
+  ASSERT_TRUE(proc.clearChainMerge("right"));
+  state = proc.getChainState(-1);
+  EXPECT_FALSE(state["merge"].isObject());
+  EXPECT_FALSE(state["chainTail"].isArray());
+  EXPECT_NE(std::find(laneOf(state, "chain").begin(), laneOf(state, "chain").end(),
+                      "blk-left-tail"),
+            laneOf(state, "chain").end());
+
+  // Undo restores the global routing marker and the separate shared suffix.
+  ASSERT_TRUE(proc.undoChain());
+  state = proc.getChainState(-1);
+  ASSERT_TRUE(state["merge"].isObject());
+  EXPECT_TRUE(static_cast<bool>(state["merge"]["global"]));
+  EXPECT_EQ(laneOf(state, "chainTail").front(), "blk-left-tail");
+}
+
+TEST(ChainStereoMergeTest, LeavingStereoModeReturnsTheSharedTailToItsSourceChannel) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"blk-left", "blk-left-tail"}, {"blk-right", "blk-right-tail"});
+  ASSERT_TRUE(proc.setChainMerge("left", "blk-left"));
+
+  proc.setStereoMode(false);
   const auto state = proc.getChainState(-1);
-  const std::string firstBlock = (*state["chain"].getArray())[0]["blockId"].toString().toStdString();
-
-  EXPECT_FALSE(proc.setChainMerge("left", firstBlock));
-  EXPECT_FALSE(proc.getChainState(-1)["merge"].isObject());
-
-  ASSERT_TRUE(proc.setChainBranch("left", firstBlock));
-  EXPECT_FALSE(proc.setChainMerge("right", firstBlock));
-  EXPECT_FALSE(proc.setChainMerge("tail", firstBlock));
+  EXPECT_FALSE(state["merge"].isObject());
+  EXPECT_FALSE(state["chainTail"].isArray());
+  const auto left = laneOf(state, "chain");
+  EXPECT_NE(std::find(left.begin(), left.end(), "blk-left-tail"), left.end());
 }
 
 TEST(ChainParallelMergeTest, MergeRejectsAJoinBeforeTheOtherPathHasReachedIt) {
@@ -80,6 +113,33 @@ TEST(ChainParallelMergeTest, ClearingAMergeReturnsTheSuffixToItsOriginalPath) {
   EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-main", "blk-tail", "+", "+"}));
   EXPECT_EQ(laneOf(state, "chainParallel"), (LaneIds{"blk-parallel", "+", "+", "+"}));
   EXPECT_TRUE(proc.clearChainBranch());
+}
+
+TEST(ChainSnapshotMigrationTest, NewGlobalStereoMergeKeepsItsSharedTailAndHome) {
+  ChainTestProcessor proc;
+  juce::ValueTree snapshot("ChainSnapshot");
+  snapshot.setProperty("stereoEnabled", true, nullptr);
+  snapshot.setProperty("merged", true, nullptr);
+  snapshot.setProperty("mergeGlobal", true, nullptr);
+  snapshot.setProperty("mergeSide", "right", nullptr);
+
+  juce::ValueTree left("ChainBlocks");
+  left.appendChild(makeIrBlockTree("left-main", 21, 221), nullptr);
+  snapshot.appendChild(left, nullptr);
+  juce::ValueTree right("RightChainBlocks");
+  right.appendChild(makeIrBlockTree("right-main", 22, 222), nullptr);
+  snapshot.appendChild(right, nullptr);
+  juce::ValueTree tail("TailChainBlocks");
+  tail.appendChild(makeIrBlockTree("right-tail", 23, 223), nullptr);
+  snapshot.appendChild(tail, nullptr);
+
+  proc.restoreFromTree(snapshot);
+  const auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["merge"].isObject());
+  EXPECT_TRUE(static_cast<bool>(state["merge"]["global"]));
+  EXPECT_EQ(state["merge"]["home"].toString(), "right");
+  EXPECT_EQ(laneOf(state, "chainTail").front(), "right-tail");
+  EXPECT_EQ(laneOf(state, "chainRight").front(), "right-main");
 }
 
 TEST(ChainSnapshotMigrationTest, OldSharedStereoRoutingIsFlattenedWithoutDroppingBlocks) {
