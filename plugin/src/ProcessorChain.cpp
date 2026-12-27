@@ -2053,8 +2053,10 @@ bool TONE3000Processor::swapChains() {
   else if (pendingAddSide == ChainSide::HeadRight) pendingAddSide = ChainSide::Head;
   else if (pendingAddSide == ChainSide::Parallel) pendingAddSide = ChainSide::ParallelRight;
   else if (pendingAddSide == ChainSide::ParallelRight) pendingAddSide = ChainSide::Parallel;
-  else if (pendingAddSide == ChainSide::Tail) pendingAddSide = ChainSide::TailRight;
-  else if (pendingAddSide == ChainSide::TailRight) pendingAddSide = ChainSide::Tail;
+  else if (!globalStereoMerge && pendingAddSide == ChainSide::Tail)
+    pendingAddSide = ChainSide::TailRight;
+  else if (pendingAddSide == ChainSide::TailRight)
+    pendingAddSide = ChainSide::Tail;
   alignLaneLengths();
   refreshVst3LatencyCompensation();
   triggerAsyncUpdate();
