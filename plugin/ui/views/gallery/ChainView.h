@@ -37,6 +37,9 @@ public:
 
   // Preset load / reset: back to the gallery at the left edge.
   void returnToGallery();
+  // Scale the tile grid while keeping its current scroll position.
+  void setZoom(float factor);
+  float zoomFactor() const { return zoom_; }
 
   // Open the detail takeover for a block.
   std::function<void(const std::string& blockId)> onOpenBlock;
@@ -131,6 +134,7 @@ private:
   std::unique_ptr<DragScroller> scroller_;
   std::unique_ptr<Column> column_;
   bool restorePending_ = true;
+  float zoom_ = 1.0f;
   std::array<std::unique_ptr<GalleryLane>, kNumLanes> laneViews_;  // by ChainSide
   std::array<Junction, 2> branchPoints_, mergePoints_;
   Junction& branchPoint(ChainSide home) { return branchPoints_[home == ChainSide::right ? 1 : 0]; }
