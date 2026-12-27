@@ -48,22 +48,25 @@ Ids idsOf(const juce::ValueTree& snapshot, const char* lane) {
 TEST(ChainSnapshotMigration, CurrentSnapshotsPassThroughUntouched) {
   juce::ValueTree current("ChainSnapshot");
   current.setProperty("stereoEnabled", true, nullptr);
-  current.setProperty("branched", true, nullptr);
-  current.setProperty("branchSide", "right", nullptr);
-  current.appendChild(juce::ValueTree("HeadChainBlocks"), nullptr);
+  current.setProperty("branchedRight", true, nullptr);
+  current.appendChild(juce::ValueTree("HeadRightChainBlocks"), nullptr);
+  current.appendChild(juce::ValueTree("ParallelRightChainBlocks"), nullptr);
   const auto out = chain_snapshot::migrated(current);
   EXPECT_TRUE(out == current);  // the same tree, not a copy
 }
 
-TEST(ChainSnapshotMigration, TrunkBlocksUpToTheTapBecomeTheHead) {
+TEST(ChainSnapshotMigration, TrunkTapIsFlattenedBackIntoItsSourceChain) {
   const auto in = legacy(true, {"a", "b", "c", "ins-1"}, {"x", "ins-2"}, "left", "b");
   const auto out = chain_snapshot::migrated(in);
 
-  EXPECT_TRUE(static_cast<bool>(out.getProperty("branched")));
-  EXPECT_EQ(out.getProperty("branchSide").toString(), "left");
+  // The former shared Head/Left/Right topology cannot be represented by
+  // today's channel-local parallel graph. Migration preserves the original
+  // signal order and removes only the obsolete routing metadata.
+  EXPECT_FALSE(static_cast<bool>(out.getProperty("branched")));
+  EXPECT_FALSE(out.hasProperty("branchSide"));
   EXPECT_FALSE(out.hasProperty("branchAfterBlockId"));
-  EXPECT_EQ(idsOf(out, "HeadChainBlocks"), (Ids{"a", "b"}));
-  EXPECT_EQ(idsOf(out, "ChainBlocks"), (Ids{"c", "ins-1"}));
+  EXPECT_FALSE(out.getChildWithName("HeadChainBlocks").isValid());
+  EXPECT_EQ(idsOf(out, "ChainBlocks"), (Ids{"a", "b", "c", "ins-1"}));
   EXPECT_EQ(idsOf(out, "RightChainBlocks"), (Ids{"x", "ins-2"}));
 
   // The stored tree is not modified: migration works on a copy.
@@ -71,18 +74,21 @@ TEST(ChainSnapshotMigration, TrunkBlocksUpToTheTapBecomeTheHead) {
   EXPECT_EQ(idsOf(in, "ChainBlocks"), (Ids{"a", "b", "c", "ins-1"}));
 }
 
-TEST(ChainSnapshotMigration, ARightTrunkGivesItsBlocksToTheHead) {
+TEST(ChainSnapshotMigration, RightTapIsFlattenedBackIntoTheRightChain) {
   const auto out = chain_snapshot::migrated(legacy(true, {"x"}, {"a", "b"}, "right", "a"));
-  EXPECT_EQ(out.getProperty("branchSide").toString(), "right");
-  EXPECT_EQ(idsOf(out, "HeadChainBlocks"), (Ids{"a"}));
+  EXPECT_FALSE(static_cast<bool>(out.getProperty("branched")));
+  EXPECT_FALSE(out.hasProperty("branchSide"));
+  EXPECT_FALSE(out.hasProperty("branchAfterBlockId"));
+  EXPECT_FALSE(out.getChildWithName("HeadChainBlocks").isValid());
   EXPECT_EQ(idsOf(out, "ChainBlocks"), (Ids{"x"}));
-  EXPECT_EQ(idsOf(out, "RightChainBlocks"), (Ids{"b"}));
+  EXPECT_EQ(idsOf(out, "RightChainBlocks"), (Ids{"a", "b"}));
 }
 
-TEST(ChainSnapshotMigration, EmptySlotsAheadOfTheTapTravelWithIt) {
+TEST(ChainSnapshotMigration, EmptySlotsKeepTheirPositionWhenTheTapIsFlattened) {
   const auto out = chain_snapshot::migrated(legacy(true, {"ins-0", "a", "b"}, {}, "left", "a"));
-  EXPECT_EQ(idsOf(out, "HeadChainBlocks"), (Ids{"ins-0", "a"}));
-  EXPECT_EQ(idsOf(out, "ChainBlocks"), (Ids{"b"}));
+  EXPECT_FALSE(static_cast<bool>(out.getProperty("branched")));
+  EXPECT_FALSE(out.getChildWithName("HeadChainBlocks").isValid());
+  EXPECT_EQ(idsOf(out, "ChainBlocks"), (Ids{"ins-0", "a", "b"}));
 }
 
 TEST(ChainSnapshotMigration, UnbranchedAndStaleTapsRestoreUnbranched) {
@@ -102,14 +108,16 @@ TEST(ChainSnapshotMigration, UnbranchedAndStaleTapsRestoreUnbranched) {
 // Mono mode played the Left chain alone. A dormant branch on the Left chain
 // keeps playing the same blocks through the head; one on the Right chain
 // would add blocks mono mode never played, so it is dropped.
-TEST(ChainSnapshotMigration, AMonoSnapshotKeepsPlayingWhatItPlayed) {
+TEST(ChainSnapshotMigration, MonoSnapshotKeepsItsAudibleBlocksWithoutRestoringAnOldSplit) {
   const auto leftTrunk = chain_snapshot::migrated(legacy(false, {"a", "b"}, {"x"}, "left", "a"));
-  EXPECT_TRUE(static_cast<bool>(leftTrunk.getProperty("branched")));
-  EXPECT_EQ(idsOf(leftTrunk, "HeadChainBlocks"), (Ids{"a"}));
-  EXPECT_EQ(idsOf(leftTrunk, "ChainBlocks"), (Ids{"b"}));
+  EXPECT_FALSE(static_cast<bool>(leftTrunk.getProperty("branched")));
+  EXPECT_FALSE(leftTrunk.getChildWithName("HeadChainBlocks").isValid());
+  EXPECT_EQ(idsOf(leftTrunk, "ChainBlocks"), (Ids{"a", "b"}));
+  EXPECT_EQ(idsOf(leftTrunk, "RightChainBlocks"), (Ids{"x"}));
 
   const auto rightTrunk = chain_snapshot::migrated(legacy(false, {"a"}, {"x", "y"}, "right", "x"));
-  EXPECT_FALSE(rightTrunk.hasProperty("branched"));
+  EXPECT_FALSE(static_cast<bool>(rightTrunk.getProperty("branched")));
+  EXPECT_FALSE(rightTrunk.getChildWithName("HeadChainBlocks").isValid());
   EXPECT_EQ(idsOf(rightTrunk, "ChainBlocks"), (Ids{"a"}));
   EXPECT_EQ(idsOf(rightTrunk, "RightChainBlocks"), (Ids{"x", "y"}));
 }
@@ -120,9 +128,9 @@ TEST(ChainSnapshotMigration, MigratingTwiceChangesNothing) {
   EXPECT_TRUE(twice.isEquivalentTo(once));
 }
 
-// The restore path: a legacy state loads into the head lane, and what the
-// processor then saves is the current shape.
-TEST(ChainSnapshotMigration, ALegacyStateRestoresBranchedAndSavesInTheCurrentShape) {
+// The restore path: a legacy shared-stereo tap is flattened on load, and
+// the processor then saves the resulting current channel-local state.
+TEST(ChainSnapshotMigration, LegacyStateRestoresFlattenedAndSavesInTheCurrentShape) {
   juce::ValueTree rig("ChainSnapshot");
   rig.setProperty("stereoEnabled", true, nullptr);
   rig.setProperty("branchSide", "left", nullptr);
@@ -138,28 +146,27 @@ TEST(ChainSnapshotMigration, ALegacyStateRestoresBranchedAndSavesInTheCurrentSha
   proc.restoreFromTree(rig, "stereo");
 
   const juce::var state = proc.getChainState(-1);
-  EXPECT_TRUE(state["branch"].isObject());
-  EXPECT_EQ(laneOf(state, "chainHead"), (Ids{"blk-a"}));
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_FALSE(state["chainHead"].isArray());
+  EXPECT_EQ(state["inputMode"].toString(), "stereo");
   const auto leftNow = laneOf(state, "chain");
-  ASSERT_FALSE(leftNow.empty());
-  EXPECT_EQ(leftNow.front(), "blk-b");
+  ASSERT_GE(leftNow.size(), 2u);
+  EXPECT_EQ(leftNow[0], "blk-a");
+  EXPECT_EQ(leftNow[1], "blk-b");
   EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-x");
-  // A branched rig has one source: the stereo feed the old state carried
-  // is resolved to a definite channel, as it was on load before.
-  EXPECT_NE(state["inputMode"].toString(), "stereo");
 
-  // Removing the branch returns the shared block to the chain it came from.
-  ASSERT_TRUE(proc.clearChainBranch());
-  const auto unbranched = laneOf(proc.getChainState(-1), "chain");
-  ASSERT_GE(unbranched.size(), 2u);
-  EXPECT_EQ(unbranched[0], "blk-a");
-  EXPECT_EQ(unbranched[1], "blk-b");
-
-  // And back: the saved state is in the current shape and restores as is.
-  ASSERT_TRUE(proc.undoChain());
+  // Saving and restoring must keep the migrated order without reintroducing
+  // the legacy split or losing the independent Right channel.
   juce::MemoryBlock saved;
   proc.getStateInformation(saved);
   ChainTestProcessor reloaded;
   reloaded.setStateInformation(saved.getData(), static_cast<int>(saved.getSize()));
-  EXPECT_EQ(laneOf(reloaded.getChainState(-1), "chainHead"), (Ids{"blk-a"}));
+  const juce::var restored = reloaded.getChainState(-1);
+  EXPECT_FALSE(restored["branch"].isObject());
+  EXPECT_FALSE(restored["chainHead"].isArray());
+  const auto roundTripped = laneOf(restored, "chain");
+  ASSERT_GE(roundTripped.size(), 2u);
+  EXPECT_EQ(roundTripped[0], "blk-a");
+  EXPECT_EQ(roundTripped[1], "blk-b");
+  EXPECT_EQ(laneOf(restored, "chainRight").front(), "blk-x");
 }
