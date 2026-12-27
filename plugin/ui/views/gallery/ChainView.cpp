@@ -420,6 +420,9 @@ void ChainView::applyRouting(bool interactive) {
       branchJunction.dot->setBalanceEnabled(true);
       branchJunction.dot->setVisible(false);
       mergeJunction.dot->setBalanceEnabled(false);
+      mergeJunction.dot->setTitle("Stereo merge");
+      mergeJunction.dot->setHelpText(
+          "Stereo merge. Left and Right join here and the shared Tail follows. Right-click or double-click to remove.");
       mergeJunction.dot->setValue(0.5f);
       mergeJunction.dot->setVisible(interactive && home == ChainSide::left);
     }
@@ -451,8 +454,13 @@ void ChainView::applyRouting(bool interactive) {
 
     auto& branchJunction = branchPoint(home);
     auto& mergeJunction = mergePoint(home);
+    const juce::String prefix = home == ChainSide::right ? "Right " : "Left ";
     branchJunction.dot->setBalanceEnabled(true);
     mergeJunction.dot->setBalanceEnabled(true);
+    branchJunction.dot->setTitle(
+        prefix + "parallel split balance. Drag up to favor Main, down to favor Parallel.");
+    mergeJunction.dot->setTitle(
+        prefix + "parallel merge balance. Drag up to favor Main, down to favor Parallel.");
     branchJunction.dot->setVisible(interactive && available && branch.has_value());
     mergeJunction.dot->setVisible(interactive && available && branch.has_value());
     if (branch) {
