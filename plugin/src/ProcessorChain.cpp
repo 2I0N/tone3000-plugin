@@ -1378,10 +1378,6 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
     atDefault = isChainAtDefault();
     presetId = activePresetId;
     presetName = activePresetName;
-    if (merged || mergedRight)
-      mergeMono = (!stereo || !stereoOut ||
-                   (merged && mergeTailHasNam(ChainSide::Left)) ||
-                   (mergedRight && mergeTailHasNam(ChainSide::Right)));
     activeSide = chainSideName(activeEditSide());
   }
 
