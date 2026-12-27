@@ -1639,13 +1639,21 @@ void TONE3000Processor::setStereoMode(bool enabled) {
   // suffix back on its source channel before entering mono mode, so the
   // dormant second channel is never accidentally replaced by a shared tail.
   if (!enabled && chainMerge.active && chainMerge.stereoMerge) {
-    Lane& source = lane(chainMerge.home);
+    // Mono mode processes the Left lane. If the user made the global merge
+    // from Right, promote that complete source route before appending Tail;
+    // the former Left source remains on Right for a later Stereo switch.
+    if (chainMerge.home == ChainSide::Right)
+      std::swap(lane(ChainSide::Left), lane(ChainSide::Right));
+
+    Lane& source = lane(ChainSide::Left);
     Lane& tail = lane(ChainSide::Tail);
     source.insert(source.end(), std::make_move_iterator(tail.begin()),
                   std::make_move_iterator(tail.end()));
     tail.clear();
     chainMerge.active = false;
     chainMerge.stereoMerge = false;
+    chainMerge.mergeFromParallel = false;
+    chainMerge.home = ChainSide::Left;
   }
 
   stereoEnabled.store(enabled);
