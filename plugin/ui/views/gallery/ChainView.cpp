@@ -328,9 +328,11 @@ void ChainView::syncFromNative() {
     rail_.setVisible(stereo());
     resized();
   }
-  // A channel-local parallel merge does not sum Left and Right together.
-  // The pan rail is mono only when the actual output device is mono.
-  rail_.setMonoSum(state.stereoEnabled && !state.stereoOutput, false);
+  // A channel-local parallel merge keeps Left and Right independent.
+  // A global stereo merge can fold its shared bus to mono when its Tail
+  // contains a NAM; the pan rail reflects that as well as a mono device.
+  const bool globalMergeMono = state.merge && state.merge->global && state.merge->mono;
+  rail_.setMonoSum(state.stereoEnabled && (!state.stereoOutput || globalMergeMono), false);
   if (!dragging_) {
     lanes_ = native_;
     applyLanes();
