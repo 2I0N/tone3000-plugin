@@ -236,6 +236,7 @@ ChainState ChainState::parse(const juce::var& v) {
     s.merge = ChainMerge{};
     s.merge->fromParallel = boolean(v["merge"], "fromParallel", false);
     s.merge->global = boolean(v["merge"], "global", false);
+    s.merge->mono = boolean(v["merge"], "mono", false);
     s.merge->home = chainSideFromString(str(v["merge"], "home", "left"));
     s.chainTail = list<ChainItem>(v, "chainTail", parseItem);
   }
