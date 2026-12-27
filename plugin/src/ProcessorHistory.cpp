@@ -34,8 +34,10 @@ juce::ValueTree TONE3000Processor::captureChainSnapshot(bool includeModelData) c
   }
   if (chainMerge.active) {
     snapshot.setProperty("merged", true, nullptr);
-    snapshot.setProperty("mergeSide", "left", nullptr);
+    snapshot.setProperty("mergeSide", chainSideName(chainMerge.home), nullptr);
     snapshot.setProperty("mergeFromParallel", chainMerge.mergeFromParallel, nullptr);
+    if (chainMerge.stereoMerge)
+      snapshot.setProperty("mergeGlobal", true, nullptr);
   }
   if (chainBranchRight.active) {
     snapshot.setProperty("branchedRight", true, nullptr);
@@ -302,8 +304,9 @@ TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::Valu
   chainBranch.phaseInverted = static_cast<bool>(snapshot.getProperty("branchPhaseInverted", false));
   chainBranch.phaseAligned = static_cast<bool>(snapshot.getProperty("branchPhaseAligned", false));
   chainMerge.active = static_cast<bool>(snapshot.getProperty("merged", false));
-  chainMerge.home = ChainSide::Left;
+  chainMerge.home = homeOf("mergeSide");
   chainMerge.mergeFromParallel = static_cast<bool>(snapshot.getProperty("mergeFromParallel", false));
+  chainMerge.stereoMerge = static_cast<bool>(snapshot.getProperty("mergeGlobal", false));
 
   chainBranchRight.active = static_cast<bool>(snapshot.getProperty("branchedRight", false));
   chainBranchRight.home = ChainSide::Right;
