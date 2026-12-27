@@ -59,12 +59,22 @@ class ChainView::JunctionControl final : public juce::Component {
 public:
   explicit JunctionControl(const juce::String& title) {
     setTitle(title);
-    setHelpText(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click or press Delete to remove the routing.");
+    setHelpText(title + ". Drag the white circle up to favor Main and down to favor Parallel. Right-click or double-click to remove the routing; Delete also works when focused.");
     setWantsKeyboardFocus(true);
+    // This is a dedicated drag control inside a scrollable signal chain.
+    // Its vertical drag must change the control, not pan the viewport.
+    setViewportIgnoreDragFlag(true);
+    setMouseCursor(juce::MouseCursor::UpDownResizeCursor);
   }
 
   std::function<void(float)> onChange;
   std::function<void()> onClear;
+
+  void setBalanceEnabled(bool enabled) {
+    if (balanceEnabled_ == enabled) return;
+    balanceEnabled_ = enabled;
+    repaint();
+  }
 
   void setValue(float next) {
     next = juce::jlimit(0.0f, 1.0f, next);
@@ -74,28 +84,30 @@ public:
   }
 
   void paint(juce::Graphics& g) override {
-    const float cy = getHeight() * 0.5f;
+    constexpr float kInset = 12.0f;
+    const float cx = getWidth() * 0.5f;
+    const float top = kInset;
+    const float bottom = juce::jmax(top + 1.0f, static_cast<float>(getHeight()) - kInset);
+    const float knobY = balanceEnabled_ ? top + (bottom - top) * value_
+                                       : (top + bottom) * 0.5f;
+
     if (!hovered_ && !dragging_) {
-      g.setColour(theme::kWhite.withAlpha(0.72f));
-      g.fillEllipse(getWidth() * 0.5f - 2.0f, cy - 2.0f, 4.0f, 4.0f);
+      g.setColour(theme::kWhite.withAlpha(0.78f));
+      g.fillEllipse(cx - 4.0f, knobY - 4.0f, 8.0f, 8.0f);
       return;
     }
 
-    auto plate = getLocalBounds().toFloat().reduced(1.0f);
-    g.setColour(juce::Colours::black.withAlpha(0.92f));
-    g.fillRoundedRectangle(plate, plate.getHeight() * 0.5f);
-    g.setColour(theme::kWhite.withAlpha(0.26f));
-    g.drawRoundedRectangle(plate, plate.getHeight() * 0.5f, 1.0f);
+    if (balanceEnabled_) {
+      g.setColour(theme::kWhite.withAlpha(0.30f));
+      g.fillRoundedRectangle(cx - 1.0f, top, 2.0f, bottom - top, 1.0f);
+    }
 
-    const float left = 7.0f;
-    const float right = getWidth() - 7.0f;
-    g.setColour(theme::kWhite.withAlpha(0.30f));
-    g.fillRoundedRectangle(left, cy - 1.0f, right - left, 2.0f, 1.0f);
-    g.setColour(theme::kWhite.withAlpha(0.36f));
-    g.fillRect((left + right) * 0.5f - 0.5f, cy - 4.0f, 1.0f, 8.0f);
-    const float knobX = left + (right - left) * value_;
+    g.setColour(juce::Colours::black.withAlpha(0.88f));
+    g.fillEllipse(cx - 11.0f, knobY - 11.0f, 22.0f, 22.0f);
+    g.setColour(theme::kWhite.withAlpha(0.34f));
+    g.drawEllipse(cx - 11.0f, knobY - 11.0f, 22.0f, 22.0f, 1.0f);
     g.setColour(theme::kWhite);
-    g.fillEllipse(knobX - 4.5f, cy - 4.5f, 9.0f, 9.0f);
+    g.fillEllipse(cx - 5.0f, knobY - 5.0f, 10.0f, 10.0f);
   }
 
   void mouseEnter(const juce::MouseEvent&) override {
@@ -113,14 +125,15 @@ public:
       if (onClear) onClear();
       return;
     }
+    if (!balanceEnabled_) return;
     dragging_ = true;
     hovered_ = true;
-    setFromPointer(event.position.x);
+    setFromPointer(event.position.y);
     repaint();
   }
 
   void mouseDrag(const juce::MouseEvent& event) override {
-    if (dragging_) setFromPointer(event.position.x);
+    if (dragging_ && balanceEnabled_) setFromPointer(event.position.y);
   }
 
   void mouseUp(const juce::MouseEvent&) override {
@@ -141,10 +154,11 @@ public:
   }
 
 private:
-  void setFromPointer(float x) {
-    const float left = 7.0f;
-    const float right = juce::jmax(left + 1.0f, static_cast<float>(getWidth()) - 7.0f);
-    const float next = juce::jlimit(0.0f, 1.0f, (x - left) / (right - left));
+  void setFromPointer(float y) {
+    constexpr float kInset = 12.0f;
+    const float top = kInset;
+    const float bottom = juce::jmax(top + 1.0f, static_cast<float>(getHeight()) - kInset);
+    const float next = juce::jlimit(0.0f, 1.0f, (y - top) / (bottom - top));
     if (std::abs(value_ - next) < 0.001f) return;
     value_ = next;
     repaint();
@@ -154,6 +168,7 @@ private:
   float value_ = 0.5f;
   bool hovered_ = false;
   bool dragging_ = false;
+  bool balanceEnabled_ = true;
 };
 
 class ChainView::Column : public juce::Component {
@@ -537,8 +552,11 @@ void ChainView::layoutColumn() {
       point.sharedY = sharedY;
       point.mainY = mainRailY;
       point.parallelY = parallelRailY;
-      point.dot->setBounds(centerX - 23,
-                           juce::roundToInt((mainRailY + parallelRailY) * 0.5f) - 13, 46, 26);
+      constexpr int kHandleRadius = 12;
+      const int top = juce::roundToInt(std::min(mainRailY, parallelRailY));
+      const int bottom = juce::roundToInt(std::max(mainRailY, parallelRailY));
+      point.dot->setBounds(centerX - kHandleRadius, top - kHandleRadius,
+                           2 * kHandleRadius, bottom - top + 2 * kHandleRadius);
     };
 
     place(branch, x + junction / 2, x, x + junction, x + junction,
