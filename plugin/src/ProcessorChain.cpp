@@ -1516,6 +1516,8 @@ juce::var TONE3000Processor::getChainState(int knownRevision) const {
   if (merged) {
     juce::DynamicObject::Ptr merge = new juce::DynamicObject();
     merge->setProperty("fromParallel", mergeFromParallel);
+    merge->setProperty("global", chainMerge.stereoMerge);
+    merge->setProperty("home", chainSideName(chainMerge.home));
     state->setProperty("merge", juce::var(merge.get()));
   }
   if (branchedRight) {
