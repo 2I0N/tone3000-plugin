@@ -209,6 +209,10 @@ struct ChainBranch {
 };
 struct ChainMerge {
   bool fromParallel = false;
+  // A global stereo merge joins Left and Right; otherwise this is the
+  // selected channel's local Main/Parallel merge.
+  bool global = false;
+  ChainSide home = ChainSide::left;
 };
 
 struct ChainState {
