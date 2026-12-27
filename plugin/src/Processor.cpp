@@ -1760,6 +1760,11 @@ int TONE3000Processor::lastNamIndex(const Lane& l) {
 }
 
 bool TONE3000Processor::namFollows(ChainSide side) const {
+  // A global stereo merge puts its shared Tail after both source channels.
+  if (chainMerge.active && chainMerge.stereoMerge &&
+      (side == ChainSide::Left || side == ChainSide::Right))
+    return mergeTailHasNam(ChainSide::Left);
+
   const ChainSide home = routeHomeOf(side);
   const SharedLane& branch = branchFor(home);
   const SharedLane& merge = mergeFor(home);
@@ -1980,8 +1985,43 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
   juce::AudioBuffer<float> rightBuffer(rightPointers, 1, numFrames);
   processChainPair(leftBuffer, rightBuffer);
 
+  // The final Left/Right latency match happens before the global stereo
+  // merge, so neither channel gets an uncompensated VST3 path.
   vst3CompDelayOther.process(outputs[0], numFrames);
   vst3CompDelaySelected.process(outputs[1], numFrames);
+
+  if (chainMerge.active && chainMerge.stereoMerge) {
+    // The global merge is the original Stereo-mode routing: both independent
+    // channels reach the mixer, then the common Tail processes its bus.
+    if (rtMergeProbeBypass) {
+      // Auto-align needs the unsummed chain outputs for its capture. Let Tail
+      // reverbs ring out on silence during the muted probe window.
+      mergeProbeTailScratch.clear(0, numFrames);
+      float* silent[2] = {mergeProbeTailScratch.getWritePointer(0),
+                          mergeProbeTailScratch.getWritePointer(1)};
+      juce::AudioBuffer<float> silentTail(silent, rtChainChannels, numFrames);
+      processLane(ChainSide::Tail, silentTail);
+      mergeMixerSnapPending = true;
+      return;
+    }
+
+    if (autoBalanceState.load(std::memory_order_acquire) ==
+        static_cast<int>(AutoBalanceState::Listening))
+      runAutoBalanceStage(outputs[0], outputs[1], numFrames, chainSampleRate());
+
+    const auto params =
+        mergeMixerParams(chainMerge.home, rtStereoRig && !mergeTailHasNam(chainMerge.home));
+    if (mergeMixerSnapPending) {
+      mergeMixer.snapTo(params);
+      mergeMixerSnapPending = false;
+    }
+    mergeMixer.process(outputs[0], outputs[1], numFrames, params);
+
+    juce::AudioBuffer<float> tailBuffer(outputs, rtChainChannels, numFrames);
+    processLane(ChainSide::Tail, tailBuffer);
+    return;
+  }
+
   mergeMixerSnapPending = !chainBranch.active;
   mergeMixerRightSnapPending = !chainBranchRight.active;
 }
