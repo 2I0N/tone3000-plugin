@@ -285,12 +285,10 @@ void normalizeInserts(juce::Array<juce::var>& lane, int slotsBefore = 0) {
   for (; inserts < required; ++inserts) lane.add(makeInsert());
 }
 
-// TONE3000Processor::alignLaneLengths. A shared lane without its routing
-// goes back to its home chain (the head to its front, the tail to its end).
-// The last lane of the rig carries the baseline of free slots (the tail on a
-// merged rig, the chains otherwise); the lanes ahead of it hold what the
-// user put in them, one slot at least. The merge bus is mono behind a
-// loaded, enabled amp in the tail and on a mono rig.
+// Mirror the native channel-local lane normaliser: each source channel
+// owns its own Head/Main/Parallel/Tail. When routing is removed, Head folds
+// onto Main's front, Parallel onto its end, and Tail returns to the path from
+// which it came. Empty slots are kept within that channel's column budget.
 void shapeLanes(juce::var& chain) {
   auto* state = chain.getDynamicObject();
   if (state == nullptr) return;
@@ -536,11 +534,10 @@ juce::var MockBackend::getMeterLevels() {
               {"correlation", 0.85}});
 }
 
-// TONE3000Processor's routing gestures. "Branch here" on a chain makes its
-// blocks up to the slot the shared head; "merge here" makes the ones after
-// it the shared tail. One of each at most, and neither moves: a second
-// request is refused until the first is cleared, which returns the shared
-// blocks to the chain they came from.
+// Mirror the processor's per-channel route graph. A split moves the chosen
+// channel's prefix into Head; a merge moves the suffix of the selected
+// Main/Parallel path into that channel's Tail. The other stereo channel
+// remains an independent graph.
 bool MockBackend::setChainBranch(const juce::String& side, const std::string& after) {
   return setRouting("branch", side, after);
 }
