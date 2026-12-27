@@ -2527,7 +2527,7 @@ struct RoutingTests : juce::UnitTest {
       expectEquals(kinds(chain.state().lane(ChainSide::right)).joinIntoString(" "),
                    juce::String("blk-r1 blk-r2 + + +"));
       expectEquals(kinds(chain.state().chainParallel).joinIntoString(" "),
-                   juce::String("+ + + + +"));
+                   juce::String("+ + + +"));
 
       // The selected source's Main and Parallel rows sit next to each other;
       // the unselected Right channel remains a separate, untouched row.
@@ -2556,8 +2556,9 @@ struct RoutingTests : juce::UnitTest {
       // independent and does not receive a merge menu.
       expectEquals(offered(live, gapAfter(live.root(), ChainSide::left, cab)),
                    juce::String("Merge here"));
-      expect(gapAfter(live.root(), ChainSide::right,
-                      chain.state().lane(ChainSide::right).front().tone.title) == nullptr);
+      expectEquals(offered(live, gapAfter(live.root(), ChainSide::right,
+                                          chain.state().lane(ChainSide::right).front().tone.title)),
+                   juce::String("Branch here"));
     }
 
 
@@ -2608,7 +2609,7 @@ struct RoutingTests : juce::UnitTest {
                    juce::String("blk-r2 + + +"),
                    "Right Main retains only its post-split suffix");
       expectEquals(kinds(chain.state().lane(ChainSide::parallelRight)).joinIntoString(" "),
-                   juce::String("+ + + + +"),
+                   juce::String("+ + + +"),
                    "Right Parallel is independent of Left Parallel");
       expect(!monoChipShown(live.root()), "channel-local merges never collapse the stereo bus");
     }
@@ -2693,6 +2694,8 @@ struct RoutingTests : juce::UnitTest {
       auto& chain = live.root().services().chain;
       if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
         return;
+      expect(LiveScenario::until([&] { return chain.state().branch.has_value(); }),
+             "the Left branch is applied before moving a block to Parallel");
       expect(chain.moveBlockToChain("blk-l2", ChainSide::parallel, 0));
       expect(LiveScenario::until([&] {
         return !chain.state().chainParallel.empty() &&
@@ -2701,8 +2704,9 @@ struct RoutingTests : juce::UnitTest {
       expectEquals(offered(live, gapAfter(live.root(), ChainSide::parallel,
                                          chain.state().chainParallel.front().tone.title)),
                    juce::String("Merge here"));
-      expect(gapAfter(live.root(), ChainSide::right,
-                      chain.state().lane(ChainSide::right).front().tone.title) == nullptr);
+      expectEquals(offered(live, gapAfter(live.root(), ChainSide::right,
+                                          chain.state().lane(ChainSide::right).front().tone.title)),
+                   juce::String("Branch here"));
     }
 
   }
