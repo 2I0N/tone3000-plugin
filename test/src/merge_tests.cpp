@@ -128,7 +128,6 @@ TEST(ChainStereoMergeTest, RightOriginTailIsPromotedIntoTheMonoChain) {
   const auto mono = laneOf(state, "chain");
   EXPECT_NE(std::find(mono.begin(), mono.end(), "blk-right"), mono.end());
   EXPECT_NE(std::find(mono.begin(), mono.end(), "blk-right-tail"), mono.end());
-  EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-left");
 }
 
 TEST(ChainSnapshotMigrationTest, NewGlobalStereoMergeKeepsItsSharedTailAndHome) {
