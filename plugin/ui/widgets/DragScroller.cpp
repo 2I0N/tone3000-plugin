@@ -5,6 +5,20 @@
 
 namespace t3k::ui {
 
+namespace {
+void addMouseListenerToTree(juce::Component& component, juce::MouseListener* listener) {
+  component.addMouseListener(listener, false);
+  for (int i = 0; i < component.getNumChildComponents(); ++i)
+    addMouseListenerToTree(*component.getChildComponent(i), listener);
+}
+
+void removeMouseListenerFromTree(juce::Component& component, juce::MouseListener* listener) {
+  component.removeMouseListener(listener);
+  for (int i = 0; i < component.getNumChildComponents(); ++i)
+    removeMouseListenerFromTree(*component.getChildComponent(i), listener);
+}
+}  // namespace
+
 class DragScroller::MiddlePanListener final : public juce::MouseListener {
 public:
   explicit MiddlePanListener(DragScroller& owner) : owner_(owner) {}
@@ -35,17 +49,17 @@ DragScroller::~DragScroller() {
   juce::Desktop::getInstance().removeFocusChangeListener(this);
   if (middlePanListener_ != nullptr) {
     if (auto* target = middlePanTarget_.getComponent())
-      target->removeMouseListener(middlePanListener_.get());
+      removeMouseListenerFromTree(*target, middlePanListener_.get());
     removeMouseListener(middlePanListener_.get());
   }
 }
 
 void DragScroller::setMiddlePanTarget(juce::Component* target) {
   if (auto* old = middlePanTarget_.getComponent())
-    old->removeMouseListener(middlePanListener_.get());
+    removeMouseListenerFromTree(*old, middlePanListener_.get());
   middlePanTarget_ = target;
   if (target != nullptr)
-    target->addMouseListener(middlePanListener_.get(), true);
+    addMouseListenerToTree(*target, middlePanListener_.get());
 }
 
 void DragScroller::visibleAreaChanged(const juce::Rectangle<int>&) {
