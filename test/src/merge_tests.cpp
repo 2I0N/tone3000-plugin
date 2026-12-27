@@ -28,9 +28,9 @@ TEST(ChainStereoMergeTest, MergeWithoutASplitJoinsBothStereoChannelsIntoSharedTa
   state = proc.getChainState(-1);
   EXPECT_FALSE(state["merge"].isObject());
   EXPECT_FALSE(state["chainTail"].isArray());
-  EXPECT_NE(std::find(laneOf(state, "chain").begin(), laneOf(state, "chain").end(),
-                      "blk-left-tail"),
-            laneOf(state, "chain").end());
+  const auto leftAfterClear = laneOf(state, "chain");
+  EXPECT_NE(std::find(leftAfterClear.begin(), leftAfterClear.end(), "blk-left-tail"),
+            leftAfterClear.end());
 
   // Undo restores the global routing marker and the separate shared suffix.
   ASSERT_TRUE(proc.undoChain());
