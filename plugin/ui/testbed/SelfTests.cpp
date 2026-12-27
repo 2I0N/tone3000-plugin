@@ -2713,6 +2713,85 @@ struct RoutingTests : juce::UnitTest {
                    juce::String("Branch here"));
     }
 
+    beginTest("Stereo mode can merge Left and Right into a shared Tail without splitting first");
+    {
+      LiveScenario live(*this, "main-stereo");
+      expect(live.ok);
+      if (!live.ok) return;
+      auto& chain = live.root().services().chain;
+
+      // Both source lanes retain their own chain up to the join. The selected
+      // source lane contributes its suffix to a shared Tail after the sum.
+      const auto leftGap = gapAfter(live.root(), ChainSide::left, amp);
+      const auto menu = offered(live, leftGap);
+      expect(menu.contains("Merge here"), "Stereo chains offer the original Merge action");
+      if (!pick(live.root(), leftGap, "Merge here")) return;
+
+      auto* tail = laneOf(live.root(), ChainSide::tail);
+      expect(LiveScenario::until([&] {
+        return chain.state().merge && chain.state().merge->global &&
+               tail != nullptr && tail->isVisible();
+      }), "the global merge exposes one shared Tail");
+
+      expect(!chain.state().branch && !chain.state().branchRight,
+             "global stereo merge remains distinct from channel-local parallel splits");
+      expectEquals(kinds(chain.state().lane(ChainSide::right)).joinIntoString(" "),
+                   juce::String("blk-r1 blk-r2 + + +"),
+                   "the unselected Right source path remains independent");
+      expectEquals(kinds(chain.state().chainTail).joinIntoString(" "),
+                   juce::String("blk-l2 + + +"),
+                   "the Left suffix follows the shared merge point");
+
+      auto* mergeControl = drive::find(live.root(), [](juce::Component& component) {
+        return component.getTitle() == "Stereo merge" && component.isShowing();
+      });
+      expect(mergeControl != nullptr, "the shared stereo merge has a removable junction control");
+      if (mergeControl != nullptr) {
+        LiveScenario::focus(*mergeControl);
+        expect(live.key(juce::KeyPress::deleteKey), "Delete removes the global stereo merge");
+        expect(LiveScenario::until([&] {
+          return !chain.state().merge.has_value() && !tail->isVisible();
+        }));
+      }
+    }
+
+    beginTest("Mono mode can remove a split even after its Main and Parallel paths merge");
+    {
+      LiveScenario live(*this, "main-stereo");
+      expect(live.ok);
+      if (!live.ok) return;
+      auto& chain = live.root().services().chain;
+      chain.setStereoMode(false);
+      expect(LiveScenario::until([&] { return !chain.state().stereoEnabled; }));
+
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
+        return;
+      expect(LiveScenario::until([&] { return chain.state().branch.has_value(); }));
+
+      // The untouched Parallel row is a dry path; this still makes a valid
+      // Main/Parallel join, and the split's delete action must flatten both.
+      expect(chain.setMerge(ChainSide::left, "blk-l2"));
+      expect(LiveScenario::until([&] {
+        return chain.state().branch && chain.state().merge.has_value();
+      }));
+
+      auto* splitControl = drive::find(live.root(), [](juce::Component& component) {
+        return component.getTitle().containsIgnoreCase("parallel split balance") &&
+               component.isShowing();
+      });
+      expect(splitControl != nullptr, "the split removal control remains available in Mono mode");
+      if (splitControl != nullptr) {
+        LiveScenario::focus(*splitControl);
+        expect(live.key(juce::KeyPress::deleteKey), "Delete removes the whole split graph");
+        expect(LiveScenario::until([&] {
+          return !chain.state().branch.has_value() && !chain.state().merge.has_value();
+        }));
+      }
+
+      const auto flattened = kinds(chain.state().chain).joinIntoString(" ");
+      expect(flattened.contains("blk-l1") && flattened.contains("blk-l2"),
+             "flattening retains the original prefix and Main effect");
+    }
   }
 };
 RoutingTests routingTests;
