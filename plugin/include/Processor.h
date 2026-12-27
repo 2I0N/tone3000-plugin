@@ -1308,6 +1308,9 @@ private:
     bool phaseInverted{false};
     bool phaseAligned{false};
     bool mergeFromParallel{false};
+    // The original stereo mode merge: join Left and Right into shared Tail.
+    // Distinct from a channel-local Main/Parallel merge.
+    bool stereoMerge{false};
   };
   // Left and Right each own a complete prefix / Main+Parallel / suffix graph.
   // The original names remain the Left route for snapshot compatibility.
@@ -1329,7 +1332,9 @@ private:
   }
   bool anyChainBranchActive() const { return chainBranch.active || chainBranchRight.active; }
   bool anyChainMergeActive() const { return chainMerge.active || chainMergeRight.active; }
-  bool mergeMixing() const { return anyChainBranchActive(); }
+  bool mergeMixing() const {
+    return anyChainBranchActive() || (chainMerge.active && chainMerge.stereoMerge);
+  }
 
   // NAM level context, shared by the audio loop and getChainState. Call
   // with chainMutex held.
@@ -1346,6 +1351,8 @@ private:
   }
   // A loaded NAM in either route's Tail follows that route's Main and Parallel.
   bool mergeTailHasNam(ChainSide home) const {
+    if (chainMerge.active && chainMerge.stereoMerge)
+      return laneHasNam(lane(ChainSide::Tail));
     return laneHasNam(lane(routeTailSide(home)));
   }
 
