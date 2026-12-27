@@ -234,7 +234,10 @@ ChainView::ChainView(Services& services)
     l.onSetMerge = [this, side](const std::string& after) {
       const bool keyboard = routingFocused();
       const bool changed = services_.chain.setMerge(side, after);
-      if (changed && keyboard) focusRouting(mergePoint(routeHomeOf(side)), {});
+      const auto& state = services_.chain.state();
+      const ChainSide focusHome =
+          state.merge && state.merge->global ? ChainSide::left : routeHomeOf(side);
+      if (changed && keyboard) focusRouting(mergePoint(focusHome), {});
     };
   }
 
@@ -242,7 +245,7 @@ ChainView::ChainView(Services& services)
     const juce::String prefix = home == ChainSide::right ? "Right " : "Left ";
     auto& branch = branchPoint(home);
     branch.dot = std::make_unique<JunctionControl>(
-        prefix + "parallel split balance. Drag left to favor Main, right to favor Parallel.");
+        prefix + "parallel split balance. Drag up to favor Main, down to favor Parallel.");
     branch.dot->onChange = [this, home](float value) {
       services_.chain.setBranchBalance(value, home);
     };
@@ -259,7 +262,7 @@ ChainView::ChainView(Services& services)
 
     auto& merge = mergePoint(home);
     merge.dot = std::make_unique<JunctionControl>(
-        prefix + "parallel merge balance. Drag left to favor Main, right to favor Parallel.");
+        prefix + "parallel merge balance. Drag up to favor Main, down to favor Parallel.");
     merge.dot->onChange = [this, home](float value) {
       services_.chain.setMergeBalance(value, home);
     };
@@ -396,6 +399,26 @@ std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) co
 
 void ChainView::applyRouting(bool interactive) {
   const auto& state = services_.chain.state();
+  const bool globalMerge = state.merge && state.merge->global;
+
+  if (globalMerge) {
+    for (const auto side : kChainSides)
+      lane(side).setRouting(stereo(), false, false);
+    for (const auto home : {ChainSide::left, ChainSide::right}) {
+      auto& branchJunction = branchPoint(home);
+      auto& mergeJunction = mergePoint(home);
+      branchJunction.dot->setBalanceEnabled(true);
+      branchJunction.dot->setVisible(false);
+      mergeJunction.dot->setBalanceEnabled(false);
+      mergeJunction.dot->setValue(0.5f);
+      mergeJunction.dot->setVisible(interactive && home == ChainSide::left);
+    }
+    return;
+  }
+
+  const bool anyLocalBranch = state.branch.has_value() || state.branchRight.has_value();
+  const bool anyLocalMerge = state.merge.has_value() || state.mergeRight.has_value();
+
   for (const auto home : {ChainSide::left, ChainSide::right}) {
     const bool rightMonoRoute = !state.stereoEnabled && state.activeSide == ChainSide::right &&
                                 !state.branch && state.branchRight.has_value();
@@ -403,17 +426,23 @@ void ChainView::applyRouting(bool interactive) {
     const bool canCreateBranch = home == ChainSide::left || stereo();
     const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
     const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
+
     for (const auto side : {home, routeParallelSide(home)}) {
-      const bool canBranch = interactive && available && canCreateBranch && side == home && !branch;
-      const bool canMerge = interactive && available && branch.has_value() && !merge &&
-                            (side == home || side == routeParallelSide(home));
-      lane(side).setRouting(stereo(), canBranch, canMerge);
+      const bool canBranch = interactive && available && canCreateBranch &&
+                             side == home && !branch;
+      const bool canMergeLocal = interactive && available && branch.has_value() && !merge &&
+                                 (side == home || side == routeParallelSide(home));
+      const bool canMergeStereo = interactive && state.stereoEnabled && !anyLocalBranch &&
+                                  !anyLocalMerge && side == home;
+      lane(side).setRouting(stereo(), canBranch, canMergeLocal || canMergeStereo);
     }
     lane(routeHeadSide(home)).setRouting(stereo(), false, false);
     lane(routeTailSide(home)).setRouting(stereo(), false, false);
 
     auto& branchJunction = branchPoint(home);
     auto& mergeJunction = mergePoint(home);
+    branchJunction.dot->setBalanceEnabled(true);
+    mergeJunction.dot->setBalanceEnabled(true);
     branchJunction.dot->setVisible(interactive && available && branch.has_value());
     mergeJunction.dot->setVisible(interactive && available && branch.has_value());
     if (branch) {
@@ -422,7 +451,6 @@ void ChainView::applyRouting(bool interactive) {
     }
   }
 }
-
 bool ChainView::routingFocused() const {
   for (const auto home : {ChainSide::left, ChainSide::right})
     if (branchPoint(home).dot->hasKeyboardFocus(false) ||
@@ -530,6 +558,61 @@ void ChainView::layoutColumn() {
   const auto rowY = [&](int row) {
     return static_cast<float>(top + row * (tileSizePx + laneGap) + tileSizePx / 2);
   };
+
+  if (state.merge && state.merge->global) {
+    auto& left = lane(ChainSide::left);
+    auto& right = lane(ChainSide::right);
+    auto& tail = lane(ChainSide::tail);
+    const float leftY = rowY(0);
+    const float rightY = rowY(1);
+    const float middleY = (leftY + rightY) * 0.5f;
+    const int originX = gallery::kEdgeFadeWidth;
+
+    left.setRailEnds(false, true);
+    right.setRailEnds(false, true);
+    tail.setRailEnds(true, false);
+    for (const auto side : {ChainSide::head, ChainSide::parallel, ChainSide::headRight,
+                            ChainSide::parallelRight, ChainSide::tailRight}) {
+      lane(side).setRailEnds(false, false);
+    }
+    left.setTopLeftPosition(originX, juce::roundToInt(leftY - tileSizePx / 2.0f));
+    right.setTopLeftPosition(originX, juce::roundToInt(rightY - tileSizePx / 2.0f));
+
+    const int leftEnd = originX + left.getWidth();
+    const int rightEnd = originX + right.getWidth();
+    const int joinStart = std::max(leftEnd, rightEnd);
+    auto& junctionPoint = mergePoint(ChainSide::left);
+    junctionPoint.x = joinStart + junction / 2;
+    junctionPoint.sharedEdge = joinStart + junction;
+    junctionPoint.mainEdge = leftEnd;
+    junctionPoint.parallelEdge = rightEnd;
+    junctionPoint.sharedY = middleY;
+    junctionPoint.mainY = leftY;
+    junctionPoint.parallelY = rightY;
+    constexpr int kHandleRadius = 12;
+    const int topY = juce::roundToInt(leftY);
+    const int bottomY = juce::roundToInt(rightY);
+    junctionPoint.dot->setBounds(*junctionPoint.x - kHandleRadius, topY - kHandleRadius,
+                                 2 * kHandleRadius, bottomY - topY + 2 * kHandleRadius);
+
+    branchPoint(ChainSide::left).x.reset();
+    branchPoint(ChainSide::right).x.reset();
+    mergePoint(ChainSide::right).x.reset();
+    const int tailX = joinStart + junction;
+    tail.setTopLeftPosition(tailX, juce::roundToInt(middleY - tileSizePx / 2.0f));
+    const int xEnd = tailX + tail.getWidth();
+    column_->setSize(std::max(scroller_->getWidth(), xEnd + gallery::kEdgeFadeWidth), height);
+    column_->repaint();
+
+    if (restorePending_ && scroller_->getWidth() > 0 &&
+        (!lanes_.of(ChainSide::left).empty() || !lanes_.of(ChainSide::right).empty())) {
+      restorePending_ = false;
+      const int savedX = services_.prefs.session[UiPrefs::kChainScroll].getIntValue();
+      const int savedY = services_.prefs.session[UiPrefs::kChainScrollY].getIntValue();
+      if (savedX > 0 || savedY > 0) scroller_->setViewPosition(savedX, savedY);
+    }
+    return;
+  }
 
   const auto layoutRoute = [&](ChainSide home, int mainRow, bool branched, bool merged) {
     const ChainSide headSide = routeHeadSide(home);
