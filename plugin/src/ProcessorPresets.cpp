@@ -103,7 +103,8 @@ bool TONE3000Processor::activeQuickSlotCanBeParked() const {
   if (!validQuickSlot(activeQuickSlot) || !quickSlotActiveRevisionValid ||
       quickSlotActiveRevision != chainRevision.load(std::memory_order_relaxed) ||
       pendingParamBumpAt.load(std::memory_order_relaxed) != 0 ||
-      chainBranchRight.active || chainMergeRight.active)
+      chainBranchRight.active || chainMergeRight.active ||
+      (chainMerge.active && chainMerge.stereoMerge))
     return false;
 
   return quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
@@ -123,7 +124,8 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
   // Cached quick-slot engines currently describe one route. Use the normal
   // staged restore for snapshots containing a separate Right-side graph.
   if (static_cast<bool>(snapshot.getProperty("branchedRight", false)) ||
-      static_cast<bool>(snapshot.getProperty("mergedRight", false)))
+      static_cast<bool>(snapshot.getProperty("mergedRight", false)) ||
+      static_cast<bool>(snapshot.getProperty("mergeGlobal", false)))
     return false;
   const bool stereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
   const bool spreadBefore = static_cast<bool>(snapshot.getProperty("spreadPre", false));
