@@ -217,7 +217,7 @@ bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
 
 bool ChainStore::clearMerge(ChainSide home) {
   return route([&] { return backend_.clearChainMerge(toString(home)); },
-               "Merge removed. Its effects went back to the parallel route.", "Could not remove merge.");
+               "Merge removed. Its suffix went back to its source path.", "Could not remove merge.");
 }
 
 void ChainStore::setBranchBalance(double balance, ChainSide home) {
