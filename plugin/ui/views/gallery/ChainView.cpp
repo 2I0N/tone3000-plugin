@@ -125,7 +125,8 @@ public:
       if (onClear) onClear();
       return;
     }
-    if (!balanceEnabled_) return;
+    // Middle-button gestures belong to the enclosing chain pan control.
+    if (!event.mods.isLeftButtonDown() || !balanceEnabled_) return;
     dragging_ = true;
     hovered_ = true;
     setFromPointer(event.position.y);
