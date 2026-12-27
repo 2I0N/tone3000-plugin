@@ -37,7 +37,8 @@ void MainScreen::syncMeters() {
   // A merge joins Main and Parallel within each source channel. It does not
   // collapse the independent Left and Right chains into mono.
   const auto image = outputImage(chain, spreadEnabled_.boolValue());
-  const bool stereoChains = image == OutputImage::twoChains && chain.stereoOutput;
+  const bool globalMergeMono = chain.merge && chain.merge->global && chain.merge->mono;
+  const bool stereoChains = image == OutputImage::twoChains && chain.stereoOutput && !globalMergeMono;
   outputMeter_.setStereo(stereoChains || image == OutputImage::spread || image == OutputImage::spreadPre ||
                          image == OutputImage::twoVoices || chain.stereoIrActive);
 }
