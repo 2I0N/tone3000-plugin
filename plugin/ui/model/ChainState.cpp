@@ -235,6 +235,8 @@ ChainState ChainState::parse(const juce::var& v) {
   if (v["merge"].isObject()) {
     s.merge = ChainMerge{};
     s.merge->fromParallel = boolean(v["merge"], "fromParallel", false);
+    s.merge->global = boolean(v["merge"], "global", false);
+    s.merge->home = chainSideFromString(str(v["merge"], "home", "left"));
     s.chainTail = list<ChainItem>(v, "chainTail", parseItem);
   }
   if (v["branchRight"].isObject()) {
@@ -314,6 +316,8 @@ std::vector<const ChainItem*> ChainState::pathBlocks(ChainSide chain) const {
   appendTones(out, lane(chain));
   if (mergeState && (chain == home || chain == routeParallelSide(home)))
     appendTones(out, lane(routeTailSide(home)));
+  if (merge && merge->global && (chain == ChainSide::left || chain == ChainSide::right))
+    appendTones(out, lane(ChainSide::tail));
   return out;
 }
 
