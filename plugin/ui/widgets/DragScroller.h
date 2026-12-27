@@ -38,12 +38,13 @@
 #include <juce_gui_basics/juce_gui_basics.h>
 
 #include <functional>
+#include <memory>
 
 namespace t3k::ui {
 
 class DragScroller : public juce::Viewport, private juce::FocusChangeListener {
 public:
-  enum class Axis { horizontal, vertical };
+  enum class Axis { horizontal, vertical, both };
   // Whether the scroll keys bubbling up from a focused control inside are
   // this scroller's (scroll) or its owner's (none: a menu walks its rows).
   enum class Keys { scroll, none };
@@ -86,6 +87,8 @@ public:
 
   // The view moved (scroll, drag or programmatic).
   std::function<void()> onScroll;
+  // Ctrl/Cmd + wheel zoom gesture; positive delta zooms in.
+  std::function<void(float)> onZoom;
 
   void visibleAreaChanged(const juce::Rectangle<int>&) override;
   void mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWheelDetails& wheel) override;
@@ -106,8 +109,12 @@ private:
   struct Span {
     int position, visible, content;
   };
-  Span span() const;
-  void setSpanPosition(int position);
+  class MiddlePanListener;
+  Span span(Axis axis) const;
+  void setSpanPosition(Axis axis, int position);
+  void middleMouseDown(const juce::MouseEvent& e);
+  void middleMouseDrag(const juce::MouseEvent& e);
+  void middleMouseUp(const juce::MouseEvent& e);
   void globalFocusChanged(juce::Component* focused) override;
 
   bool wheelBurstLive() const;
@@ -116,6 +123,9 @@ private:
   const Keys keys_;
   int focusMargin_ = 0;
   float wheelRemainder_ = 0;  // sub-pixel carry between wheel events
+  std::unique_ptr<MiddlePanListener> middlePanListener_;
+  bool middlePanning_ = false;
+  juce::Point<int> middlePanLast_;
   // Who owns the current wheel burst, and when it last saw an event.
   juce::Component::SafePointer<juce::Component> burstOwner_;
   juce::int64 burstAtMs_ = 0;
