@@ -2504,7 +2504,7 @@ struct RoutingTests : juce::UnitTest {
       LiveScenario live(*this, "main-stereo");  // L: amp/cab, R: r1/r2
       expect(live.ok);
       if (!live.ok) return;
-      const auto& chain = live.root().services().chain;
+      auto& chain = live.root().services().chain;
       auto* left = laneOf(live.root(), ChainSide::left);
       auto* right = laneOf(live.root(), ChainSide::right);
       auto* head = laneOf(live.root(), ChainSide::head);
@@ -2618,7 +2618,7 @@ struct RoutingTests : juce::UnitTest {
       LiveScenario live(*this, "main-stereo");
       expect(live.ok);
       if (!live.ok) return;
-      const auto& chain = live.root().services().chain;
+      auto& chain = live.root().services().chain;
       auto* left = laneOf(live.root(), ChainSide::left);
       auto* right = laneOf(live.root(), ChainSide::right);
       auto* parallel = laneOf(live.root(), ChainSide::parallel);
@@ -2690,7 +2690,7 @@ struct RoutingTests : juce::UnitTest {
       LiveScenario live(*this, "main-stereo");
       expect(live.ok);
       if (!live.ok) return;
-      const auto& chain = live.root().services().chain;
+      auto& chain = live.root().services().chain;
       if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
         return;
       expect(chain.moveBlockToChain("blk-l2", ChainSide::parallel, 0));
@@ -2705,6 +2705,25 @@ struct RoutingTests : juce::UnitTest {
                       chain.state().lane(ChainSide::right).front().tone.title) == nullptr);
     }
 
+  }
+};
+RoutingTests routingTests;
+
+// Keyboard navigation between the UI's named groups.
+struct GroupNavigationTests : juce::UnitTest {
+  GroupNavigationTests() : juce::UnitTest("Group navigation", "ui") {}
+
+  static bool press(LiveScenario& live, juce::juce_wchar character,
+                    juce::ModifierKeys modifiers = {}) {
+    return live.peer->handleKeyPress(juce::KeyPress(character, modifiers, character));
+  }
+
+  static juce::String groupOfFocus(juce::Component& scope) {
+    auto* group = a11y::enclosingGroup(LiveScenario::focused(), &scope);
+    return group != nullptr ? group->getTitle() : juce::String("(none)");
+  }
+
+  void runTest() override {
     beginTest("screen readers see controls nested in named groups");
     LiveScenario live(*this, "main-stereo");
     expect(live.ok);
