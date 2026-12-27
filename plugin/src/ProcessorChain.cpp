@@ -1853,9 +1853,21 @@ bool TONE3000Processor::clearChainBranch(const juce::String& side) {
                                     ? ChainSide::Right : ChainSide::Left)
                              : routeHomeOf(chainSideFromName(side).value_or(ChainSide::Left));
   SharedLane& branch = branchFor(home);
-  if (!branch.active || mergeFor(home).active)
+  SharedLane& merge = mergeFor(home);
+  if (!branch.active)
     return false;
   pushChainHistory();
+
+  // A split is one removable routing graph. If its Main/Parallel paths
+  // were already joined, first put the post-join suffix back on the path it
+  // originally followed, then flatten Head + Main + Parallel into the
+  // source channel below. Keep mergeFromParallel until that first reflow
+  // has consumed it.
+  if (merge.active) {
+    merge.active = false;
+    alignLaneLengths();
+    merge.mergeFromParallel = false;
+  }
   branch.active = false;
 
   // If Right is the selected mono rig, promote its complete path into the
