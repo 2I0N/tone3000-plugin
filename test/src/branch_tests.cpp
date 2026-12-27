@@ -128,6 +128,29 @@ TEST(ChainParallelTest, CanSplitAMonoChainAndClearWithoutDroppingEffects) {
   EXPECT_EQ(laneOf(state, "chain"), (LaneIds{"blk-a", "blk-b", "+", "+", "+"}));
 }
 
+TEST(ChainParallelTest, ClearingASplitAlsoClearsItsMergeAndKeepsEveryBlock) {
+  ChainTestProcessor proc;
+  seedMonoChain(proc, {"blk-head", "blk-main", "blk-tail"});
+
+  ASSERT_TRUE(proc.setChainBranch("left", "blk-head"));
+  ASSERT_TRUE(proc.setChainMerge("left", "blk-main"));
+  auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["branch"].isObject());
+  ASSERT_TRUE(state["merge"].isObject());
+  EXPECT_EQ(laneOf(state, "chainTail").front(), "blk-tail");
+
+  ASSERT_TRUE(proc.clearChainBranch());
+  state = proc.getChainState(-1);
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_FALSE(state["merge"].isObject());
+  EXPECT_FALSE(state["chainHead"].isArray());
+  EXPECT_FALSE(state["chainParallel"].isArray());
+  EXPECT_FALSE(state["chainTail"].isArray());
+  const auto flattened = laneOf(state, "chain");
+  for (const auto* id : {"blk-head", "blk-main", "blk-tail"})
+    EXPECT_NE(std::find(flattened.begin(), flattened.end(), id), flattened.end()) << id;
+}
+
 TEST(ChainParallelTest, SplittingEitherStereoChannelLeavesTheOtherLaneUntouched) {
   for (const bool splitRight : {false, true}) {
     SCOPED_TRACE(splitRight ? "right channel" : "left channel");
