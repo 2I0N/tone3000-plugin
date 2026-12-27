@@ -1596,8 +1596,10 @@ juce::var TONE3000Processor::getMeterLevels() const {
     juce::ScopedLock lock(chainMutex);
     const ChainSide correlationHome = routeHomeOf(activeEditSide());
     const float branchCorrelation =
-        correlationHome == ChainSide::Right ? mergeMixerRight.correlation()
-                                             : mergeMixer.correlation();
+        chainMerge.active && chainMerge.stereoMerge
+            ? mergeMixer.correlation()
+            : correlationHome == ChainSide::Right ? mergeMixerRight.correlation()
+                                                   : mergeMixer.correlation();
     root->setProperty("correlation", mergeMixing() ? branchCorrelation
                                      : !stereoEnabled.load() ? spreadCorrelation.value()
                                                              : stereoOffset.correlation());
