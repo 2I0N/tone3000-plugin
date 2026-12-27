@@ -59,7 +59,7 @@ class ChainView::JunctionControl final : public juce::Component {
 public:
   explicit JunctionControl(const juce::String& title) {
     setTitle(title);
-    setTooltip(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click or press Delete to remove the routing.");
+    setHelpText(title + ". Hover to reveal the balance control, drag the white dot to favor either path, right-click or press Delete to remove the routing.");
     setWantsKeyboardFocus(true);
   }
 
