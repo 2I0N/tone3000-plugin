@@ -43,10 +43,17 @@ inline juce::ValueTree migrated(const juce::ValueTree& snapshot) {
       !rightParallel && !static_cast<bool>(snapshot.getProperty("branchedRight", false))) {
     juce::ValueTree out = snapshot.createCopy();
     const auto moveLane = [&](const juce::Identifier& from, const juce::Identifier& to) {
-      auto child = out.getChildWithName(from);
-      if (child.isValid()) {
-        child.setType(to, nullptr);
-      }
+      const auto child = out.getChildWithName(from);
+      if (!child.isValid())
+        return;
+
+      // ValueTree types are fixed at construction. Rebuild the node with its
+      // new type while preserving all properties and nested block children.
+      const int index = out.indexOf(child);
+      juce::ValueTree renamed(to);
+      renamed.copyPropertiesAndChildrenFrom(child, nullptr);
+      out.removeChild(child, nullptr);
+      out.addChild(renamed, index, nullptr);
     };
     moveLane(headLane, "HeadRightChainBlocks");
     moveLane(parallelLane, "ParallelRightChainBlocks");
