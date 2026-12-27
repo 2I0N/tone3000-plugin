@@ -157,16 +157,25 @@ void DragScroller::reveal(const juce::Component& target, int margin) {
       box = box.intersects(frame) ? box.getIntersection(frame) : frame;
     }
   }
-  const auto s = span();
-  const bool vertical = axis_ == Axis::vertical;
-  const int start = (vertical ? box.getY() : box.getX()) - margin;
-  const int end = (vertical ? box.getBottom() : box.getRight()) + margin;
-  // Past the top edge (or too tall to fit): align its start. Past the
-  // bottom edge: align its end. Within view: leave the page where it is.
-  if (start < s.position || end - start > s.visible)
-    setSpanPosition(start);
-  else if (end > s.position + s.visible)
-    setSpanPosition(end - s.visible);
+  const auto revealAxis = [&](Axis selected) {
+    const auto s = span(selected);
+    const bool vertical = selected == Axis::vertical;
+    const int start = (vertical ? box.getY() : box.getX()) - margin;
+    const int end = (vertical ? box.getBottom() : box.getRight()) + margin;
+    // Past the leading edge (or too tall to fit): align its start. Past
+    // the trailing edge: align its end. Within view: leave it where it is.
+    if (start < s.position || end - start > s.visible)
+      setSpanPosition(selected, start);
+    else if (end > s.position + s.visible)
+      setSpanPosition(selected, end - s.visible);
+  };
+
+  if (axis_ == Axis::both) {
+    revealAxis(Axis::horizontal);
+    revealAxis(Axis::vertical);
+  } else {
+    revealAxis(axis_);
+  }
 }
 
 void DragScroller::globalFocusChanged(juce::Component* focused) {
