@@ -315,7 +315,8 @@ std::vector<const ChainItem*> ChainState::pathBlocks(ChainSide chain) const {
   if (branchState && (chain == home || chain == routeParallelSide(home)))
     appendTones(out, lane(routeHeadSide(home)));
   appendTones(out, lane(chain));
-  if (mergeState && (chain == home || chain == routeParallelSide(home)))
+  if (mergeState && !mergeState->global &&
+      (chain == home || chain == routeParallelSide(home)))
     appendTones(out, lane(routeTailSide(home)));
   if (merge && merge->global && (chain == ChainSide::left || chain == ChainSide::right))
     appendTones(out, lane(ChainSide::tail));
