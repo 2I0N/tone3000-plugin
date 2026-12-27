@@ -23,7 +23,9 @@ DragScroller::DragScroller(Axis axis, Keys keys) : axis_(axis), keys_(keys) {
   setScrollOnDragMode(ScrollOnDragMode::all);
   // A middle-button drag pans both axes, including when it starts over a tile.
   middlePanListener_ = std::make_unique<MiddlePanListener>(*this);
-  addMouseListener(middlePanListener_.get(), true);
+  // Catch presses on the viewport background. Descendant events are
+  // registered separately against the live viewed component.
+  addMouseListener(middlePanListener_.get(), false);
   // Not a Tab stop: the controls inside are, and the view follows them.
   setWantsKeyboardFocus(false);
   juce::Desktop::getInstance().addFocusChangeListener(this);
@@ -31,8 +33,19 @@ DragScroller::DragScroller(Axis axis, Keys keys) : axis_(axis), keys_(keys) {
 
 DragScroller::~DragScroller() {
   juce::Desktop::getInstance().removeFocusChangeListener(this);
-  if (middlePanListener_ != nullptr)
+  if (middlePanListener_ != nullptr) {
+    if (auto* target = middlePanTarget_.getComponent())
+      target->removeMouseListener(middlePanListener_.get());
     removeMouseListener(middlePanListener_.get());
+  }
+}
+
+void DragScroller::setMiddlePanTarget(juce::Component* target) {
+  if (auto* old = middlePanTarget_.getComponent())
+    old->removeMouseListener(middlePanListener_.get());
+  middlePanTarget_ = target;
+  if (target != nullptr)
+    target->addMouseListener(middlePanListener_.get(), true);
 }
 
 void DragScroller::visibleAreaChanged(const juce::Rectangle<int>&) {
