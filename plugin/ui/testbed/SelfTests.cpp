@@ -2529,9 +2529,13 @@ struct RoutingTests : juce::UnitTest {
       expectEquals(kinds(chain.state().chainParallel).joinIntoString(" "),
                    juce::String("+ + + +"));
 
-      // The selected source's Main and Parallel rows sit next to each other;
-      // the unselected Right channel remains a separate, untouched row.
-      expect(left->getX() == right->getX() && left->getX() == parallel->getX());
+      // Left Main and Parallel share the column after their Head. The
+      // untouched Right channel remains independent and starts at the route
+      // origin, before the Left Head.
+      expect(left->getX() == parallel->getX(),
+             "Left Main and Parallel are aligned after their shared Head");
+      expect(right->getX() < left->getX(),
+             "the untouched Right channel starts before the Left Head");
       expect(right->getBounds().getCentreY() != left->getBounds().getCentreY());
       expect(!monoChipShown(live.root()), "a channel-local merge does not collapse the stereo bus");
 
