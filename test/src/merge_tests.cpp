@@ -115,6 +115,22 @@ TEST(ChainParallelMergeTest, ClearingAMergeReturnsTheSuffixToItsOriginalPath) {
   EXPECT_TRUE(proc.clearChainBranch());
 }
 
+TEST(ChainStereoMergeTest, RightOriginTailIsPromotedIntoTheMonoChain) {
+  ChainTestProcessor proc;
+  seedStereoChains(proc, {"blk-left", "blk-left-tail"}, {"blk-right", "blk-right-tail"});
+  ASSERT_TRUE(proc.setChainMerge("right", "blk-right"));
+
+  proc.setStereoMode(false);
+  const auto state = proc.getChainState(-1);
+  EXPECT_FALSE(state["merge"].isObject());
+  EXPECT_FALSE(state["chainTail"].isArray());
+
+  const auto mono = laneOf(state, "chain");
+  EXPECT_NE(std::find(mono.begin(), mono.end(), "blk-right"), mono.end());
+  EXPECT_NE(std::find(mono.begin(), mono.end(), "blk-right-tail"), mono.end());
+  EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-left");
+}
+
 TEST(ChainSnapshotMigrationTest, NewGlobalStereoMergeKeepsItsSharedTailAndHome) {
   ChainTestProcessor proc;
   juce::ValueTree snapshot("ChainSnapshot");
