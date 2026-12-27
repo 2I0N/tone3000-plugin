@@ -270,7 +270,9 @@ ChainView::ChainView(Services& services)
       const bool keyboard = routingFocused();
       const auto& state = services_.chain.state();
       std::vector<std::string> ahead;
-      const auto& main = state.lane(home);
+      const ChainSide sourceSide =
+          state.merge && state.merge->global ? state.merge->home : home;
+      const auto& main = state.lane(sourceSide);
       const auto at = std::find_if(main.rbegin(), main.rend(),
                                    [](const ChainItem& item) { return item.isTone(); });
       if (at != main.rend()) ahead.push_back(at->blockId);
@@ -372,6 +374,10 @@ void ChainView::applyLanes() {
 
 std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) const {
   const auto& state = services_.chain.state();
+  if (state.merge && state.merge->global) {
+    if (side == ChainSide::tail) return state.merge->home;
+    return std::nullopt;
+  }
   home = routeHomeOf(side == ChainSide::head || side == ChainSide::tail ? home : side);
   const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
   const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
@@ -384,6 +390,10 @@ std::optional<ChainSide> ChainView::laneBefore(ChainSide side, ChainSide home) c
 
 std::optional<ChainSide> ChainView::laneAfter(ChainSide side, ChainSide home) const {
   const auto& state = services_.chain.state();
+  if (state.merge && state.merge->global) {
+    if (side == ChainSide::left || side == ChainSide::right) return ChainSide::tail;
+    return std::nullopt;
+  }
   home = routeHomeOf(side == ChainSide::head || side == ChainSide::tail ? home : side);
   const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
   const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
@@ -845,7 +855,10 @@ void ChainView::tileDragMove(const juce::MouseEvent& e) {
   const auto& branch = home == ChainSide::right ? state.branchRight : state.branch;
   const auto& merge = home == ChainSide::right ? state.mergeRight : state.merge;
   ChainSide side = home;
-  if (branch) {
+  if (state.merge && state.merge->global) {
+    if (mergePoint(ChainSide::left).x && centre.x >= *mergePoint(ChainSide::left).x)
+      side = ChainSide::tail;
+  } else if (branch) {
     if (branchPoint(home).x && centre.x < *branchPoint(home).x) {
       side = routeHeadSide(home);
     } else if (merge && mergePoint(home).x && centre.x >= *mergePoint(home).x) {
