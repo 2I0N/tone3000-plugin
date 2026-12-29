@@ -225,10 +225,18 @@ void DragScroller::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
   }
 
   // A sideways scroller maps an ordinary wheel to horizontal travel. In a
-  // two-axis scroller, Shift+wheel is the explicit horizontal-wheel fallback;
-  // trackpads can still send independent X and Y deltas natively.
+  // two-axis scroller, Shift+wheel is the explicit horizontal-wheel fallback.
+  // When only the horizontal axis overflows, a plain vertical mouse wheel
+  // also falls back to horizontal travel; otherwise vertical wheel movement
+  // remains vertical. Native trackpad X/Y deltas are left to the Viewport.
+  const auto* content = getViewedComponent();
+  const bool horizontalOnlyOverflow =
+      axis_ == Axis::both && wheel.deltaX == 0.0f && !e.mods.isShiftDown() &&
+      content != nullptr && content->getHeight() <= getMaximumVisibleHeight() &&
+      content->getWidth() > getMaximumVisibleWidth();
   const bool remapHorizontal =
-      axis_ == Axis::horizontal || (axis_ == Axis::both && e.mods.isShiftDown());
+      axis_ == Axis::horizontal || (axis_ == Axis::both &&
+                                    (e.mods.isShiftDown() || horizontalOnlyOverflow));
   if (!remapHorizontal || e.mods.isAltDown()) {
     juce::Viewport::mouseWheelMove(e, wheel);
     return;
