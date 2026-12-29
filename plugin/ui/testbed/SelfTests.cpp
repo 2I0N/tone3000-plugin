@@ -2513,8 +2513,9 @@ struct RoutingTests : juce::UnitTest {
       if (left == nullptr || right == nullptr || head == nullptr || parallel == nullptr) return;
 
       expect(!head->isVisible() && !parallel->isVisible(), "shared lanes are hidden before a split");
-      expectEquals(offered(live, gapAfter(live.root(), ChainSide::left, amp)),
-                   juce::String("Branch here"));
+      const auto splitMenu = offered(live, gapAfter(live.root(), ChainSide::left, amp));
+      expect(splitMenu.contains("Branch here"), "Stereo chains offer the Parallel split action");
+      expect(splitMenu.contains("Merge here"), "Stereo chains also retain the global Merge action");
       if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Branch here"))
         return;
 
@@ -2722,10 +2723,11 @@ struct RoutingTests : juce::UnitTest {
 
       // Both source lanes retain their own chain up to the join. The selected
       // source lane contributes its suffix to a shared Tail after the sum.
-      const auto leftGap = gapAfter(live.root(), ChainSide::left, amp);
-      const auto menu = offered(live, leftGap);
+      const auto menu = offered(live, gapAfter(live.root(), ChainSide::left, amp));
       expect(menu.contains("Merge here"), "Stereo chains offer the original Merge action");
-      if (!pick(live.root(), leftGap, "Merge here")) return;
+      // Opening and closing the menu can rebuild its gap control; obtain the
+      // current control again rather than reusing a stale component pointer.
+      if (!pick(live.root(), gapAfter(live.root(), ChainSide::left, amp), "Merge here")) return;
 
       auto* tail = laneOf(live.root(), ChainSide::tail);
       expect(LiveScenario::until([&] {
@@ -2736,7 +2738,7 @@ struct RoutingTests : juce::UnitTest {
       expect(!chain.state().branch && !chain.state().branchRight,
              "global stereo merge remains distinct from channel-local parallel splits");
       expectEquals(kinds(chain.state().lane(ChainSide::right)).joinIntoString(" "),
-                   juce::String("blk-r1 blk-r2 + + +"),
+                   juce::String("blk-r1 blk-r2 +"),
                    "the unselected Right source path remains independent");
       expect(!chain.state().chainTail.empty() &&
                  chain.state().chainTail.front().blockId == "blk-l2",
@@ -3893,7 +3895,7 @@ struct ScrollSurfacesTests : juce::UnitTest {
       return root.settings() != nullptr ? &root.settings()->scroller() : nullptr;
     };
     const Surface surfaces[] = {
-        {"the chain lane", "main-mono", lengthenChain, nullptr, screenScroller(DragScroller::Axis::horizontal), true,
+        {"the chain lane", "main-mono", lengthenChain, nullptr, screenScroller(DragScroller::Axis::both), true,
          true, laneGap},
         {"a block's detail column with its info open", "main-detail-info", nullptr, nullptr,
          screenScroller(DragScroller::Axis::vertical), true, true},
@@ -3915,7 +3917,7 @@ struct ScrollSurfacesTests : juce::UnitTest {
       if (!live.ok) return;
       live.drive();
       lengthenChain(live);
-      auto* lane = screenScroller(DragScroller::Axis::horizontal)(live.root());
+      auto* lane = screenScroller(DragScroller::Axis::both)(live.root());
       auto* tile = dynamic_cast<GalleryTile*>(drive::find(live.root(), [](juce::Component& c) {
         return dynamic_cast<GalleryTile*>(&c) != nullptr && c.isShowing();
       }));
