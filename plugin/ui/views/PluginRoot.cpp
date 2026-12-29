@@ -103,6 +103,10 @@ PluginRoot::PluginRoot(Services& services)
   addAndMakeVisible(overlay_);
   overlay_.addChildComponent(toast_);
 
+  // HintTracker installs a recursive listener; wait until the root's member
+  // views are attached so their existing controls are included.
+  hintTracker_.attach();
+
   addMouseListener(&focusPolicy_, true);
   services_.hints.addListener(this);
   services_.banners.addListener(this);
