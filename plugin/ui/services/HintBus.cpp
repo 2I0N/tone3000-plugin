@@ -30,18 +30,31 @@ void HintBus::setEnabled(bool enabled) {
 
 // Tracker
 HintTracker::HintTracker(HintBus& bus, juce::Component& root) : bus_(bus), root_(root) {
-  root_.addMouseListener(this, true);
+  // A recursive listener on root only sees descendants that exist when it is
+  // registered. The plugin adds its member views afterwards and creates more
+  // views dynamically, so listen globally and filter to this root instead.
+  juce::Desktop::getInstance().addGlobalMouseListener(this);
 }
 
-HintTracker::~HintTracker() { root_.removeMouseListener(this); }
+HintTracker::~HintTracker() {
+  if (auto* desktop = juce::Desktop::getInstanceWithoutCreating())
+    desktop->removeGlobalMouseListener(this);
+}
 
 void HintTracker::resolve(const juce::MouseEvent& e) {
-  for (auto* c = e.eventComponent; c != nullptr && c != root_.getParentComponent();
-       c = c->getParentComponent()) {
+  auto* const eventComponent = e.eventComponent;
+  if (eventComponent == nullptr ||
+      (eventComponent != &root_ && !root_.isParentOf(eventComponent))) {
+    bus_.setHover({});
+    return;
+  }
+
+  for (auto* c = eventComponent; c != nullptr; c = c->getParentComponent()) {
     if (c->getHelpText().isNotEmpty()) {
       bus_.setHover(c->getHelpText());
       return;
     }
+    if (c == &root_) break;
   }
   bus_.setHover({});
 }
