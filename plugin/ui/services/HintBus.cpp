@@ -29,19 +29,11 @@ void HintBus::setEnabled(bool enabled) {
 }
 
 // Tracker
-HintTracker::HintTracker(HintBus& bus, juce::Component& root) : bus_(bus), root_(root) {}
-
-HintTracker::~HintTracker() {
-  if (attached_) root_.removeMouseListener(this);
-}
-
-void HintTracker::attach() {
-  if (attached_) return;
-  // Register only after the root's member views have been parented. Registering
-  // recursively from the member initializer misses those not yet attached.
+HintTracker::HintTracker(HintBus& bus, juce::Component& root) : bus_(bus), root_(root) {
   root_.addMouseListener(this, true);
-  attached_ = true;
 }
+
+HintTracker::~HintTracker() { root_.removeMouseListener(this); }
 
 void HintTracker::resolve(const juce::MouseEvent& e) {
   for (auto* c = e.eventComponent; c != nullptr && c != root_.getParentComponent();
