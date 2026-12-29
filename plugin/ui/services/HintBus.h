@@ -40,13 +40,13 @@ private:
   juce::ListenerList<Listener> listeners;
 };
 
-// Installed as a global mouse listener and filtered to the root's component
-// tree. This also sees controls added after the root is constructed. Touch
-// presses show the hint only while the finger is down.
+// Installed recursively after the root's member views have been attached.
+// Touch presses show the hint only while the finger is down.
 class HintTracker : public juce::MouseListener {
 public:
   explicit HintTracker(HintBus& bus, juce::Component& root);
   ~HintTracker() override;
+  void attach();
 
   void mouseMove(const juce::MouseEvent& e) override { resolve(e); }
   void mouseEnter(const juce::MouseEvent& e) override { resolve(e); }
@@ -59,6 +59,7 @@ private:
 
   HintBus& bus_;
   juce::Component& root_;
+  bool attached_ = false;
 };
 
 // RAII pin for the duration of a gesture.
