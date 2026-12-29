@@ -95,11 +95,16 @@ namespace t3k::ui::testbed {
 namespace {
 
 // Peer-injected pointer events still use native hit testing. Keep the test
-// window on screen and above unrelated desktop windows for the gesture.
+// window on screen, above unrelated desktop windows, and explicitly focused:
+// setVisible()/setAlwaysOnTop() alone do not reliably activate a peer after
+// another test has hidden its window.
 void showTestWindow(juce::DocumentWindow& window) {
   window.centreWithSize(window.getWidth(), window.getHeight());
   window.setAlwaysOnTop(true);
   window.setVisible(true);
+  juce::Process::makeForegroundProcess();
+  window.toFront(true);
+  if (auto* peer = window.getPeer()) peer->grabFocus();
 }
 
 // Event timestamps passed to ComponentPeer must track elapsed wall time.
