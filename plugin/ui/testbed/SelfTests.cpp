@@ -2335,7 +2335,7 @@ struct LiveScenario {
     pump(10);
   }
 
-  // One pointer (mouse, or finger 1 where the platform has touch sources)
+  // One pointer (mouse, or finger 0 where the platform has touch sources)
   // moving through the peer.
   struct Pointer {
     LiveScenario& live;
@@ -4493,7 +4493,8 @@ struct ChainCrossLaneDragTests : juce::UnitTest {
     juce::int64 time = juce::Time::currentTimeMillis();
     void at(juce::Point<float> pos, bool down) {
       peer.handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, pos,
-                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f, ++time);
+                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f,
+                            nextInputTime(time));
       pump(10);
     }
   };
