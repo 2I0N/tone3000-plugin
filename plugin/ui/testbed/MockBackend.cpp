@@ -192,29 +192,6 @@ void MockBackend::setSpreadPre(bool pre) {
   bumpChain();
 }
 
-void MockBackend::setStereoMode(bool enabled) {
-  auto* state = chain_.getDynamicObject();
-  if (state == nullptr) return;
-
-  // Mirror the processor's mode transition. Keep the dormant Right graph in
-  // state for a later Stereo switch, but make Left the active mono route.
-  if (!enabled && chain_["merge"].isObject() &&
-      static_cast<bool>(chain_["merge"].getProperty("global", false))) {
-    const juce::String home = chain_["merge"].getProperty("home", "left").toString();
-    auto* destination = chain_[home == "right" ? "chainRight" : "chain"].getArray();
-    auto* tail = chain_["chainTail"].getArray();
-    if (destination != nullptr && tail != nullptr) {
-      destination->addArray(*tail);
-      tail->clear();
-    }
-    state->removeProperty("merge");
-  }
-
-  state->setProperty("stereoEnabled", enabled);
-  if (!enabled) state->setProperty("activeSide", "left");
-  shapeLanes(chain_);
-  bumpChain();
-}
 
 void MockBackend::setInputMode(const juce::String& mode) {
   auto* chain = chain_.getDynamicObject();
@@ -401,6 +378,30 @@ void shapeLanes(juce::var& chain) {
   shapeRoute(true);
 }
 }  // namespace
+
+void MockBackend::setStereoMode(bool enabled) {
+  auto* state = chain_.getDynamicObject();
+  if (state == nullptr) return;
+
+  // Mirror the processor's mode transition. Keep the dormant Right graph in
+  // state for a later Stereo switch, but make Left the active mono route.
+  if (!enabled && chain_["merge"].isObject() &&
+      static_cast<bool>(chain_["merge"].getProperty("global", false))) {
+    const juce::String home = chain_["merge"].getProperty("home", "left").toString();
+    auto* destination = chain_[home == "right" ? "chainRight" : "chain"].getArray();
+    auto* tail = chain_["chainTail"].getArray();
+    if (destination != nullptr && tail != nullptr) {
+      destination->addArray(*tail);
+      tail->clear();
+    }
+    state->removeProperty("merge");
+  }
+
+  state->setProperty("stereoEnabled", enabled);
+  if (!enabled) state->setProperty("activeSide", "left");
+  shapeLanes(chain_);
+  bumpChain();
+}
 
 // TONE3000Processor::moveBlockToChain: from whichever lane holds the block
 // into a live one; an empty slot crosses lanes only on a routed rig.
