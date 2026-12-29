@@ -2904,10 +2904,11 @@ struct PointerLeavesFocusAloneTests : juce::UnitTest {
       auto* editor = drive::find(target, [](juce::Component& c) {
         return dynamic_cast<juce::TextEditor*>(&c) != nullptr;
       });
-      logMessage("Ctrl-click trace: mounted editor=" + juce::String(editor != nullptr ? "yes" : "no") +
-                 ", focused component=" +
-                 (focused != nullptr ? focused->getName() + " [" + focused->getTitle() + "]" : juce::String("(none)")) +
-                 ", editor focused=" + juce::String(editor != nullptr && editor->hasKeyboardFocus(true) ? "yes" : "no"));
+      std::cout << "Ctrl-click trace: mounted editor=" << (editor != nullptr ? "yes" : "no")
+                << ", focused component="
+                << (focused != nullptr ? focused->getName() + " [" + focused->getTitle() + "]" : juce::String("(none)"))
+                << ", editor focused=" << (editor != nullptr && editor->hasKeyboardFocus(true) ? "yes" : "no")
+                << std::endl;
     }
   }
 
