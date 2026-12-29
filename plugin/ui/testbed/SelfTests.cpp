@@ -4270,12 +4270,12 @@ struct PointerTests : juce::UnitTest {
     // verify both transitions from the device's actual initial state.
     const bool initiallyCoarse = pointer.coarse();
     pointer.sawInput(!initiallyCoarse);
-    expectEquals(pointer.coarse(), !initiallyCoarse);
+    expect(pointer.coarse() == !initiallyCoarse, "pointer mode follows the last input");
     expectEquals(counter.changes, 1);
     pointer.sawInput(!initiallyCoarse);
     expectEquals(counter.changes, 1);  // no change, no call
     pointer.sawInput(initiallyCoarse);
-    expectEquals(pointer.coarse(), initiallyCoarse);
+    expect(pointer.coarse() == initiallyCoarse, "pointer mode returns to its initial state");
     expectEquals(counter.changes, 2);
     pointer.removeListener(&counter);
 
