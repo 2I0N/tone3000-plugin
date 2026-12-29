@@ -302,6 +302,19 @@ void shapeLanes(juce::var& chain) {
     if (lane.isEmpty()) lane.add(makeInsert());
   };
 
+  // A global stereo merge has one shared Tail after both source channels.
+  // It must not be interpreted as the Left channel's local Main/Parallel
+  // merge by shapeRoute(false).
+  if (chain["merge"].isObject() &&
+      static_cast<bool>(chain["merge"].getProperty("global", false))) {
+    auto* left = laneOf("chain");
+    auto* right = laneOf("chainRight");
+    auto* tail = laneOf("chainTail");
+    keepOneSlot(*tail);
+    normalizeInserts(*tail, std::max(left->size(), right->size()));
+    return;
+  }
+
   const auto shapeRoute = [&](bool right) {
     const char* branchKey = right ? "branchRight" : "branch";
     const char* mergeKey = right ? "mergeRight" : "merge";
@@ -586,11 +599,23 @@ bool MockBackend::setRouting(const juce::String& routing, const juce::String& si
     return false;
 
   const juce::String home = right ? "right" : "left";
+  const juce::String branchName = branch ? (right ? "branchRight" : "branch") : juce::String();
+  const juce::String localMergeName = right ? "mergeRight" : "merge";
+  const bool hasLocalBranch = chain_[juce::Identifier(right ? "branchRight" : "branch")].isObject();
+  const bool globalStereoMerge = !branch && !hasLocalBranch;
   const juce::String routeName =
-      juce::String(branch ? "branch" : "merge") + (right ? "Right" : "");
+      branch ? branchName : (globalStereoMerge ? juce::String("merge") : localMergeName);
+
   if (chain_[juce::Identifier(routeName)].isObject()) return false;
-  if (!branch && !chain_[juce::Identifier(right ? "branchRight" : "branch")].isObject())
+  if (globalStereoMerge) {
+    if (!static_cast<bool>(chain_["stereoEnabled"]) || fromParallel ||
+        chain_["branch"].isObject() || chain_["branchRight"].isObject() ||
+        chain_["merge"].isObject() || chain_["mergeRight"].isObject() ||
+        (side != "left" && side != "right"))
+      return false;
+  } else if (!branch && !hasLocalBranch) {
     return false;
+  }
 
   const char* sourceKey = laneKey(side);
   auto* source = chain_[sourceKey].getArray();
@@ -600,9 +625,27 @@ bool MockBackend::setRouting(const juce::String& routing, const juce::String& si
   const char* mainKey = right ? "chainRight" : "chain";
   const char* headKey = right ? "chainHeadRight" : "chainHead";
   const char* parallelKey = right ? "chainParallelRight" : "chainParallel";
-  const char* tailKey = right ? "chainTailRight" : "chainTail";
+  const char* tailKey = globalStereoMerge ? "chainTail" : (right ? "chainTailRight" : "chainTail");
   juce::Array<juce::var> moved;
-  if (branch) {
+
+  if (globalStereoMerge) {
+    // Restore the original Stereo-mode Merge: the selected source channel
+    // keeps its prefix, the other channel remains untouched, and one shared
+    // Tail follows the stereo sum.
+    for (int i = index + 1; i < source->size(); ++i)
+      moved.add((*source)[i]);
+    source->removeRange(index + 1, source->size() - index - 1);
+    state->setProperty("chainTail", moved);
+    for (const char* sourceLaneKey : {"chain", "chainRight"}) {
+      auto* channel = chain_[sourceLaneKey].getArray();
+      if (channel != nullptr)
+        while (channel->size() > 1 && isInsert(channel->getReference(channel->size() - 1)))
+          channel->remove(channel->size() - 1);
+    }
+    state->setProperty("merge",
+                       obj({{"global", true}, {"home", home}, {"fromParallel", false},
+                            {"mergeBalance", 0.5}}));
+  } else if (branch) {
     for (int i = 0; i <= index; ++i) moved.add((*source)[i]);
     source->removeRange(0, index + 1);
     state->setProperty(headKey, moved);
@@ -632,6 +675,23 @@ bool MockBackend::clearRouting(const juce::String& routing, const juce::String& 
   if (state == nullptr || (side != "left" && side != "right"))
     return false;
 
+  // A global stereo merge owns one shared Tail and one merge control,
+  // independent of which source channel originally placed it.
+  if (routing == "merge" && chain_["merge"].isObject() &&
+      static_cast<bool>(chain_["merge"].getProperty("global", false))) {
+    const juce::String home =
+        chain_["merge"].getProperty("home", "left").toString();
+    auto* destination = chain_[home == "right" ? "chainRight" : "chain"].getArray();
+    auto* tail = chain_["chainTail"].getArray();
+    if (destination == nullptr || tail == nullptr) return false;
+    destination->addArray(*tail);
+    tail->clear();
+    state->removeProperty("merge");
+    shapeLanes(chain_);
+    bumpChain();
+    return true;
+  }
+
   const bool right = side == "right";
   const juce::String routeName = routing + (right ? "Right" : "");
   if (!chain_[juce::Identifier(routeName)].isObject())
@@ -647,11 +707,22 @@ bool MockBackend::clearRouting(const juce::String& routing, const juce::String& 
   auto* tail = chain_[tailKey].getArray();
 
   if (routing == "branch") {
+    if (main == nullptr || head == nullptr || parallel == nullptr || tail == nullptr)
+      return false;
+
+    // Removing a split also removes its local merge. First restore the
+    // post-merge suffix to the path from which it originally continued.
     const juce::String mergeName = right ? "mergeRight" : "merge";
-    if (chain_[juce::Identifier(mergeName)].isObject())
-      return false;
-    if (main == nullptr || head == nullptr || parallel == nullptr)
-      return false;
+    if (chain_[juce::Identifier(mergeName)].isObject()) {
+      const bool fromParallel = static_cast<bool>(
+          chain_[juce::Identifier(mergeName)].getProperty("fromParallel", false));
+      auto* suffixDestination = chain_[fromParallel ? parallelKey : mainKey].getArray();
+      if (suffixDestination == nullptr) return false;
+      suffixDestination->addArray(*tail);
+      tail->clear();
+      state->removeProperty(juce::Identifier(mergeName));
+    }
+
     for (int i = head->size(); --i >= 0;) main->insert(0, (*head)[i]);
     main->addArray(*parallel);
     head->clear();
