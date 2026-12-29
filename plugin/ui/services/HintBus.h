@@ -40,9 +40,9 @@ private:
   juce::ListenerList<Listener> listeners;
 };
 
-// Installed on the root component as a recursive mouse listener; walks up
-// from the event component to the nearest one with help text. Touch presses
-// show the hint only while the finger is down.
+// Installed as a global mouse listener and filtered to the root's component
+// tree. This also sees controls added after the root is constructed. Touch
+// presses show the hint only while the finger is down.
 class HintTracker : public juce::MouseListener {
 public:
   explicit HintTracker(HintBus& bus, juce::Component& root);
