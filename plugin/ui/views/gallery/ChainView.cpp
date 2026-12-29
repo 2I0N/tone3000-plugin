@@ -203,6 +203,9 @@ ChainView::ChainView(Services& services)
       column_(std::make_unique<Column>()) {
   addChildComponent(rail_);
   scroller_->setViewedComponent(column_.get(), false);
+  // Left-button drags are reserved for sorting tiles; chain navigation uses
+  // the dedicated middle-button pan listener instead.
+  scroller_->setScrollOnDragMode(juce::Viewport::ScrollOnDragMode::never);
   scroller_->setFocusMargin(gallery::kEdgeFadeWidth);
   scroller_->onScroll = [this] { saveScroll(); };
   scroller_->onZoom = [this](float delta) {
