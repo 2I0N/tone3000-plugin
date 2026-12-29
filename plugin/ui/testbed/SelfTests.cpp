@@ -2891,13 +2891,20 @@ GroupNavigationTests groupNavigationTests;
 struct PointerLeavesFocusAloneTests : juce::UnitTest {
   PointerLeavesFocusAloneTests() : juce::UnitTest("Pointer leaves focus alone", "ui") {}
 
-  static void ctrlClick(juce::ComponentPeer& peer, juce::Component& target) {
-    const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
-    const auto now = juce::Time::currentTimeMillis();
-    using Type = juce::MouseInputSource::InputSourceType;
-    const auto down = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier;
-    peer.handleMouseEvent(Type::mouse, pos, down, 0.0f, 0.0f, now);
-    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::ctrlModifier, 0.0f, 0.0f, now + 1);
+  static void ctrlClick(juce::Component& target) {
+    // Match drive::click's event path so this exercises the component's
+    // mouseDown handler rather than relying on native peer hit testing.
+    auto source = juce::Desktop::getInstance().getMainMouseSource();
+    const auto pos = target.getLocalBounds().getCentre().toFloat();
+    const auto mods = juce::ModifierKeys::leftButtonModifier | juce::ModifierKeys::ctrlModifier;
+    const auto now = juce::Time::getCurrentTime();
+    const juce::MouseEvent down(source, pos, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                                &target, &target, now, pos, now, 1, false);
+    target.mouseDown(down);
+    LiveScenario::pump(20);
+    const juce::MouseEvent up(source, pos, mods, 0.0f, 0.0f, 0.0f, 0.0f, 0.0f,
+                              &target, &target, now, pos, now, 1, false);
+    target.mouseUp(up);
     LiveScenario::pump(30);
     if (juce::SystemStats::getEnvironmentVariable("T3K_UI_TEST_TRACE_KNOB", "") == "1") {
       auto* focused = LiveScenario::focused();
@@ -2925,7 +2932,7 @@ struct PointerLeavesFocusAloneTests : juce::UnitTest {
       if (knob == nullptr) return;
 
       for (const int closeKey : {juce::KeyPress::returnKey, juce::KeyPress::escapeKey}) {
-        ctrlClick(*live.peer, *knob);
+        ctrlClick(*knob);
         expect(dynamic_cast<juce::TextEditor*>(LiveScenario::focused()) != nullptr, "the entry field has the keyboard");
         live.key(closeKey);
         LiveScenario::pump(50);
