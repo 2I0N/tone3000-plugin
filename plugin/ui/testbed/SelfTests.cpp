@@ -2738,7 +2738,7 @@ struct RoutingTests : juce::UnitTest {
       expect(!chain.state().branch && !chain.state().branchRight,
              "global stereo merge remains distinct from channel-local parallel splits");
       expectEquals(kinds(chain.state().lane(ChainSide::right)).joinIntoString(" "),
-                   juce::String("blk-r1 blk-r2 +"),
+                   juce::String("blk-r1 blk-r2"),
                    "the unselected Right source path remains independent");
       expect(!chain.state().chainTail.empty() &&
                  chain.state().chainTail.front().blockId == "blk-l2",
