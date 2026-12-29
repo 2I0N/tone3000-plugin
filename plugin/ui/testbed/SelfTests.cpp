@@ -6664,7 +6664,7 @@ struct KeyboardPathsTests : juce::UnitTest {
                  "Input hint arrives after pointer enters the knob");
 #if JUCE_WINDOWS
           const auto upstream = juce::String::fromUTF8(
-              "Input: chain input level, \xc2\xb1" "24 dB. Shift+drag: fine \\xc2\\xb7 double-click: type \\xc2\\xb7 Alt+click: reset");
+              "Input: chain input level, \xc2\xb1" "24 dB. Shift+drag: fine \xc2\xb7 double-click: type \xc2\xb7 Alt+click: reset");
           expectEquals(root.services().hints.current(), upstream);
 #endif
           expectEquals(root.services().hints.current(), inputHint);
