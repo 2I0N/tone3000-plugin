@@ -2899,6 +2899,16 @@ struct PointerLeavesFocusAloneTests : juce::UnitTest {
     peer.handleMouseEvent(Type::mouse, pos, down, 0.0f, 0.0f, now);
     peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::ctrlModifier, 0.0f, 0.0f, now + 1);
     LiveScenario::pump(30);
+    if (juce::SystemStats::getEnvironmentVariable("T3K_UI_TEST_TRACE_KNOB", "") == "1") {
+      auto* focused = LiveScenario::focused();
+      auto* editor = drive::find(target, [](juce::Component& c) {
+        return dynamic_cast<juce::TextEditor*>(&c) != nullptr;
+      });
+      logMessage("Ctrl-click trace: mounted editor=" + juce::String(editor != nullptr ? "yes" : "no") +
+                 ", focused component=" +
+                 (focused != nullptr ? focused->getName() + " [" + focused->getTitle() + "]" : juce::String("(none)")) +
+                 ", editor focused=" + juce::String(editor != nullptr && editor->hasKeyboardFocus(true) ? "yes" : "no"));
+    }
   }
 
   void runTest() override {
