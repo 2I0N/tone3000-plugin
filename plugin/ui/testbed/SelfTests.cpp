@@ -102,6 +102,14 @@ void showTestWindow(juce::DocumentWindow& window) {
   window.setVisible(true);
 }
 
+// Event timestamps passed to ComponentPeer must track elapsed wall time.
+// Advancing them by 1ms while the test pumps the message loop for 10ms makes
+// later synthetic events increasingly older than the real input clock.
+juce::int64 nextInputTime(juce::int64& previous) {
+  previous = std::max(previous + 1, juce::Time::currentTimeMillis());
+  return previous;
+}
+
 juce::String flat(const RichText& runs) {
   juce::String s;
   for (const auto& r : runs) s += (r.bold ? "*" : "") + (r.href.isNotEmpty() ? "[" + r.text + "]" : r.text) + (r.bold ? "*" : "") + "|";
@@ -2095,10 +2103,11 @@ struct FocusPolicyTests : juce::UnitTest {
   // A primary click at the component's centre, through the peer.
   static void click(juce::ComponentPeer& peer, juce::Component& target) {
     const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
-    const auto now = juce::Time::currentTimeMillis();
+    auto time = juce::Time::currentTimeMillis();
     using Type = juce::MouseInputSource::InputSourceType;
-    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, now);
-    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, now + 1);
+    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f,
+                          nextInputTime(time));
+    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, nextInputTime(time));
     pump(30);
   }
 
@@ -2334,8 +2343,10 @@ struct LiveScenario {
     juce::int64 time = juce::Time::currentTimeMillis();
     void at(juce::Point<float> pos, bool down) {
       const bool touch = type == juce::MouseInputSource::InputSourceType::touch;
-      live.peer->handleMouseEvent(type, pos, down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f,
-                                  0.0f, ++time, {}, touch ? 1 : 0);
+      const float pressure = touch && down ? 1.0f : 0.0f;
+      // Touch indices are zero-based in JUCE: the first finger is index 0.
+      live.peer->handleMouseEvent(type, pos, down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(),
+                                  pressure, 0.0f, nextInputTime(time), {}, 0);
       pump(10);
     }
     // Press at `from`, move by `delta` in `steps`, release.
@@ -3370,10 +3381,11 @@ struct BrowseInfoTests : juce::UnitTest {
       const auto pos = live.centre(*card);
       auto t = juce::Time::currentTimeMillis();
       using Type = juce::MouseInputSource::InputSourceType;
-      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, ++t, {}, 0);
-      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f, ++t, {}, 0);
+      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, nextInputTime(t), {}, 0);
+      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::rightButtonModifier, 0.0f, 0.0f,
+                                  nextInputTime(t), {}, 0);
       LiveScenario::pump(20);
-      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, ++t, {}, 0);
+      live.peer->handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, nextInputTime(t), {}, 0);
       LiveScenario::pump(50);
     }
     expect(drive::buttonNamed(live.root(), "Open on web") == nullptr);
@@ -4105,7 +4117,8 @@ struct TouchScrollTests : juce::UnitTest {
     juce::int64 time = juce::Time::currentTimeMillis();
     void at(juce::Point<float> pos, bool down) {
       peer.handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, pos,
-                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f, ++time);
+                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f,
+                            nextInputTime(time));
       pump(10);
     }
   };
@@ -4253,13 +4266,16 @@ struct PointerTests : juce::UnitTest {
       return;
     }
     beginTest("a desktop build follows the last press or wheel turn");
-    pointer.sawInput(true);
-    expect(pointer.coarse());
+    // On Windows a touchscreen convertible may start in slate mode, so
+    // verify both transitions from the device's actual initial state.
+    const bool initiallyCoarse = pointer.coarse();
+    pointer.sawInput(!initiallyCoarse);
+    expectEquals(pointer.coarse(), !initiallyCoarse);
     expectEquals(counter.changes, 1);
-    pointer.sawInput(true);
+    pointer.sawInput(!initiallyCoarse);
     expectEquals(counter.changes, 1);  // no change, no call
-    pointer.sawInput(false);
-    expect(!pointer.coarse());
+    pointer.sawInput(initiallyCoarse);
+    expectEquals(pointer.coarse(), initiallyCoarse);
     expectEquals(counter.changes, 2);
     pointer.removeListener(&counter);
 
@@ -4282,7 +4298,8 @@ struct PointerTests : juce::UnitTest {
         if (!juce::approximatelyEqual(s->getAlpha(), alpha)) return false;
       return true;
     };
-    expect(allAt(0.0f), "hidden until hovered on a mouse");
+    const float initialAlpha = root.services().pointer.coarse() ? 1.0f : 0.0f;
+    expect(allAt(initialAlpha), "tile chrome matches the device's initial pointer mode");
     root.services().pointer.sawInput(true);
     expect(allAt(1.0f), "shown on touch");
     root.services().pointer.sawInput(false);
@@ -4304,12 +4321,15 @@ struct PointerTests : juce::UnitTest {
       tracked.sawInput(true);  // macOS has no touch source to drive, so seed the finger directly
       const auto at = peer->getComponent().getLocalBounds().getCentre().toFloat();
       juce::int64 now = juce::Time::currentTimeMillis();
-      peer->handleMouseEvent(Type::mouse, at, juce::ModifierKeys(), 0.0f, 0.0f, ++now);
-      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys(), 0.0f, 0.0f, ++now);
+      peer->handleMouseEvent(Type::mouse, at, juce::ModifierKeys(), 0.0f, 0.0f, nextInputTime(now));
+      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys(), 0.0f, 0.0f,
+                             nextInputTime(now));
       pump(50);
       expect(tracked.coarse(), "a mouse move leaves the finger in charge");
-      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, ++now);
-      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys(), 0.0f, 0.0f, ++now);
+      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f,
+                             nextInputTime(now));
+      peer->handleMouseEvent(Type::mouse, at.translated(8, 8), juce::ModifierKeys(), 0.0f, 0.0f,
+                             nextInputTime(now));
       pump(50);
       expect(!tracked.coarse(), "a mouse press hands over");
     }
@@ -4374,7 +4394,8 @@ struct PresetReorderTests : juce::UnitTest {
     juce::int64 time = juce::Time::currentTimeMillis();
     void at(juce::Point<float> pos, bool down) {
       peer.handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, pos,
-                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f, ++time);
+                            down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys(), 0.0f, 0.0f,
+                            nextInputTime(time));
       pump(10);
     }
   };
@@ -4581,10 +4602,11 @@ struct BlockSizeToggleTests : juce::UnitTest {
 
   static void click(juce::ComponentPeer& peer, juce::Component& target) {
     const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
-    const auto now = juce::Time::currentTimeMillis();
+    auto time = juce::Time::currentTimeMillis();
     using Type = juce::MouseInputSource::InputSourceType;
-    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f, now);
-    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, now + 1);
+    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys::leftButtonModifier, 0.0f, 0.0f,
+                          nextInputTime(time));
+    peer.handleMouseEvent(Type::mouse, pos, juce::ModifierKeys(), 0.0f, 0.0f, nextInputTime(time));
     pump(30);
   }
 
@@ -5187,7 +5209,7 @@ struct KnobReadoutTests : juce::UnitTest {
       const auto pos = peer->getComponent().getLocalPoint(knob, knobPos);
       const auto mods = down ? juce::ModifierKeys::leftButtonModifier : juce::ModifierKeys();
       peer->handleMouseEvent(juce::MouseInputSource::InputSourceType::mouse, pos, mods, 0.0f, 0.0f,
-                             ++time);
+                             nextInputTime(time));
       pump(10);
     };
     const auto face = knob->faceBounds().getCentre().toFloat();
