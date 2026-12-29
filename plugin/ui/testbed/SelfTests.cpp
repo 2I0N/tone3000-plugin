@@ -6651,19 +6651,23 @@ struct KeyboardPathsTests : juce::UnitTest {
         beginTest("the hint bar shows upstream's text for a knob and a button");
         if (undo != nullptr) {
           mouse.at(live.centre(*undo), false);
-          LiveScenario::pump(50);
-          expectEquals(root.services().hints.current(), juce::String("Undo: revert last chain edit."));
-          expectEquals(undo->getHelpText(), juce::String("Undo: revert last chain edit."));
+          const auto undoHint = juce::String("Undo: revert last chain edit.");
+          expect(LiveScenario::until([&] { return root.services().hints.current() == undoHint; }),
+                 "Undo hint arrives after pointer enters the button");
+          expectEquals(root.services().hints.current(), undoHint);
+          expectEquals(undo->getHelpText(), undoHint);
         }
         if (input != nullptr) {
           mouse.at(live.centre(*input), false);
-          LiveScenario::pump(50);
+          const auto inputHint = help::text(help::Key::inputLevel);
+          expect(LiveScenario::until([&] { return root.services().hints.current() == inputHint; }),
+                 "Input hint arrives after pointer enters the knob");
 #if JUCE_WINDOWS
           const auto upstream = juce::String::fromUTF8(
-              "Input: chain input level, \xc2\xb1" "24 dB. Shift+drag: fine \xc2\xb7 double-click: type \xc2\xb7 Alt+click: reset");
+              "Input: chain input level, \\xc2\\xb1" "24 dB. Shift+drag: fine \\xc2\\xb7 double-click: type \\xc2\\xb7 Alt+click: reset");
           expectEquals(root.services().hints.current(), upstream);
 #endif
-          expectEquals(root.services().hints.current(), help::text(help::Key::inputLevel));
+          expectEquals(root.services().hints.current(), inputHint);
           // The keyboard instructions are spoken only.
           expect(!root.services().hints.current().contains("Delete"));
         }
