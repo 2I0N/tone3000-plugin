@@ -3921,12 +3921,19 @@ struct ScrollSurfacesTests : juce::UnitTest {
       drive::click(live.root(), *select);
     live.pump(300);
   }
-  // The gap after the first tile.
-  static juce::Point<float> laneGap(DragScroller& lane) {
-    auto* tile = drive::find(lane, [](juce::Component& c) { return dynamic_cast<GalleryTile*>(&c) != nullptr; });
-    if (tile == nullptr) return lane.getLocalBounds().getCentre().toFloat();
-    const auto box = lane.getLocalArea(tile, tile->getLocalBounds()).toFloat();
-    return {box.getRight() + gallery::kTileGap / 2.0f, box.getCentreY()};
+  // The empty gutter above the chain row. Inter-tile gaps now contain
+  // full-height RoutingGap buttons, so dragging there tests a button rather
+  // than the viewport's free-pan surface.
+  static juce::Point<float> lanePanGutter(DragScroller& scroller) {
+    auto* content = scroller.getViewedComponent();
+    auto* lane = content != nullptr
+                     ? dynamic_cast<GalleryLane*>(drive::find(*content, [](juce::Component& c) {
+                         return dynamic_cast<GalleryLane*>(&c) != nullptr;
+                       }))
+                     : nullptr;
+    if (lane == nullptr) return scroller.getLocalBounds().getCentre().toFloat();
+    const auto row = scroller.getLocalArea(content, lane->getBounds()).toFloat();
+    return {row.getX() + gallery::kEdgeFadeWidth, juce::jmax(1.0f, row.getY() * 0.5f)};
   }
 
   void runTest() override {
@@ -3936,7 +3943,7 @@ struct ScrollSurfacesTests : juce::UnitTest {
     };
     const Surface surfaces[] = {
         {"the chain lane", "main-mono", lengthenChain, nullptr, screenScroller(DragScroller::Axis::both), true,
-         true, laneGap},
+         true, lanePanGutter},
         {"a block's detail column with its info open", "main-detail-info", nullptr, nullptr,
          screenScroller(DragScroller::Axis::vertical), true, true},
         {"the Settings page", "settings-system", nullptr, nullptr, settingsPage, true, true},
