@@ -3995,8 +3995,14 @@ struct ScrollSurfacesTests : juce::UnitTest {
       page.reveal(*editor, 0);
       live.pump(50);
       const int before = page.getViewPositionY();
+      expect(editor->getText().isNotEmpty(), "the text field has text to select");
       auto mouse = live.mouse();
-      mouse.drag(live.at(*editor, {2.0f, editor->getHeight() / 2.0f}), {static_cast<float>(editor->getWidth()), 0.0f});
+      // Keep both ends inside the TextEditor. Ending exactly on its right
+      // edge can move the synthetic pointer onto the parent during hit-test.
+      const float startX = 4.0f;
+      const float endX = static_cast<float>(juce::jmax(8, editor->getWidth() - 8));
+      mouse.drag(live.at(*editor, {startX, editor->getHeight() / 2.0f}),
+                 {endX - startX, 0.0f});
       live.pump(100);
       expect(!editor->getHighlightedRegion().isEmpty(), "the drag selected text");
       expectEquals(page.getViewPositionY(), before);
