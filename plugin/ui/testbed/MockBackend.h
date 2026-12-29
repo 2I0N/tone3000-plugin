@@ -70,7 +70,7 @@ public:
   bool clearChainMerge(const juce::String& side) override;
   bool setChainBranchBalance(float balance, const juce::String& side) override;
   bool setChainMergeBalance(float balance, const juce::String& side) override;
-  void setStereoMode(bool) override {}
+  void setStereoMode(bool enabled) override;
   void setInputMode(const juce::String& mode) override;
   void setSpreadPre(bool pre) override;
   void setActiveEditChain(const juce::String&) override {}
