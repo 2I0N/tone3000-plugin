@@ -475,6 +475,30 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
     modal->takeFocus();
     return true;
   }
+
+  // Ctrl+Z undoes the last chain edit; Ctrl+Shift+Z redoes it. Let text
+  // editors, menus, popovers and dialogs keep their own shortcuts.
+  const auto modifiers = key.getModifiers();
+  const int keyCode = key.getKeyCode();
+  const bool undoRedoKey =
+      (modifiers.isCtrlDown() || modifiers.isCommandDown()) &&
+      !modifiers.isAltDown() && (keyCode == 'z' || keyCode == 'Z') &&
+      !root_.hasOpenPopover() &&
+      (focused == nullptr || !root_.keysBelongElsewhere(*focused));
+  if (undoRedoKey) {
+    const bool redo = modifiers.isShiftDown();
+    const auto& chain = root_.services_.chain.state();
+    if (redo ? chain.canRedo : chain.canUndo) {
+      root_.closeTunerThen([this, redo] {
+        if (redo)
+          root_.services_.chain.redo();
+        else
+          root_.services_.chain.undo();
+      });
+      return true;
+    }
+  }
+
   // Space toggles looper playback from any screen. Preserve normal Space
   // activation for focused buttons, text editors and open popovers.
   const bool spaceShortcutAllowed =
