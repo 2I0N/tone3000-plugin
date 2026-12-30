@@ -285,9 +285,12 @@ void TONE3000Processor::reconcileChainFromTree(const juce::ValueTree& chainState
 TONE3000Processor::Lane TONE3000Processor::restoreChainSnapshot(const juce::ValueTree& stored,
                                                 bool preserveCachedVst3State) {
   Lane retired;
-  if (!stored.isValid())
-    return retired;
-  const juce::ValueTree snapshot = chain_snapshot::migrated(stored);
+  // Some older or partial preset/state trees have no ChainSnapshot child.
+  // Treat that as an empty rig rather than leaving the outgoing lanes and
+  // routing flags alive (which makes obsolete split/merge rails reappear).
+  const juce::ValueTree snapshot =
+      stored.isValid() ? chain_snapshot::migrated(stored)
+                       : juce::ValueTree("ChainSnapshot");
   audition.reset();
 
   const auto homeOf = [&](const char* property) {
