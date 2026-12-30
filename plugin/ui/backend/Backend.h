@@ -215,6 +215,8 @@ public:
   virtual bool isLooperCapacityReached() { return false; }
   virtual float getLooperFeedback() { return 1.0f; }
   virtual void setLooperFeedback(float) {}
+  virtual float getLooperPlaybackLevel() { return 1.0f; }
+  virtual void setLooperPlaybackLevel(float) {}
   virtual double getLooperSampleRate() { return 48000.0; }
   virtual void setMetronomeTempo(double) {}
   virtual double getMetronomeTempo() { return 120.0; }
