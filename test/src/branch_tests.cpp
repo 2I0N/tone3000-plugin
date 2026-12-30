@@ -35,6 +35,30 @@ TEST(ChainLatencyCompensationTest, ConvertsBaseRateLatencyIntoChainRateSamples) 
 
 }
 
+TEST(ChainParallelTest, MissingSnapshotClearsThePreviousRoutingGraph) {
+  ChainTestProcessor proc;
+  seedMonoChain(proc, {"blk-a", "blk-b"});
+  ASSERT_TRUE(proc.setChainBranch("left", "blk-a"));
+  auto before = proc.getChainState(-1);
+  ASSERT_TRUE(before["branch"].isObject());
+  ASSERT_TRUE(before["chainHead"].isArray());
+
+  // A state/preset created without the current ChainSnapshot child must not
+  // retain routing flags or lane contents from the chain that was open first.
+  juce::ValueTree missingSnapshot;
+  proc.restoreFromTree(missingSnapshot);
+
+  const auto after = proc.getChainState(-1);
+  EXPECT_FALSE(after["branch"].isObject());
+  EXPECT_FALSE(after["branchRight"].isObject());
+  EXPECT_FALSE(after["merge"].isObject());
+  EXPECT_FALSE(after["mergeRight"].isObject());
+  EXPECT_EQ(laneOf(after, "chain"), (LaneIds{"+", "+", "+", "+", "+"}));
+  EXPECT_FALSE(after["chainHead"].isArray());
+  EXPECT_FALSE(after["chainParallel"].isArray());
+  EXPECT_FALSE(after["chainTail"].isArray());
+}
+
 TEST(ChainParallelTest, BothStereoParallelRoutesProcessAndRecombineIndependently) {
   ChainTestProcessor baseline;
   ChainTestProcessor parallel;
