@@ -708,6 +708,8 @@ public:
     return looper.canTrimToPreviousBar();
   }
   void setLooperFeedback(float feedback) noexcept { looper.setFeedback(feedback); }
+  void setLooperPlaybackLevel(float level) noexcept { looper.setPlaybackLevel(level); }
+  float getLooperPlaybackLevel() const noexcept { return looper.getPlaybackLevel(); }
   LooperEngine::State getLooperState() const noexcept { return looper.getState(); }
   bool hasLooperLoop() const noexcept { return looper.hasLoop(); }
   std::size_t getLooperLoopLengthSamples() const noexcept {
