@@ -2124,6 +2124,14 @@ struct FocusPolicyTests : juce::UnitTest {
       return;
     }
     MockBackend backend(scenario->data);
+    // The scenario fixture has no chain history by default. Enable both
+    // directions so this test can verify the shortcut routing itself.
+    auto undoState = backend.getChainState(-1);
+    if (auto* object = undoState.getDynamicObject()) {
+      object->setProperty("canUndo", true);
+      object->setProperty("canRedo", true);
+      backend.setChain(undoState);
+    }
     juce::DocumentWindow window("focus policy", juce::Colours::black, 0);
     ScaledHost host(backend, *scenario, fixtures.root);
     window.setContentNonOwned(&host, true);
@@ -2145,6 +2153,13 @@ struct FocusPolicyTests : juce::UnitTest {
       return;
     }
     auto& root = host.pluginRoot();
+
+    beginTest("Ctrl+Z undoes and Ctrl+Shift+Z redoes chain edits");
+    expect(key(*peer, 'z', juce::ModifierKeys::ctrlModifier));
+    expectEquals(backend.undoCalls(), 1);
+    expect(key(*peer, 'Z', juce::ModifierKeys::ctrlModifier |
+                               juce::ModifierKeys::shiftModifier));
+    expectEquals(backend.redoCalls(), 1);
 
     beginTest("nothing is focused until the keyboard asks");
     expect(focused() == nullptr);
