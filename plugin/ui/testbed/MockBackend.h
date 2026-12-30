@@ -130,6 +130,10 @@ public:
   bool setMidiCcMapping(const juce::String& targetId, int cc) override;
 
   juce::var getMeterLevels() override;
+  float getLooperPlaybackLevel() override { return looperPlaybackLevel_; }
+  void setLooperPlaybackLevel(float level) override {
+    looperPlaybackLevel_ = juce::jlimit(0.0f, 1.0f, level);
+  }
   // As the processor: closing the tuner clears the mute.
   void setTunerEnabled(bool enabled) override {
     if (!enabled) tunerMuted_ = false;
@@ -179,6 +183,7 @@ private:
   juce::var tuner_;
   bool tunerMuted_ = false;
   juce::var autoMeasure_;
+  float looperPlaybackLevel_ = 1.0f;
   juce::String version_;
   std::unique_ptr<MockSignal> signal_;
 };
