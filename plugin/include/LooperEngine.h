@@ -50,8 +50,11 @@ public:
   // current loop, which is appropriate when the host changes sample rate.
   void prepare(double sampleRate,
                double maxLoopSeconds = kDefaultMaxLoopSeconds) {
-    if (!std::isfinite(sampleRate) || sampleRate <= 0.0 ||
-        !std::isfinite(maxLoopSeconds) || maxLoopSeconds <= 0.0) {
+    playbackLevelRampStep_ = static_cast<float>(
+        1.0 / std::max(1.0, 0.02 * (std::isfinite(sampleRate) && sampleRate > 0.0
+                                      ? sampleRate : 48000.0)));
+    if (!std::isfinite(maxLoopSeconds) || maxLoopSeconds <= 0.0 ||
+        !std::isfinite(sampleRate) || sampleRate <= 0.0) {
       loopLeft_.clear();
       loopRight_.clear();
       overdubBackupLeft_.clear();
@@ -189,6 +192,19 @@ public:
     return feedback_.load(std::memory_order_relaxed);
   }
 
+  // This gain applies only to the loop contribution at the output. The live
+  // input and the samples written into the loop during recording/overdub are
+  // left unchanged.
+  void setPlaybackLevel(float level) noexcept {
+    if (std::isfinite(level))
+      playbackLevel_.store(std::clamp(level, 0.0f, 1.0f),
+                           std::memory_order_relaxed);
+  }
+
+  float getPlaybackLevel() const noexcept {
+    return playbackLevel_.load(std::memory_order_relaxed);
+  }
+
   State getState() const noexcept {
     return static_cast<State>(reportedState_.load(std::memory_order_acquire));
   }
@@ -315,6 +331,7 @@ private:
     pendingCommand_.store(kNoCommand, std::memory_order_release);
     pendingRecordLockTone_.store(false, std::memory_order_release);
     capacityReached_.store(false, std::memory_order_release);
+    playbackLevelCurrent_ = playbackLevel_.load(std::memory_order_relaxed);
   }
 
   void publishState(State state) noexcept {
@@ -537,6 +554,7 @@ private:
       return;
 
     const float feedback = feedback_.load(std::memory_order_relaxed);
+    const float playbackTarget = playbackLevel_.load(std::memory_order_relaxed);
     for (int sample = start; sample < start + count; ++sample) {
       if (audioState_ == State::Recording) {
         if (writePosition_ >= capacity_) {
@@ -587,9 +605,19 @@ private:
         loopRight_[index] = loopR * feedback + liveR;
       }
 
-      left[sample] = liveL + loopL;
+      // Smooth playback-level changes over 20 ms. Apply the gain only to the
+      // loop contribution after the overdub write, so it never changes the
+      // recorded material or the live guitar mixed alongside it.
+      if (playbackLevelCurrent_ < playbackTarget)
+        playbackLevelCurrent_ = std::min(playbackTarget,
+                                         playbackLevelCurrent_ + playbackLevelRampStep_);
+      else if (playbackLevelCurrent_ > playbackTarget)
+        playbackLevelCurrent_ = std::max(playbackTarget,
+                                         playbackLevelCurrent_ - playbackLevelRampStep_);
+
+      left[sample] = liveL + loopL * playbackLevelCurrent_;
       if (right != nullptr)
-        right[sample] = liveR + loopR;
+        right[sample] = liveR + loopR * playbackLevelCurrent_;
 
       ++playPosition_;
       if (playPosition_ >= loopLength_)
@@ -626,5 +654,9 @@ private:
   std::atomic<std::size_t> reportedPlayPosition_{0};
   std::array<std::atomic<float>, kWaveformBins> waveformPeaks_{};
   std::atomic<float> feedback_{1.0f};
+  std::atomic<float> playbackLevel_{1.0f};
+  // Audio-thread-only smoothed copy of playbackLevel_.
+  float playbackLevelCurrent_ = 1.0f;
+  float playbackLevelRampStep_ = 1.0f;
   std::atomic<bool> capacityReached_{false};
 };
