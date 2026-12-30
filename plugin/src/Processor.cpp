@@ -2849,9 +2849,10 @@ void TONE3000Processor::startAutoOffset() {
   bool hasPair = false;
   {
     juce::ScopedLock lock(chainMutex);
-    const ChainSide requested = stereoEnabled.load()
-                                    ? routeHomeOf(pendingAddSide)
-                                    : routeHomeOf(activeEditSide());
+    // activeEditSide validates pendingAddSide against the lanes that are
+    // currently live. A stale selection can otherwise direct Auto Align at
+    // a dormant route after preset changes or mode transitions.
+    const ChainSide requested = routeHomeOf(activeEditSide());
     if (branchFor(requested).active)
       autoOffsetTargetHome = requested;
     else if (chainBranch.active)
