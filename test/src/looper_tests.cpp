@@ -83,6 +83,33 @@ TEST(LooperEngineTest, PlaybackWrapsAndPreservesLiveInput) {
   EXPECT_FLOAT_EQ(playback[2], 0.1f);
 }
 
+TEST(LooperEngineTest, PlaybackLevelScalesOnlyTheLoopContribution) {
+  LooperEngine looper;
+  looper.setPlaybackLevel(0.25f);
+  // Prepare seeds the audio-thread smoother from the control value. This
+  // makes the test deterministic without shortening the production ramp.
+  looper.prepare(48000.0, 1.0);
+
+  const std::array<Beat, 1> downbeat{{Beat{0, true, false}}};
+  std::array<float, 2> recorded{{0.1f, 0.2f}};
+  looper.requestRecord();
+  looper.process(recorded.data(), nullptr, 2, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Recording);
+
+  looper.requestStop();
+  std::array<float, 1> finish{{0.0f}};
+  looper.process(finish.data(), nullptr, 1, downbeat.data(), 1);
+  ASSERT_EQ(looper.getState(), State::Stopped);
+
+  looper.requestPlay();
+  std::array<float, 2> liveInput{{0.2f, 0.4f}};
+  looper.process(liveInput.data(), nullptr, 2, downbeat.data(), 1);
+
+  EXPECT_FLOAT_EQ(liveInput[0], 0.2f + 0.1f * 0.25f);
+  EXPECT_FLOAT_EQ(liveInput[1], 0.4f + 0.2f * 0.25f);
+  EXPECT_FLOAT_EQ(looper.getPlaybackLevel(), 0.25f);
+}
+
 TEST(LooperEngineTest, OverdubIsToggledAtTheBarAndAddsToTheExistingLoop) {
   LooperEngine looper;
   looper.prepare(48000.0, 1.0);
