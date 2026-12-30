@@ -63,6 +63,7 @@ private:
   PillButton lockToneOff_{"LOCK TONE", PillButton::Style::outline};
   PillButton lockToneOn_{"LOCK TONE", PillButton::Style::filled};
   Knob feedback_;
+  Knob volume_;
 
   std::array<float, kWaveformPoints> waveform_{};
   int expectedStateAfterCommand_ = -1;
