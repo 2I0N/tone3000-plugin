@@ -489,12 +489,10 @@ bool PluginRoot::FocusPolicy::keyPressed(const juce::KeyPress& key, juce::Compon
     const bool redo = modifiers.isShiftDown();
     const auto& chain = root_.services_.chain.state();
     if (redo ? chain.canRedo : chain.canUndo) {
-      root_.closeTunerThen([this, redo] {
-        if (redo)
-          root_.services_.chain.redo();
-        else
-          root_.services_.chain.undo();
-      });
+      if (redo)
+        root_.services_.chain.redo();
+      else
+        root_.services_.chain.undo();
       return true;
     }
   }
