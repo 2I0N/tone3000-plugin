@@ -2105,65 +2105,6 @@ struct FocusPolicyTests : juce::UnitTest {
   static bool key(juce::ComponentPeer& peer, int code, juce::ModifierKeys mods = {}) {
     return peer.handleKeyPress(juce::KeyPress(code, mods, 0));
   }
-  struct MouseProbe : juce::MouseListener {
-    int downs = 0;
-    int ups = 0;
-    juce::Component* downTarget = nullptr;
-    juce::Component* upTarget = nullptr;
-
-    void mouseDown(const juce::MouseEvent& event) override {
-      ++downs;
-      downTarget = event.originalComponent;
-    }
-    void mouseUp(const juce::MouseEvent& event) override {
-      ++ups;
-      upTarget = event.originalComponent;
-    }
-  };
-
-  static juce::String rectState(const juce::Rectangle<int>& bounds) {
-    return juce::String(bounds.getX()) + "," + juce::String(bounds.getY()) + " "
-         + juce::String(bounds.getWidth()) + "x" + juce::String(bounds.getHeight());
-  }
-  static juce::String componentState(const juce::Component* component) {
-    if (component == nullptr) return "<none>";
-    return (component->getName().isNotEmpty() ? component->getName() : juce::String("<unnamed>"))
-         + "@" + rectState(component->getScreenBounds())
-         + ",visible=" + juce::String(component->isVisible() ? "yes" : "no")
-         + ",showing=" + juce::String(component->isShowing() ? "yes" : "no");
-  }
-  static juce::String peerState() {
-    juce::String state;
-    for (int i = 0; i < juce::ComponentPeer::getNumPeers(); ++i) {
-      auto* peer = juce::ComponentPeer::getPeer(i);
-      if (peer == nullptr) continue;
-      const auto& component = peer->getComponent();
-      state << " [peer=" << i
-            << ",focused=" << (peer->isFocused() ? "yes" : "no")
-            << ",minimised=" << (peer->isMinimised() ? "yes" : "no")
-            << ",component=" << componentState(&component) << "]";
-    }
-    return state.isEmpty() ? " <no peers>" : state;
-  }
-  static juce::String mouseSourceState() {
-    auto& desktop = juce::Desktop::getInstance();
-    juce::String state;
-    for (int i = 0; i < desktop.getNumMouseSources(); ++i) {
-      const auto* source = desktop.getMouseSource(i);
-      if (source == nullptr) continue;
-      auto* under = source->getComponentUnderMouse();
-      const auto screen = source->getScreenPosition();
-      state << " [type=" << (source->isMouse() ? "mouse" : source->isTouch() ? "touch" : "pen")
-            << ",index=" << source->getIndex()
-            << ",dragging=" << (source->isDragging() ? "yes" : "no")
-            << ",leftDown=" << (source->getCurrentModifiers().isLeftButtonDown() ? "yes" : "no")
-            << ",screen=" << juce::String(screen.x) << "," << juce::String(screen.y)
-            << ",under=" << (under != nullptr ? under->getName() : juce::String("<none>"))
-            << ",underIsShowing=" << (under != nullptr && under->isShowing() ? "yes" : "no")
-            << "]";
-    }
-    return state.isEmpty() ? " <no mouse sources>" : state;
-  }
   // A primary click at the component's centre, through the peer.
   static void click(juce::ComponentPeer& peer, juce::Component& target) {
     const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
@@ -2241,43 +2182,7 @@ struct FocusPolicyTests : juce::UnitTest {
       tile->grabKeyboardFocus();
       expect(focused() == tile);
 
-      MouseProbe hostProbe, rootProbe, knobProbe;
-      host.addMouseListener(&hostProbe, true);
-      root.addMouseListener(&rootProbe, true);
-      knob->addMouseListener(&knobProbe, false);
-      const auto clickPosition =
-          peer->getComponent().getLocalPoint(knob, knob->getLocalBounds().getCentre().toFloat());
-      auto* predictedTarget = peer->getComponent().getComponentAt(clickPosition.roundToInt());
-      const bool predictedInsideKnob =
-          predictedTarget == knob || (predictedTarget != nullptr && knob->isParentOf(predictedTarget));
-      const auto clickGlobal = peer->localToGlobal(clickPosition);
-      const auto modalBefore = juce::Component::getCurrentlyModalComponent();
-      logMessage("focus-click before: peerFocused=" + juce::String(peer->isFocused() ? "yes" : "no")
-                 + ", knobShowing=" + juce::String(knob->isShowing() ? "yes" : "no")
-                 + ", knobBlockedByModal=" + juce::String(knob->isCurrentlyBlockedByAnotherModalComponent() ? "yes" : "no")
-                 + ", predictedHitInsideKnob=" + juce::String(predictedInsideKnob ? "yes" : "no")
-                 + ", clickLocal=" + juce::String(clickPosition.x) + "," + juce::String(clickPosition.y)
-                 + ", clickGlobal=" + juce::String(clickGlobal.x) + "," + juce::String(clickGlobal.y)
-                 + ", peerBounds=" + rectState(host.getScreenBounds())
-                 + ", knobBounds=" + rectState(knob->getScreenBounds())
-                 + ", modal=" + componentState(modalBefore)
-                 + ", peers=" + peerState()
-                 + ", sources=" + mouseSourceState());
-
       click(*peer, *knob);
-      host.removeMouseListener(&hostProbe);
-      root.removeMouseListener(&rootProbe);
-      knob->removeMouseListener(&knobProbe);
-      logMessage("focus-click after: hostDowns=" + juce::String(hostProbe.downs)
-                 + ", rootDowns=" + juce::String(rootProbe.downs)
-                 + ", knobDowns=" + juce::String(knobProbe.downs)
-                 + ", hostUps=" + juce::String(hostProbe.ups)
-                 + ", rootUps=" + juce::String(rootProbe.ups)
-                 + ", knobUps=" + juce::String(knobProbe.ups)
-                 + ", modal=" + componentState(juce::Component::getCurrentlyModalComponent())
-                 + ", peers=" + peerState()
-                 + ", sources=" + mouseSourceState()
-                 + ", focusCleared=" + juce::String(focused() == nullptr ? "yes" : "no"));
       expect(focused() == nullptr, "clicking away releases the tile's keyboard focus");
       expect(!key(*peer, juce::KeyPress::spaceKey), "Space falls through to the host instead of moving the tile");
     }
