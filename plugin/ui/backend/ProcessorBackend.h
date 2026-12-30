@@ -171,6 +171,8 @@ public:
   bool isLooperCapacityReached() override;
   float getLooperFeedback() override;
   void setLooperFeedback(float feedback) override;
+  float getLooperPlaybackLevel() override;
+  void setLooperPlaybackLevel(float level) override;
   double getLooperSampleRate() override;
 
   juce::var getVst3PluginList() override;
