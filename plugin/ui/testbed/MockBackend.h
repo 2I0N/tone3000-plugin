@@ -34,8 +34,10 @@ public:
 
   juce::var getChainState(int knownRevision) override;
   juce::uint32 chainRevision() override;
-  bool undoChain() override { return true; }
-  bool redoChain() override { return true; }
+  bool undoChain() override { ++undoCalls_; return true; }
+  bool redoChain() override { ++redoCalls_; return true; }
+  int undoCalls() const { return undoCalls_; }
+  int redoCalls() const { return redoCalls_; }
   bool resetToDefault() override { return true; }
 
   std::string loadTone(const juce::String&, const std::string&) override { return {}; }
@@ -179,6 +181,8 @@ private:
   std::vector<Move> presetMoves_;
   std::vector<ChainMove> chainMoves_;
   std::vector<juce::String> machineDefaults_;
+  int undoCalls_ = 0;
+  int redoCalls_ = 0;
   juce::var meters_;
   juce::var tuner_;
   bool tunerMuted_ = false;
