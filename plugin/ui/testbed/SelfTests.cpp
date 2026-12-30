@@ -2105,6 +2105,21 @@ struct FocusPolicyTests : juce::UnitTest {
   static bool key(juce::ComponentPeer& peer, int code, juce::ModifierKeys mods = {}) {
     return peer.handleKeyPress(juce::KeyPress(code, mods, 0));
   }
+  struct MouseProbe : juce::MouseListener {
+    int downs = 0;
+    int ups = 0;
+    juce::Component* downTarget = nullptr;
+    juce::Component* upTarget = nullptr;
+
+    void mouseDown(const juce::MouseEvent& event) override {
+      ++downs;
+      downTarget = event.originalComponent;
+    }
+    void mouseUp(const juce::MouseEvent& event) override {
+      ++ups;
+      upTarget = event.originalComponent;
+    }
+  };
   // A primary click at the component's centre, through the peer.
   static void click(juce::ComponentPeer& peer, juce::Component& target) {
     const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
@@ -2181,7 +2196,29 @@ struct FocusPolicyTests : juce::UnitTest {
     if (tile != nullptr) {
       tile->grabKeyboardFocus();
       expect(focused() == tile);
+
+      MouseProbe mouseProbe;
+      host.addMouseListener(&mouseProbe, true);
+      const auto clickPosition =
+          peer->getComponent().getLocalPoint(knob, knob->getLocalBounds().getCentre().toFloat());
+      auto* predictedTarget = peer->getComponent().getComponentAt(clickPosition.roundToInt());
+      const bool predictedInsideKnob =
+          predictedTarget == knob || (predictedTarget != nullptr && knob->isParentOf(predictedTarget));
+      logMessage("focus-click before: peerFocused=" + juce::String(peer->isFocused() ? "yes" : "no")
+                 + ", knobShowing=" + juce::String(knob->isShowing() ? "yes" : "no")
+                 + ", predictedHitInsideKnob=" + juce::String(predictedInsideKnob ? "yes" : "no"));
+
       click(*peer, *knob);
+      host.removeMouseListener(&mouseProbe);
+      const bool downInsideKnob = mouseProbe.downTarget == knob
+                                  || (mouseProbe.downTarget != nullptr && knob->isParentOf(mouseProbe.downTarget));
+      const bool upInsideKnob = mouseProbe.upTarget == knob
+                                || (mouseProbe.upTarget != nullptr && knob->isParentOf(mouseProbe.upTarget));
+      logMessage("focus-click after: downs=" + juce::String(mouseProbe.downs)
+                 + ", ups=" + juce::String(mouseProbe.ups)
+                 + ", downInsideKnob=" + juce::String(downInsideKnob ? "yes" : "no")
+                 + ", upInsideKnob=" + juce::String(upInsideKnob ? "yes" : "no")
+                 + ", focusCleared=" + juce::String(focused() == nullptr ? "yes" : "no"));
       expect(focused() == nullptr, "clicking away releases the tile's keyboard focus");
       expect(!key(*peer, juce::KeyPress::spaceKey), "Space falls through to the host instead of moving the tile");
     }
