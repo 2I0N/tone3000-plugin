@@ -2120,6 +2120,24 @@ struct FocusPolicyTests : juce::UnitTest {
       upTarget = event.originalComponent;
     }
   };
+
+  static juce::String mouseSourceState() {
+    auto& desktop = juce::Desktop::getInstance();
+    juce::String state;
+    for (int i = 0; i < desktop.getNumMouseSources(); ++i) {
+      const auto* source = desktop.getMouseSource(i);
+      if (source == nullptr) continue;
+      auto* under = source->getComponentUnderMouse();
+      state << " [type=" << (source->isMouse() ? "mouse" : source->isTouch() ? "touch" : "pen")
+            << ",index=" << source->getIndex()
+            << ",dragging=" << (source->isDragging() ? "yes" : "no")
+            << ",leftDown=" << (source->getCurrentModifiers().isLeftButtonDown() ? "yes" : "no")
+            << ",under=" << (under != nullptr ? under->getName() : juce::String("<none>"))
+            << ",underIsShowing=" << (under != nullptr && under->isShowing() ? "yes" : "no")
+            << "]";
+    }
+    return state.isEmpty() ? " <no mouse sources>" : state;
+  }
   // A primary click at the component's centre, through the peer.
   static void click(juce::ComponentPeer& peer, juce::Component& target) {
     const auto pos = peer.getComponent().getLocalPoint(&target, target.getLocalBounds().getCentre().toFloat());
@@ -2197,8 +2215,10 @@ struct FocusPolicyTests : juce::UnitTest {
       tile->grabKeyboardFocus();
       expect(focused() == tile);
 
-      MouseProbe mouseProbe;
-      host.addMouseListener(&mouseProbe, true);
+      MouseProbe hostProbe, rootProbe, knobProbe;
+      host.addMouseListener(&hostProbe, true);
+      root.addMouseListener(&rootProbe, true);
+      knob->addMouseListener(&knobProbe, false);
       const auto clickPosition =
           peer->getComponent().getLocalPoint(knob, knob->getLocalBounds().getCentre().toFloat());
       auto* predictedTarget = peer->getComponent().getComponentAt(clickPosition.roundToInt());
@@ -2206,18 +2226,20 @@ struct FocusPolicyTests : juce::UnitTest {
           predictedTarget == knob || (predictedTarget != nullptr && knob->isParentOf(predictedTarget));
       logMessage("focus-click before: peerFocused=" + juce::String(peer->isFocused() ? "yes" : "no")
                  + ", knobShowing=" + juce::String(knob->isShowing() ? "yes" : "no")
-                 + ", predictedHitInsideKnob=" + juce::String(predictedInsideKnob ? "yes" : "no"));
+                 + ", predictedHitInsideKnob=" + juce::String(predictedInsideKnob ? "yes" : "no")
+                 + ", sources=" + mouseSourceState());
 
       click(*peer, *knob);
-      host.removeMouseListener(&mouseProbe);
-      const bool downInsideKnob = mouseProbe.downTarget == knob
-                                  || (mouseProbe.downTarget != nullptr && knob->isParentOf(mouseProbe.downTarget));
-      const bool upInsideKnob = mouseProbe.upTarget == knob
-                                || (mouseProbe.upTarget != nullptr && knob->isParentOf(mouseProbe.upTarget));
-      logMessage("focus-click after: downs=" + juce::String(mouseProbe.downs)
-                 + ", ups=" + juce::String(mouseProbe.ups)
-                 + ", downInsideKnob=" + juce::String(downInsideKnob ? "yes" : "no")
-                 + ", upInsideKnob=" + juce::String(upInsideKnob ? "yes" : "no")
+      host.removeMouseListener(&hostProbe);
+      root.removeMouseListener(&rootProbe);
+      knob->removeMouseListener(&knobProbe);
+      logMessage("focus-click after: hostDowns=" + juce::String(hostProbe.downs)
+                 + ", rootDowns=" + juce::String(rootProbe.downs)
+                 + ", knobDowns=" + juce::String(knobProbe.downs)
+                 + ", hostUps=" + juce::String(hostProbe.ups)
+                 + ", rootUps=" + juce::String(rootProbe.ups)
+                 + ", knobUps=" + juce::String(knobProbe.ups)
+                 + ", sources=" + mouseSourceState()
                  + ", focusCleared=" + juce::String(focused() == nullptr ? "yes" : "no"));
       expect(focused() == nullptr, "clicking away releases the tile's keyboard focus");
       expect(!key(*peer, juce::KeyPress::spaceKey), "Space falls through to the host instead of moving the tile");
