@@ -6701,9 +6701,23 @@ int runSelfTests() {
   const auto filter = juce::SystemStats::getEnvironmentVariable("T3K_UI_TEST_FILTER", "");
   if (filter.isEmpty()) runner.runTestsInCategory("ui");
   else {
+    // A pipe-separated filter selects several test groups in registration
+    // order, in one process. This helps reproduce failures caused by state
+    // left behind by an earlier UI test without running the entire suite.
+    const auto filters = juce::StringArray::fromTokens(filter, "|", "");
     juce::Array<juce::UnitTest*> selected;
-    for (auto* test : juce::UnitTest::getAllTests())
-      if (test->getCategory() == "ui" && test->getName().containsIgnoreCase(filter)) selected.add(test);
+    for (auto* test : juce::UnitTest::getAllTests()) {
+      if (test->getCategory() != "ui") continue;
+      bool matches = false;
+      for (auto candidate : filters) {
+        candidate = candidate.trim();
+        if (candidate.isNotEmpty() && test->getName().containsIgnoreCase(candidate)) {
+          matches = true;
+          break;
+        }
+      }
+      if (matches) selected.add(test);
+    }
     if (selected.isEmpty()) { std::cout << "No UI tests match the filter" << std::endl; return 1; }
     runner.runTests(selected);
   }
