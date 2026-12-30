@@ -268,6 +268,46 @@ TEST(ChainParallelTest, ClearingARightOriginSplitInMonoKeepsTheSelectedRouteAudi
   EXPECT_EQ(laneOf(state, "chainRight"), (LaneIds{"blk-left", "+", "+", "+", "+"}));
 }
 
+TEST(ChainParallelTest, SplitBalanceChangesTheBlendBeforeDifferentPathProcessing) {
+  ChainTestProcessor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, 512);
+  proc.prepareToPlay(kFs, 512);
+
+  juce::ValueTree snapshot("ChainSnapshot");
+  snapshot.setProperty("stereoEnabled", true, nullptr);
+  juce::ValueTree left("ChainBlocks");
+  left.appendChild(makeIrBlockTree("split-head", 1, 100, "cab-ir-test.wav"), nullptr);
+  left.appendChild(makeIrBlockTree("split-main", 2, 101, "cab-ir-test.wav"), nullptr);
+  left.appendChild(makeIrBlockTree("split-parallel", 3, 102, "reverb-ir-mono-test.wav"), nullptr);
+  snapshot.appendChild(left, nullptr);
+  snapshot.appendChild(juce::ValueTree("RightChainBlocks"), nullptr);
+  proc.restoreFromTree(snapshot);
+  ASSERT_TRUE(waitForChainLoaded(proc));
+
+  ASSERT_TRUE(proc.setChainBranch("left", "split-head"));
+  ASSERT_TRUE(proc.moveBlockToChain("split-parallel", "parallel", 0));
+  ASSERT_TRUE(proc.setChainMerge("left", "split-main"));
+  ASSERT_TRUE(waitForChainLoaded(proc));
+
+  const auto inputLeft = makeNoise(192 * 512, 904, 0.20f);
+  const std::vector<float> inputRight(inputLeft.size(), 0.0f);
+
+  ASSERT_TRUE(proc.setChainBranchBalance(0.20f, "left"));
+  const auto mainFavoured = processStereoLR(proc, inputLeft, inputRight);
+
+  ASSERT_TRUE(proc.setChainBranchBalance(0.80f, "left"));
+  const auto parallelFavoured = processStereoLR(proc, inputLeft, inputRight);
+
+  float maxDifference = 0.0f;
+  constexpr size_t kSettleSamples = 48000;
+  for (size_t i = kSettleSamples; i < inputLeft.size(); ++i)
+    maxDifference = std::max(maxDifference,
+                             std::abs(mainFavoured.first[i] - parallelFavoured.first[i]));
+
+  EXPECT_GT(maxDifference, 1.0e-3f)
+      << "Changing split balance must change the blend when Main and Parallel use different IRs";
+}
+
 TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
   ChainTestProcessor proc;
   seedMonoChain(proc, {"blk-a"});
