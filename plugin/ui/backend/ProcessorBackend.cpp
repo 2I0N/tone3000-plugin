@@ -385,6 +385,8 @@ void ProcessorBackend::copyLooperWaveform(float* output, int numPoints) { proces
 bool ProcessorBackend::isLooperCapacityReached() { return processor_.isLooperCapacityReached(); }
 float ProcessorBackend::getLooperFeedback() { return processor_.getLooperFeedback(); }
 void ProcessorBackend::setLooperFeedback(float feedback) { processor_.setLooperFeedback(feedback); }
+float ProcessorBackend::getLooperPlaybackLevel() { return processor_.getLooperPlaybackLevel(); }
+void ProcessorBackend::setLooperPlaybackLevel(float level) { processor_.setLooperPlaybackLevel(level); }
 double ProcessorBackend::getLooperSampleRate() { return processor_.getLooperSampleRate(); }
 
 // Native VST3 effect hosting
