@@ -335,6 +335,62 @@ TEST(ChainParallelTest, SplitBalanceChangesTheBlendBeforeDifferentPathProcessing
       << "Changing split balance must change the blend when Main and Parallel use different IRs";
 }
 
+TEST(ChainParallelTest, SplitBalanceEndpointsIsolateTheSelectedPath) {
+  constexpr int blockSize = 512;
+  const auto input = makeNoise(192 * blockSize, 913, 0.20f);
+  const std::vector<float> silence(input.size(), 0.0f);
+
+  const auto preparePath = [&](ChainTestProcessor& proc, const char* headId,
+                               const char* secondId, const char* secondIr) {
+    proc.setPlayConfigDetails(2, 2, kFs, blockSize);
+    proc.prepareToPlay(kFs, blockSize);
+    juce::ValueTree snapshot("ChainSnapshot");
+    snapshot.setProperty("stereoEnabled", false, nullptr);
+    juce::ValueTree chain("ChainBlocks");
+    chain.appendChild(makeIrBlockTree(headId, 1, 100, "cab-ir-test.wav"), nullptr);
+    chain.appendChild(makeIrBlockTree(secondId, 2, 101, secondIr), nullptr);
+    snapshot.appendChild(chain, nullptr);
+    proc.restoreFromTree(snapshot);
+    EXPECT_TRUE(waitForChainLoaded(proc));
+  };
+
+  ChainTestProcessor mainReference;
+  preparePath(mainReference, "ref-main-head", "ref-main", "cab-ir-test.wav");
+
+  ChainTestProcessor parallelReference;
+  preparePath(parallelReference, "ref-par-head", "ref-parallel", "reverb-ir-mono-test.wav");
+
+  ChainTestProcessor mainEndpoint;
+  preparePath(mainEndpoint, "split-main-head", "split-main", "cab-ir-test.wav");
+  ASSERT_TRUE(mainEndpoint.setChainBranch("left", "split-main-head"));
+  ASSERT_TRUE(mainEndpoint.setChainBranchBalance(0.0f, "left"));
+
+  ChainTestProcessor parallelEndpoint;
+  preparePath(parallelEndpoint, "split-par-head", "split-parallel", "reverb-ir-mono-test.wav");
+  ASSERT_TRUE(parallelEndpoint.setChainBranch("left", "split-par-head"));
+  ASSERT_TRUE(parallelEndpoint.moveBlockToChain("split-parallel", "parallel", 0));
+  ASSERT_TRUE(parallelEndpoint.setChainBranchBalance(1.0f, "left"));
+
+  const auto [refMain, refMainRight] = processStereoLR(mainReference, input, silence);
+  const auto [refParallel, refParallelRight] = processStereoLR(parallelReference, input, silence);
+  const auto [onlyMain, onlyMainRight] = processStereoLR(mainEndpoint, input, silence);
+  const auto [onlyParallel, onlyParallelRight] = processStereoLR(parallelEndpoint, input, silence);
+
+  float mainError = 0.0f, parallelError = 0.0f;
+  constexpr size_t settle = 48000;
+  for (size_t i = settle; i < input.size(); ++i) {
+    mainError = std::max(mainError, std::abs(onlyMain[i] - refMain[i]));
+    parallelError = std::max(parallelError, std::abs(onlyParallel[i] - refParallel[i]));
+    EXPECT_NEAR(onlyMainRight[i], refMainRight[i], 1.0e-5f);
+    EXPECT_NEAR(onlyParallelRight[i], refParallelRight[i], 1.0e-5f);
+  }
+
+  EXPECT_LT(mainError, 3.0e-4f)
+      << "At split balance 0, only Main should contribute to the merge";
+  EXPECT_LT(parallelError, 3.0e-4f)
+      << "At split balance 1, only Parallel should contribute to the merge";
+}
+
 TEST(ChainParallelTest, SplitAndMergeBalancesAreIndependentUndoableState) {
   ChainTestProcessor proc;
   seedMonoChain(proc, {"blk-a"});
