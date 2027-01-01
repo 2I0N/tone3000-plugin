@@ -112,6 +112,38 @@ TEST(ProcessorTest, SpreadStaysIdleWithoutAStereoOutput) {
   EXPECT_TRUE(static_cast<bool>(stereoProc.getChainState(-1)["stereoOutput"]));
 }
 
+TEST(ProcessorTest, ManualAlignAppliesItsConfiguredDelay) {
+  constexpr int blockSize = 512;
+  constexpr int totalFrames = 2 * static_cast<int>(kFs);
+  constexpr int expectedDelay = 1152;  // 24 ms at 48 kHz
+  TONE3000Processor proc;
+  proc.setPlayConfigDetails(2, 2, kFs, blockSize);
+  proc.setStereoMode(true);
+  proc.parameters.getParameter("alignEnabled")->setValueNotifyingHost(1.0f);
+  proc.parameters.getParameter("alignOffset")->setValueNotifyingHost(1.0f);
+  proc.prepareToPlay(kFs, blockSize);
+
+  const auto input = makeNoise(totalFrames, 714, 0.20f);
+  std::vector<float> outLeft(static_cast<size_t>(totalFrames));
+  std::vector<float> outRight(static_cast<size_t>(totalFrames));
+  juce::AudioBuffer<float> buffer(2, blockSize);
+  juce::MidiBuffer midi;
+
+  for (int offset = 0; offset < totalFrames; offset += blockSize) {
+    buffer.copyFrom(0, 0, input.data() + offset, blockSize);
+    buffer.copyFrom(1, 0, input.data() + offset, blockSize);
+    proc.processBlock(buffer, midi);
+    buffer.copyFrom(0, 0, outLeft.data() + offset, blockSize);
+    buffer.copyFrom(1, 0, outRight.data() + offset, blockSize);
+  }
+
+  // The maximum positive offset delays Right by 24 ms. Ignore the first
+  // 100 ms so the smooth enable/delay ramp has fully settled.
+  const int measured = bestCorrelationLag(outRight, outLeft, 5000, 8192, 1250);
+  EXPECT_NEAR(measured, expectedDelay, 2)
+      << "Manual Align should delay the selected Right chain by 24 ms";
+}
+
 TEST(ProcessorTest, StereoChainsFoldToMonoWithoutAStereoOutput) {
   // Stereo chains on a rig that can't reproduce stereo (a mono host track
   // here) keep running and are summed at the output: ½(balL·L + balR·R),
