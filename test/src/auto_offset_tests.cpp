@@ -338,6 +338,39 @@ TEST(AutoOffsetTest, StereoAutoAlignTargetsTheSelectedRightParallelPair) {
   EXPECT_FALSE(stateAfter["branch"].isObject());
 }
 
+TEST(AutoOffsetTest, ParallelProbeCompletesAtNonBaseHostSampleRates) {
+  for (const double hostRate : {44100.0, 96000.0}) {
+    SCOPED_TRACE(hostRate);
+    ChainTestProcessor proc;
+    proc.setPlayConfigDetails(2, 2, hostRate, kBlock);
+    proc.prepareToPlay(hostRate, kBlock);
+
+    juce::ValueTree snapshot("ChainSnapshot");
+    snapshot.setProperty("stereoEnabled", false, nullptr);
+    juce::ValueTree chain("ChainBlocks");
+    chain.appendChild(makeIrBlockTree("rate-head", 1, 100, "cab-ir-test.wav"), nullptr);
+    chain.appendChild(makeIrBlockTree("rate-main", 2, 101, "cab-ir-test.wav"), nullptr);
+    chain.appendChild(makeIrBlockTree("rate-parallel", 3, 102, "reverb-ir-mono-test.wav"), nullptr);
+    snapshot.appendChild(chain, nullptr);
+    proc.restoreFromTree(snapshot);
+    ASSERT_TRUE(waitForChainLoaded(proc));
+
+    ASSERT_TRUE(proc.setChainBranch("left", "rate-head"));
+    ASSERT_TRUE(proc.moveBlockToChain("rate-parallel", "parallel", 0));
+    ASSERT_TRUE(waitForChainLoaded(proc));
+
+    const juce::var result = runProbe(proc);
+    ASSERT_EQ(result["state"].toString(), "done")
+        << "Probe did not complete at host rate " << hostRate << ": "
+        << juce::JSON::toString(result).toStdString();
+    EXPECT_TRUE(static_cast<bool>(result["branchPair"]));
+
+    const auto after = proc.getChainState(-1);
+    ASSERT_TRUE(after["branch"].isObject());
+    EXPECT_TRUE(static_cast<bool>(after["branch"]["phaseAligned"]));
+  }
+}
+
 TEST(AutoOffsetTest, ProbeAlignsRealNamAndIrChains) {
   // Two genuinely different rigs: Left a full amp+cab capture, Right a
   // different amp head into a separate cab IR. The probe must complete
