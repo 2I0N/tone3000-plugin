@@ -1383,17 +1383,10 @@ private:
   // block size. Caller holds chainMutex.
   void prepareChainDomainBuffers();
 
-  // Auto-align on a merged rig. The probe measures the two chains against
-  // each other, but a merged rig's chains never reach the chain output.
-  // So while the probe owns the chain input (`rtMergeProbeBypass`, resolved
-  // per callback from AutoOffset::renderProbeInput; the output is fully
-  // muted for exactly that window) the chain stage leaves the two chain
-  // signals on the output channels unsummed, where the image stage's
-  // capture tap reads them exactly as it reads two unmerged chains: same
-  // rate, same boundary path, no second code path in AutoOffset. The tail
-  // meanwhile runs on silence in `mergeProbeTailScratch` (chain domain,
-  // output discarded), so a reverb in it rings out under the mute instead
-  // of swallowing the sweep and playing it back after the unmute.
+  // Auto-align probe ownership for the current chain-stage slice. The sweep
+  // is generated here and the global/local capture taps also run here, so all
+  // measurements use the same chain rate regardless of host sample rate.
+  // The host-rate output remains muted by AutoOffset::applyOutputGain.
   bool rtMergeProbeBypass = false;
   juce::AudioBuffer<float> mergeProbeTailScratch;
 
