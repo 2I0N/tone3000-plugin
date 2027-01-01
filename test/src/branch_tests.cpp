@@ -335,6 +335,59 @@ TEST(ChainParallelTest, SplitBalanceChangesTheBlendBeforeDifferentPathProcessing
       << "Changing split balance must change the blend when Main and Parallel use different IRs";
 }
 
+TEST(ChainParallelTest, SplitBalanceSweepDoesNotDropIdenticalPaths) {
+  constexpr int blockSize = 512;
+  constexpr int numBlocks = 192;
+  const auto input = makeNoise(numBlocks * blockSize, 714, 0.20f);
+  const std::vector<float> silence(input.size(), 0.0f);
+
+  ChainTestProcessor reference;
+  ChainTestProcessor parallel;
+  seedMonoChain(reference, {"balance-ref-head", "balance-ref-main"});
+  seedMonoChain(parallel, {"balance-test-head", "balance-test-main", "balance-test-parallel"});
+  ASSERT_TRUE(waitForChainLoaded(reference));
+  ASSERT_TRUE(waitForChainLoaded(parallel));
+
+  ASSERT_TRUE(parallel.setChainBranch("left", "balance-test-head"));
+  ASSERT_TRUE(parallel.moveBlockToChain("balance-test-parallel", "parallel", 0));
+  ASSERT_TRUE(waitForChainLoaded(parallel));
+
+  reference.setPlayConfigDetails(2, 2, kFs, blockSize);
+  parallel.setPlayConfigDetails(2, 2, kFs, blockSize);
+  reference.prepareToPlay(kFs, blockSize);
+  parallel.prepareToPlay(kFs, blockSize);
+  ASSERT_TRUE(waitForChainLoaded(reference));
+  ASSERT_TRUE(waitForChainLoaded(parallel));
+
+  const auto [referenceLeft, referenceRight] =
+      processStereoLR(reference, input, silence, blockSize);
+
+  std::vector<float> actual(input.size(), 0.0f);
+  juce::AudioBuffer<float> buffer(2, blockSize);
+  juce::MidiBuffer midi;
+  for (int block = 0; block < numBlocks; ++block) {
+    // Sweep from fully Main to fully Parallel. Both branches use the same
+    // linear IR, so complementary split sends plus the centred merge must
+    // reconstruct the reference without a level dip during the drag.
+    const float balance = static_cast<float>(block) / static_cast<float>(numBlocks - 1);
+    parallel.setChainBranchBalance(balance, "left");
+    const int offset = block * blockSize;
+    buffer.copyFrom(0, 0, input.data() + offset, blockSize);
+    buffer.copyFrom(1, 0, silence.data() + offset, blockSize);
+    parallel.processBlock(buffer, midi);
+    std::copy(buffer.getReadPointer(0), buffer.getReadPointer(0) + blockSize,
+              actual.begin() + offset);
+  }
+
+  float maxDiff = 0.0f;
+  constexpr size_t settle = 48000;
+  for (size_t i = settle; i < actual.size(); ++i)
+    maxDiff = std::max(maxDiff, std::abs(actual[i] - referenceLeft[i]));
+
+  EXPECT_LT(maxDiff, 3.0e-4f)
+      << "Moving split balance should not create a dropout when both paths are identical";
+}
+
 TEST(ChainParallelTest, SplitBalanceEndpointsIsolateTheSelectedPath) {
   constexpr int blockSize = 512;
   const auto input = makeNoise(192 * blockSize, 913, 0.20f);
