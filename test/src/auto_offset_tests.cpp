@@ -338,6 +338,23 @@ TEST(AutoOffsetTest, StereoAutoAlignTargetsTheSelectedRightParallelPair) {
   EXPECT_FALSE(stateAfter["branch"].isObject());
 }
 
+TEST(AutoOffsetTest, StereoProbeCompletesAtNonBaseHostSampleRates) {
+  for (const double hostRate : {44100.0, 96000.0}) {
+    SCOPED_TRACE(hostRate);
+    ChainTestProcessor proc;
+    proc.setPlayConfigDetails(2, 2, hostRate, kBlock);
+    proc.setStereoMode(true);
+    proc.prepareToPlay(hostRate, kBlock);
+
+    const juce::var result = runProbe(proc);
+    ASSERT_EQ(result["state"].toString(), "done")
+        << "Stereo probe did not complete at host rate " << hostRate << ": "
+        << juce::JSON::toString(result).toStdString();
+    EXPECT_FALSE(static_cast<bool>(result["branchPair"]));
+    EXPECT_NEAR(static_cast<double>(result["matchedMs"]), 0.0, 0.05);
+  }
+}
+
 TEST(AutoOffsetTest, ParallelProbeCompletesAtNonBaseHostSampleRates) {
   for (const double hostRate : {44100.0, 96000.0}) {
     SCOPED_TRACE(hostRate);
