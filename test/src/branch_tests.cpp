@@ -59,6 +59,33 @@ TEST(ChainParallelTest, MissingSnapshotClearsThePreviousRoutingGraph) {
   EXPECT_FALSE(after["chainTail"].isArray());
 }
 
+TEST(ChainParallelTest, CleanSlateResetsAnEmptyButStillBranchedRig) {
+  ChainTestProcessor proc;
+  juce::ValueTree snapshot("ChainSnapshot");
+  snapshot.setProperty("stereoEnabled", false, nullptr);
+  snapshot.setProperty("branched", true, nullptr);
+  snapshot.setProperty("branchSide", "left", nullptr);
+  snapshot.appendChild(juce::ValueTree("ChainBlocks"), nullptr);
+  snapshot.appendChild(juce::ValueTree("HeadChainBlocks"), nullptr);
+  snapshot.appendChild(juce::ValueTree("ParallelChainBlocks"), nullptr);
+  proc.restoreFromTree(snapshot);
+
+  auto state = proc.getChainState(-1);
+  ASSERT_TRUE(state["branch"].isObject());
+  EXPECT_FALSE(static_cast<bool>(state["atDefault"]));
+
+  ASSERT_TRUE(proc.resetToDefault());
+  state = proc.getChainState(-1);
+  EXPECT_TRUE(static_cast<bool>(state["atDefault"]));
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_FALSE(state["branchRight"].isObject());
+  EXPECT_FALSE(state["merge"].isObject());
+  EXPECT_FALSE(state["mergeRight"].isObject());
+  EXPECT_FALSE(state["chainHead"].isArray());
+  EXPECT_FALSE(state["chainParallel"].isArray());
+  EXPECT_FALSE(state["chainTail"].isArray());
+}
+
 TEST(ChainParallelTest, BothStereoParallelRoutesProcessAndRecombineIndependently) {
   ChainTestProcessor baseline;
   ChainTestProcessor parallel;
