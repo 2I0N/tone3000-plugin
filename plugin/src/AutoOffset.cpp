@@ -4,8 +4,9 @@
 #include <cmath>
 #include <vector>
 
-void AutoOffset::prepare(double newSampleRate) {
+void AutoOffset::prepare(double newSampleRate, double newOutputSampleRate) {
   sampleRate = newSampleRate > 0.0 ? newSampleRate : 48000.0;
+  outputSampleRate = newOutputSampleRate > 0.0 ? newOutputSampleRate : sampleRate;
   sweepSamples = static_cast<int>(std::llround(kSweepSeconds * sampleRate));
 
   const int maxLag = static_cast<int>(std::ceil(kMaxLagMs * 0.001 * sampleRate));
@@ -57,8 +58,8 @@ void AutoOffset::arm() {
     return;
 
   probePos = 0;
-  muteStep = -1.0f / std::max(1.0f, static_cast<float>(kMuteFadeSeconds * sampleRate));
-  rampStep = 1.0f / std::max(1.0f, static_cast<float>(kRampBackSeconds * sampleRate));
+  muteStep = -1.0f / std::max(1.0f, static_cast<float>(kMuteFadeSeconds * outputSampleRate));
+  rampStep = 1.0f / std::max(1.0f, static_cast<float>(kRampBackSeconds * outputSampleRate));
   // The release-store publishes the reset cursor together with the state
   // flip; the audio thread only touches it once it observes FadeOut.
   written.store(0, std::memory_order_relaxed);
