@@ -1053,7 +1053,10 @@ void TONE3000Processor::prepareToPlay(double sampleRate, int samplesPerBlock) {
   preVoices = PreVoices::Asleep;
   preVoiceCountdown = 0;
   stereoOffset.prepare(sampleRate, samplesPerBlock);
-  autoOffset.prepare(sampleRate);
+  // Probe generation and both capture taps run inside processChainStage,
+  // after host-to-chain resampling and oversampling. The mute remains on the
+  // host-rate output buffer, so its ramp uses the host sample rate.
+  autoOffset.prepare(chainSampleRate(), sampleRate);
   inputGate.prepare(sampleRate);
 
   // Chain-edit fade: host-rate. Primed audible normally, but a device can
@@ -1966,6 +1969,14 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
     if (outputs[ch] != inputs[ch])
       std::memcpy(outputs[ch], inputs[ch], sizeof(float) * static_cast<size_t>(numFrames));
 
+  // Generate the sweep at the exact rate used by the chain engines. The old
+  // host-rate injection made branch captures disagree with AutoOffset's
+  // expected sample count whenever a chain-boundary resampler was active.
+  // Mirroring here also feeds identical stimulus to the two stereo chains.
+  rtMergeProbeBypass = autoOffset.renderProbeInput(outputs[0], numFrames);
+  if (rtMergeProbeBypass)
+    std::memcpy(outputs[1], outputs[0], sizeof(float) * static_cast<size_t>(numFrames));
+
   if (!rtStereoChains) {
     juce::AudioBuffer<float> monoBuffer(outputs, rtChainChannels, numFrames);
     // A Right-origin parallel route remains the selected mono rig when
@@ -1994,8 +2005,9 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
     // The global merge is the original Stereo-mode routing: both independent
     // channels reach the mixer, then the common Tail processes its bus.
     if (rtMergeProbeBypass) {
-      // Auto-align needs the unsummed chain outputs for its capture. Let Tail
-      // reverbs ring out on silence during the muted probe window.
+      // Capture the unsummed channels in the same chain-rate domain used to
+      // generate the probe. Let Tail reverbs ring out on silence under mute.
+      autoOffset.captureChainOutputs(outputs[0], outputs[1], numFrames);
       mergeProbeTailScratch.clear(0, numFrames);
       float* silent[2] = {mergeProbeTailScratch.getWritePointer(0),
                           mergeProbeTailScratch.getWritePointer(1)};
@@ -2019,6 +2031,16 @@ void TONE3000Processor::processChainStage(float** inputs, float** outputs, int n
 
     juce::AudioBuffer<float> tailBuffer(outputs, rtChainChannels, numFrames);
     processLane(ChainSide::Tail, tailBuffer);
+    return;
+  }
+
+  // Ordinary stereo chains are captured here too, before the post-chain
+  // image matrix. Local parallel branches capture their selected Main/Parallel
+  // pair inside processParallelRoute instead, so do not capture them twice.
+  if (rtMergeProbeBypass && !anyChainBranchActive()) {
+    autoOffset.captureChainOutputs(outputs[0], outputs[1], numFrames);
+    mergeMixerSnapPending = true;
+    mergeMixerRightSnapPending = true;
     return;
   }
 
@@ -2106,14 +2128,6 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
   if (twoChains) {
     spread.forceIdle();
 
-    // Auto-align probe capture: the raw chain outputs BEFORE the align
-    // delay and the image matrix's polarity flips, so the measurement is
-    // the chains' absolute misalignment and relative polarity, independent
-    // of the current corrections (a second run measures the total, not the
-    // residual). Zero work unless a probe is running.
-    if (!anyChainBranchActive())
-      autoOffset.captureChainOutputs(chL, chR, numFrames);
-
     stereoOffset.setTarget(
         StereoOffsetParams::fromNormalized(cacheAlignOffset, cacheAlignWobble,
                                            cacheAlignCrossover, cacheAlignWobbleEnabled,
@@ -2124,10 +2138,6 @@ void TONE3000Processor::processImageStage(float* chL, float* chR, int numFrames,
   } else if (merged) {
     stereoOffset.forceIdle();
     spread.forceIdle();
-    // While the probe runs the chain stage hands over the two unsummed
-    // lanes (rtMergeProbeBypass), so the capture reads what it reads above.
-    if (!anyChainBranchActive())
-      autoOffset.captureChainOutputs(chL, chR, numFrames);
   } else {
     stereoOffset.forceIdle();
     if (!rtSpreadPre) {
@@ -2387,22 +2397,12 @@ void TONE3000Processor::processBlock(juce::AudioBuffer<float>& buffer, juce::Mid
                    numSamples, transportBeatEvents.data(), transportBeatEventCount);
   }
 
-  // #########################
-  // Auto-align probe injection (see AutoOffset.h): while a measurement is
-  // running, both chains eat the pre-generated sweep instead of the
-  // instrument. Injected downstream of the whole input stage, so the meters
-  // and gate keep tracking the live signal but none of it reaches the
-  // measurement; the output is muted for the duration (the probe mute stage
-  // below). Stereo chain mode only (any rig: on a mono buffer the scratch
-  // mirror in the chain-stage loop feeds the probe to the Right lane);
-  // losing the mode mid-run cancels (the atomic flip is audio-thread safe).
-  // #########################
+  // A probe is generated inside processChainStage, after host-rate input
+  // processing and the host-to-chain boundary. Cancel only if the rig loses
+  // both stereo chains and its local parallel branch while a probe is active.
   if (autoOffset.state() != AutoOffset::State::Idle &&
       !stereoEnabled.load() && !chainBranch.active && !chainBranchRight.active)
     autoOffset.cancel();
-  rtMergeProbeBypass = autoOffset.renderProbeInput(buffer.getWritePointer(0), numSamples);
-  if (rtMergeProbeBypass && numChannels > 1)
-    buffer.copyFrom(1, 0, buffer, 0, 0, numSamples);
 
   // ####################
   // MODULAR CHAIN PROCESSING (chain domain: 48 kHz × OS factor, see ChainDomain.h)
