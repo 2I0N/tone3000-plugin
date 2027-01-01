@@ -102,7 +102,9 @@ bool TONE3000Processor::quickSlotRigIsReadyForCache(
 bool TONE3000Processor::activeQuickSlotCanBeParked() const {
   if (!validQuickSlot(activeQuickSlot) || !quickSlotActiveRevisionValid ||
       quickSlotActiveRevision != chainRevision.load(std::memory_order_relaxed) ||
-      pendingParamBumpAt.load(std::memory_order_relaxed) != 0)
+      pendingParamBumpAt.load(std::memory_order_relaxed) != 0 ||
+      chainBranchRight.active || chainMergeRight.active ||
+      (chainMerge.active && chainMerge.stereoMerge))
     return false;
 
   return quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
@@ -119,6 +121,12 @@ bool TONE3000Processor::cachedQuickSlotCanBeActivated(
     return false;
 
   const juce::ValueTree snapshot = chain_snapshot::migrated(storedSnapshot);
+  // Cached quick-slot engines currently describe one route. Use the normal
+  // staged restore for snapshots containing a separate Right-side graph.
+  if (static_cast<bool>(snapshot.getProperty("branchedRight", false)) ||
+      static_cast<bool>(snapshot.getProperty("mergedRight", false)) ||
+      static_cast<bool>(snapshot.getProperty("mergeGlobal", false)))
+    return false;
   const bool stereo = static_cast<bool>(snapshot.getProperty("stereoEnabled", false));
   const bool spreadBefore = static_cast<bool>(snapshot.getProperty("spreadPre", false));
   const bool branched = static_cast<bool>(snapshot.getProperty("branched", false));
@@ -213,6 +221,7 @@ void TONE3000Processor::refreshQuickSlotActiveRevision() {
 
   if (validQuickSlot(activeQuickSlot) &&
       pendingParamBumpAt.load(std::memory_order_relaxed) == 0 &&
+      !chainBranchRight.active && !chainMergeRight.active &&
       quickSlotRigIsReadyForCache(lanes, stereoEnabled.load(), spreadPre.load(),
                                   chainBranch.active)) {
     quickSlotActiveRevision = chainRevision.load(std::memory_order_relaxed);
@@ -1134,7 +1143,11 @@ void TONE3000Processor::presetsImported() {
 }
 
 bool TONE3000Processor::isChainAtDefault() const {
-  if (activePresetId.isNotEmpty() || stereoEnabled.load() || isSpreadPre())
+  // A route graph is part of the rig even when every tone has since been
+  // removed. Without these flags the New/Clean action could be disabled or
+  // return early while split/merge junctions were still active.
+  if (activePresetId.isNotEmpty() || activeQuickSlot > 0 || stereoEnabled.load() || isSpreadPre() ||
+      chainBranch.active || chainBranchRight.active || chainMerge.active || chainMergeRight.active)
     return false;
   for (const auto& l : lanes)
     for (const auto& b : l)

@@ -505,27 +505,31 @@ TEST(DualMonoTest, SurvivesStateSaveRestoreButNotPresets) {
   tmp.deleteRecursively();
 }
 
-// An active branch has a single mono source: engaging it forces a definite
-// channel, and the stereo feeds are refused while it stands.
-TEST(DualMonoTest, BranchForcesLeftAndRefusesStereoFeeds) {
+// Splitting one source channel is downstream of the input stage: it must
+// not force Left mode or prevent the untouched Right channel being selected.
+TEST(DualMonoTest, BranchKeepsIndependentStereoFeeds) {
   auto proc = makeRig(makeDuplicatedStereoState(), InputMode::DualMono);
   EXPECT_EQ(proc->getInputMode(), InputMode::DualMono);
 
   letAudioGoIdle();
   ASSERT_TRUE(proc->setChainBranch("left", "blk-amp-l"));
-  EXPECT_EQ(proc->getInputMode(), InputMode::Left);
+  EXPECT_EQ(proc->getInputMode(), InputMode::DualMono);
+  auto state = proc->getChainState(-1);
+  EXPECT_TRUE(state["branch"].isObject());
+  EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-amp-r");
 
-  proc->setInputMode(InputMode::DualMono);
-  EXPECT_EQ(proc->getInputMode(), InputMode::Left) << "a branched chain must refuse dual mono";
   proc->setInputMode(InputMode::Stereo);
-  EXPECT_EQ(proc->getInputMode(), InputMode::Left) << "a branched chain must refuse stereo";
+  EXPECT_EQ(proc->getInputMode(), InputMode::Stereo);
   proc->setInputMode(InputMode::Right);
   EXPECT_EQ(proc->getInputMode(), InputMode::Right);
-
-  // Dropping the branch frees the feeds again.
-  ASSERT_TRUE(proc->clearChainBranch());
   proc->setInputMode(InputMode::DualMono);
   EXPECT_EQ(proc->getInputMode(), InputMode::DualMono);
+
+  ASSERT_TRUE(proc->clearChainBranch());
+  state = proc->getChainState(-1);
+  EXPECT_FALSE(state["branch"].isObject());
+  EXPECT_EQ(laneOf(state, "chain").front(), "blk-amp-l");
+  EXPECT_EQ(laneOf(state, "chainRight").front(), "blk-amp-r");
 }
 
 // ---------------------------------------------------------------------------

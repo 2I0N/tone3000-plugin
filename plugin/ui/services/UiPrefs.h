@@ -70,6 +70,7 @@ public:
   // Session keys.
   static constexpr const char* kDetailBlockId = "t3k.detailBlockId";
   static constexpr const char* kChainScroll = "t3k.chainScroll";
+  static constexpr const char* kChainScrollY = "t3k.chainScrollY";
 
 private:
   static constexpr int kLockTimeoutMs = 500;

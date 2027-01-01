@@ -28,12 +28,24 @@ Knob::Options feedbackOptions() {
   return options;
 }
 
+Knob::Options volumeOptions() {
+  Knob::Options options;
+  options.label = "VOLUME";
+  options.size = 48;
+  options.min = 0.0f;
+  options.max = 1.0f;
+  options.scale = &feedbackScale();
+  options.defaultValue = 1.0f;
+  options.steps = 101;
+  return options;
+}
+
 constexpr PillButton::Metrics kCompactPill{12, 7, 12.0f, 6};
 
 }  // namespace
 
 LooperView::LooperView(Backend& backend)
-    : backend_(backend), feedback_(feedbackOptions()) {
+    : backend_(backend), feedback_(feedbackOptions()), volume_(volumeOptions()) {
   setOpaque(true);
   setWantsKeyboardFocus(true);
   setMouseClickGrabsKeyboardFocus(false);
@@ -81,10 +93,10 @@ LooperView::LooperView(Backend& backend)
 
   lockToneOff_.setMetrics(kCompactPill);
   lockToneOn_.setMetrics(kCompactPill);
-  lockToneOff_.setTitle("Lock the recorded tone");
-  lockToneOn_.setTitle("Recorded tone is locked");
-  lockToneOff_.setHelpText("Print the current rig into the next loop.");
-  lockToneOn_.setHelpText("The next recording keeps this rig's sound.");
+  lockToneOff_.setTitle("Use the live rig on the next recording");
+  lockToneOn_.setTitle("Print the rig into the next recording");
+  lockToneOff_.setHelpText("The next take stays dry and follows the live rig.");
+  lockToneOn_.setHelpText("The next take stores the processed rig sound.");
   lockToneOff_.onClick = [this] {
     backend_.setLooperLockTone(true);
     updateTransportControls();
@@ -103,6 +115,12 @@ LooperView::LooperView(Backend& backend)
   feedback_.onChange = [this](float value) {
     backend_.setLooperFeedback(value);
   };
+  volume_.setTitle("Looper playback volume");
+  volume_.setHelpText(
+      "Level of the recorded loop during playback. Does not change the live input or recorded material.");
+  volume_.onChange = [this](float value) {
+    backend_.setLooperPlaybackLevel(value);
+  };
 
   // Keyboard shortcuts are handled by this view; child controls are mouse-only
   // so clicking them cannot move keyboard focus away from the shortcut target.
@@ -119,6 +137,7 @@ LooperView::LooperView(Backend& backend)
   makeMouseOnly(lockToneOff_);
   makeMouseOnly(lockToneOn_);
   makeMouseOnly(feedback_);
+  makeMouseOnly(volume_);
 
   addAndMakeVisible(close_);
   addAndMakeVisible(record_);
@@ -129,6 +148,7 @@ LooperView::LooperView(Backend& backend)
   addAndMakeVisible(lockToneOff_);
   addAndMakeVisible(lockToneOn_);
   addAndMakeVisible(feedback_);
+  addAndMakeVisible(volume_);
 
   refresh();
 }
@@ -200,7 +220,8 @@ void LooperView::cancelQueuedRecording() {
 }
 
 void LooperView::handleClearAction() {
-  if (backend_.getLooperState() != kStopped || !backend_.hasLooperLoop() ||
+  const int state = backend_.getLooperState();
+  if ((state != kStopped && state != kPaused) || !backend_.hasLooperLoop() ||
       clearCommandQueued_)
     return;
 
@@ -223,18 +244,16 @@ void LooperView::togglePlayback() {
     return;
 
   const int state = backend_.getLooperState();
-  const bool playing = state == kPlaying || state == kOverdubbing;
-  if (playing) {
+  if (state == kPlaying) {
     playQueued_ = false;
-    // Listening should stop on the button press, not at another bar line.
-    backend_.requestLooperStopImmediately();
-  } else {
-    const bool transportAlreadyRunning = backend_.isMetronomeTransportRunning();
-    if (!transportAlreadyRunning)
-      backend_.startLooperTransport();
-    // A running transport applies the play command at its next downbeat.
-    playQueued_ = transportAlreadyRunning;
+    backend_.requestLooperPause();
+  } else if (state == kPaused || state == kStopped) {
+    // The processor resumes a paused clock at its saved phase; a stopped
+    // clock starts fresh. Playback itself begins at the next shared downbeat.
+    playQueued_ = state == kPaused || backend_.isMetronomeTransportRunning();
     backend_.requestLooperPlay();
+  } else {
+    return;  // Space never interrupts an active recording or overdub.
   }
 
   updateTransportControls();
@@ -309,6 +328,7 @@ void LooperView::toggleOverdub() {
 juce::String LooperView::stateName(int state) const {
   switch (state) {
     case kStopped: return "STOPPED";
+    case kPaused: return "PAUSED";
     case kRecording: return "RECORDING";
     case kPlaying: return "PLAYING";
     case kOverdubbing: return "OVERDUBBING";
@@ -339,8 +359,7 @@ void LooperView::refresh() {
 
   // Key-up can be missed if focus changes while Space is held. Polling from
   // the existing UI timer guarantees the shortcut rearms after physical release.
-  if (spaceKeyDown_ &&
-      !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+  if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
     spaceKeyDown_ = false;
 
   if (clearConfirmPending_ &&
@@ -383,7 +402,7 @@ void LooperView::refresh() {
 
 void LooperView::updateTransportControls() {
   const int state = backend_.getLooperState();
-  const bool playing = state == kPlaying || state == kOverdubbing;
+  const bool playing = state == kPlaying;
   const bool recordModeMatchesLoop =
       backend_.getLooperLockTone() == backend_.isLooperLoopToneLocked();
   const bool canStartOverdub = state == kPlaying && overdubArmed_;
@@ -408,14 +427,18 @@ void LooperView::updateTransportControls() {
   else
     record_.setLabel("RECORD");
 
-  playStop_.setLabel(playQueued_ ? "WAIT..." : playing ? "STOP" : "PLAY");
+  playStop_.setLabel(playQueued_ ? "WAIT..."
+                       : playing ? "PAUSE"
+                       : state == kPaused ? "RESUME" : "PLAY");
   playStop_.setEnabled(backend_.hasLooperLoop() && state != kRecording &&
+                       state != kOverdubbing &&
                        !recordQueued_ && !recordStopQueued_ &&
                        !overdubCommandQueued_ && !playQueued_);
 
   clear_.setLabel(clearCommandQueued_ ? "CLEARING"
                    : clearConfirmPending_ ? "CONFIRM" : "CLEAR");
-  clear_.setEnabled(backend_.hasLooperLoop() && state == kStopped &&
+  clear_.setEnabled(backend_.hasLooperLoop() &&
+                    (state == kStopped || state == kPaused) &&
                     !recordQueued_ && !recordStopQueued_ &&
                     !overdubCommandQueued_ && !playQueued_ &&
                     !clearCommandQueued_);
@@ -427,15 +450,27 @@ void LooperView::updateTransportControls() {
   click_.setLabel(backend_.isMetronomeRunning() ? "CLICK ON" : "CLICK OFF");
   const bool lockPreference = backend_.getLooperLockTone();
   const bool currentLoopLocked = backend_.isLooperLoopToneLocked();
+  const juce::String currentLoopStatus = !backend_.hasLooperLoop()
+      ? "No loop is currently recorded."
+      : currentLoopLocked
+          ? "The current loop already has its tone printed."
+          : "The current loop is dry and follows the live rig.";
   lockToneOff_.setVisible(!lockPreference);
   lockToneOn_.setVisible(lockPreference);
-  lockToneOn_.setLabel(currentLoopLocked ? "LOCKED" : "LOCK NEXT");
-  lockToneOff_.setLabel(currentLoopLocked ? "LOOP LOCKED" : "LOCK TONE");
+  // These labels describe only the next recording. The current loop's state
+  // is reported in the help text, never used as the toggle's label.
+  lockToneOff_.setLabel("NEXT DRY");
+  lockToneOn_.setLabel("NEXT PRINT");
+  lockToneOff_.setHelpText(
+      "The next recording will be dry and use the live rig. " + currentLoopStatus);
+  lockToneOn_.setHelpText(
+      "The next recording will print the current rig into its audio. " + currentLoopStatus);
   const bool canChangeLock = state != kRecording && state != kOverdubbing &&
                              !recordStopQueued_ && !overdubCommandQueued_;
   lockToneOff_.setEnabled(canChangeLock);
   lockToneOn_.setEnabled(canChangeLock);
   feedback_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperFeedback()));
+  volume_.setValue(juce::jlimit(0.0f, 1.0f, backend_.getLooperPlaybackLevel()));
 
   // PillButton::setLabel() refits to its text; restore the shared row
   // geometry after state labels change so controls never drift.
@@ -544,10 +579,11 @@ void LooperView::resized() {
   constexpr int clickWidth = 100;
   constexpr int lockWidth = 112;
   constexpr int feedbackWidth = 88;
+  constexpr int volumeWidth = 88;
   constexpr int gap = 14;
   constexpr int groupGap = 22;
   const int controlsWidth = playWidth + recordWidth + clearWidth + overdubWidth +
-      clickWidth + lockWidth + feedbackWidth + 5 * gap + groupGap;
+      clickWidth + lockWidth + feedbackWidth + volumeWidth + 6 * gap + groupGap;
   int x = (area.getWidth() - controlsWidth) / 2;
   const int controlCentreY = area.getBottom() - 48;
   const int buttonY = controlCentreY - 22;
@@ -567,6 +603,9 @@ void LooperView::resized() {
   x += lockWidth + gap;
   feedback_.setBounds(x, controlCentreY - Knob::heightFor(48) / 2,
                       feedbackWidth, Knob::heightFor(48));
+  x += feedbackWidth + gap;
+  volume_.setBounds(x, controlCentreY - Knob::heightFor(48) / 2,
+                    volumeWidth, Knob::heightFor(48));
 
   close_.toFront(false);
 }
@@ -583,6 +622,8 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
 
   const int code = key.getKeyCode();
   if (code == juce::KeyPress::spaceKey) {
+    if (!backend_.hasLooperLoop())
+      return false;
     if (!spaceKeyDown_) {
       spaceKeyDown_ = true;
       togglePlayback();
@@ -604,11 +645,10 @@ bool LooperView::keyPressed(const juce::KeyPress& key) {
   return false;
 }
 
-bool LooperView::keyStateChanged(bool isKeyDown) {
-  // JUCE can repeat keyPressed while Space is held. Use the callback as the
-  // fast path; refresh() polls as a fallback if the view loses key focus.
-  if (!isKeyDown ||
-      !juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
+bool LooperView::keyStateChanged(bool) {
+  // The root key listener forwards the physical Space release too, even
+  // after focus has moved away from this takeover.
+  if (!juce::KeyPress::isKeyCurrentlyDown(juce::KeyPress::spaceKey))
     spaceKeyDown_ = false;
   return false;
 }

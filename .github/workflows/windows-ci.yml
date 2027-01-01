@@ -8,9 +8,11 @@ on:
       - codex/vst3-ui-fixes
       - feat/metronome-clock
       - feat/looper-engine
+      - feat/expanded-routing
   pull_request:
     branches:
       - feat/windows-vst3-hosting
+      - feat/looper-engine
   workflow_dispatch:
 
 permissions:

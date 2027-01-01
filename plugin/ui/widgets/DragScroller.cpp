@@ -5,20 +5,88 @@
 
 namespace t3k::ui {
 
+namespace {
+void addMouseListenerToTree(juce::Component& component, juce::MouseListener* listener) {
+  component.addMouseListener(listener, false);
+  for (int i = 0; i < component.getNumChildComponents(); ++i)
+    addMouseListenerToTree(*component.getChildComponent(i), listener);
+}
+
+void removeMouseListenerFromTree(juce::Component& component, juce::MouseListener* listener) {
+  component.removeMouseListener(listener);
+  for (int i = 0; i < component.getNumChildComponents(); ++i)
+    removeMouseListenerFromTree(*component.getChildComponent(i), listener);
+}
+}  // namespace
+
+class DragScroller::MiddlePanListener final : public juce::MouseListener {
+public:
+  explicit MiddlePanListener(DragScroller& owner) : owner_(owner) {}
+  void mouseDown(const juce::MouseEvent& e) override { owner_.middleMouseDown(e); }
+  void mouseDrag(const juce::MouseEvent& e) override { owner_.middleMouseDrag(e); }
+  void mouseUp(const juce::MouseEvent& e) override { owner_.middleMouseUp(e); }
+
+private:
+  DragScroller& owner_;
+};
+
 DragScroller::DragScroller(Axis axis, Keys keys) : axis_(axis), keys_(keys) {
-  const bool vertical = axis == Axis::vertical;
-  setScrollBarsShown(false, false, vertical, !vertical);
+  const bool allowVertical = axis != Axis::horizontal;
+  const bool allowHorizontal = axis != Axis::vertical;
+  setScrollBarsShown(false, false, allowVertical, allowHorizontal);
   setScrollOnDragMode(ScrollOnDragMode::all);
+  // A middle-button drag pans both axes, including when it starts over a tile.
+  middlePanListener_ = std::make_unique<MiddlePanListener>(*this);
+  // Catch presses on the viewport background. Descendant events are
+  // registered separately against the live viewed component.
+  addMouseListener(middlePanListener_.get(), false);
   // Not a Tab stop: the controls inside are, and the view follows them.
   setWantsKeyboardFocus(false);
   juce::Desktop::getInstance().addFocusChangeListener(this);
 }
 
-DragScroller::~DragScroller() { juce::Desktop::getInstance().removeFocusChangeListener(this); }
+DragScroller::~DragScroller() {
+  juce::Desktop::getInstance().removeFocusChangeListener(this);
+  if (middlePanListener_ != nullptr) {
+    if (auto* target = middlePanTarget_.getComponent())
+      removeMouseListenerFromTree(*target, middlePanListener_.get());
+    removeMouseListener(middlePanListener_.get());
+  }
+}
+
+void DragScroller::setMiddlePanTarget(juce::Component* target) {
+  if (auto* old = middlePanTarget_.getComponent())
+    removeMouseListenerFromTree(*old, middlePanListener_.get());
+  middlePanTarget_ = target;
+  if (target != nullptr)
+    addMouseListenerToTree(*target, middlePanListener_.get());
+}
 
 void DragScroller::visibleAreaChanged(const juce::Rectangle<int>&) {
   if (onScroll) onScroll();
 }
+void DragScroller::middleMouseDown(const juce::MouseEvent& e) {
+  if (!e.mods.isMiddleButtonDown()) return;
+  middlePanning_ = true;
+  middlePanLast_ = getLocalPoint(e.eventComponent, e.getPosition());
+  setMouseCursor(juce::MouseCursor::DraggingHandCursor);
+}
+
+void DragScroller::middleMouseDrag(const juce::MouseEvent& e) {
+  if (!middlePanning_ || !e.mods.isMiddleButtonDown()) return;
+  const auto current = getLocalPoint(e.eventComponent, e.getPosition());
+  const auto delta = middlePanLast_ - current;
+  const auto before = getViewPosition();
+  setViewPosition(before.translated(delta.x, delta.y));
+  middlePanLast_ = current;
+}
+
+void DragScroller::middleMouseUp(const juce::MouseEvent&) {
+  if (!middlePanning_) return;
+  middlePanning_ = false;
+  setMouseCursor(juce::MouseCursor::NormalCursor);
+}
+
 
 bool DragScroller::panning(const juce::Component& c) {
   for (auto* v = c.findParentComponentOfClass<juce::Viewport>(); v != nullptr;
@@ -42,16 +110,16 @@ bool DragScroller::wheelBurstOwnedByOther(const juce::Component& c) const {
   return wheelBurstLive() && burstOwner_.getComponent() != &c;
 }
 
-DragScroller::Span DragScroller::span() const {
+DragScroller::Span DragScroller::span(Axis axis) const {
   const auto* content = getViewedComponent();
-  if (axis_ == Axis::vertical)
+  if (axis == Axis::vertical)
     return {getViewPositionY(), getMaximumVisibleHeight(), content != nullptr ? content->getHeight() : 0};
   return {getViewPositionX(), getMaximumVisibleWidth(), content != nullptr ? content->getWidth() : 0};
 }
 
-void DragScroller::setSpanPosition(int position) {
+void DragScroller::setSpanPosition(Axis axis, int position) {
   // Viewport clamps to the content's range.
-  if (axis_ == Axis::vertical)
+  if (axis == Axis::vertical)
     setViewPosition(getViewPositionX(), position);
   else
     setViewPosition(position, getViewPositionY());
@@ -59,10 +127,21 @@ void DragScroller::setSpanPosition(int position) {
 
 bool DragScroller::scrollByKey(const juce::KeyPress& key) {
   using KP = juce::KeyPress;
-  const auto s = span();
+  Axis selected = axis_;
+  if (axis_ == Axis::both) {
+    if (key == KP::upKey || key == KP::downKey || key == KP::pageUpKey ||
+        key == KP::pageDownKey || key == KP::homeKey || key == KP::endKey)
+      selected = Axis::vertical;
+    else if (key == KP::leftKey || key == KP::rightKey)
+      selected = Axis::horizontal;
+    else
+      return false;
+  }
+  const auto s = span(selected);
   if (s.content <= s.visible) return false;
-  const bool vertical = axis_ == Axis::vertical;
-  const int back = vertical ? KP::upKey : KP::leftKey, forward = vertical ? KP::downKey : KP::rightKey;
+  const bool vertical = selected == Axis::vertical;
+  const int back = vertical ? KP::upKey : KP::leftKey;
+  const int forward = vertical ? KP::downKey : KP::rightKey;
   const int page = juce::jmax(kKeyLineStep, s.visible - kKeyLineStep);
   int target;
   if (key == back)
@@ -79,7 +158,7 @@ bool DragScroller::scrollByKey(const juce::KeyPress& key) {
     target = s.content - s.visible;
   else
     return false;
-  setSpanPosition(target);
+  setSpanPosition(selected, target);
   return true;
 }
 
@@ -105,16 +184,25 @@ void DragScroller::reveal(const juce::Component& target, int margin) {
       box = box.intersects(frame) ? box.getIntersection(frame) : frame;
     }
   }
-  const auto s = span();
-  const bool vertical = axis_ == Axis::vertical;
-  const int start = (vertical ? box.getY() : box.getX()) - margin;
-  const int end = (vertical ? box.getBottom() : box.getRight()) + margin;
-  // Past the top edge (or too tall to fit): align its start. Past the
-  // bottom edge: align its end. Within view: leave the page where it is.
-  if (start < s.position || end - start > s.visible)
-    setSpanPosition(start);
-  else if (end > s.position + s.visible)
-    setSpanPosition(end - s.visible);
+  const auto revealAxis = [&](Axis selected) {
+    const auto s = span(selected);
+    const bool vertical = selected == Axis::vertical;
+    const int start = (vertical ? box.getY() : box.getX()) - margin;
+    const int end = (vertical ? box.getBottom() : box.getRight()) + margin;
+    // Past the leading edge (or too tall to fit): align its start. Past
+    // the trailing edge: align its end. Within view: leave it where it is.
+    if (start < s.position || end - start > s.visible)
+      setSpanPosition(selected, start);
+    else if (end > s.position + s.visible)
+      setSpanPosition(selected, end - s.visible);
+  };
+
+  if (axis_ == Axis::both) {
+    revealAxis(Axis::horizontal);
+    revealAxis(Axis::vertical);
+  } else {
+    revealAxis(axis_);
+  }
 }
 
 void DragScroller::globalFocusChanged(juce::Component* focused) {
@@ -126,17 +214,34 @@ void DragScroller::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
   // the pointer drifting off its face mid-gesture must not start a pan.
   if (wheelBurstLive() && burstOwner_.getComponent() != this) return;
 
-  // About to pan (or hand the event to the parent Viewport), so this scroller
-  // owns the burst: a knob sliding under the stationary pointer must not edit.
+  // About to pan (or zoom), so this scroller owns the burst: a knob sliding
+  // under the stationary pointer must not edit.
   claimWheelBurst(*this);
 
-  if (axis_ != Axis::horizontal || e.mods.isAltDown() || e.mods.isCtrlDown() || e.mods.isCommandDown()) {
+  if ((e.mods.isCtrlDown() || e.mods.isCommandDown()) && !e.mods.isAltDown() && onZoom) {
+    const float delta = wheel.deltaY != 0.0f ? wheel.deltaY : wheel.deltaX;
+    if (delta != 0.0f) onZoom(delta);
+    return;
+  }
+
+  // A sideways scroller maps an ordinary wheel to horizontal travel. In a
+  // two-axis scroller, Shift+wheel is the explicit horizontal-wheel fallback.
+  // When only the horizontal axis overflows, a plain vertical mouse wheel
+  // also falls back to horizontal travel; otherwise vertical wheel movement
+  // remains vertical. Native trackpad X/Y deltas are left to the Viewport.
+  const auto* content = getViewedComponent();
+  const bool horizontalOnlyOverflow =
+      axis_ == Axis::both && wheel.deltaX == 0.0f && !e.mods.isShiftDown() &&
+      content != nullptr && content->getHeight() <= getMaximumVisibleHeight() &&
+      content->getWidth() > getMaximumVisibleWidth();
+  const bool remapHorizontal =
+      axis_ == Axis::horizontal || (axis_ == Axis::both &&
+                                    (e.mods.isShiftDown() || horizontalOnlyOverflow));
+  if (!remapHorizontal || e.mods.isAltDown()) {
     juce::Viewport::mouseWheelMove(e, wheel);
     return;
   }
-  // The dominant axis alone; a tie is native sideways input. Whole pixels
-  // move the view and the fraction carries over, so a slow gesture creeps
-  // instead of jumping a rounded-up pixel per event.
+
   const float delta = std::abs(wheel.deltaY) > std::abs(wheel.deltaX) ? wheel.deltaY : wheel.deltaX;
   wheelRemainder_ += delta * kWheelPixelsPerUnit;
   const int step = static_cast<int>(wheelRemainder_);
@@ -144,7 +249,7 @@ void DragScroller::mouseWheelMove(const juce::MouseEvent& e, const juce::MouseWh
   if (step == 0) return;
   const auto before = getViewPosition();
   setViewPosition(before.translated(-step, 0));
-  if (getViewPosition() == before) juce::Component::mouseWheelMove(e, wheel);  // at an end: the parent's
+  if (getViewPosition() == before) juce::Component::mouseWheelMove(e, wheel);  // at an end: hand it to the parent
 }
 
 }  // namespace t3k::ui

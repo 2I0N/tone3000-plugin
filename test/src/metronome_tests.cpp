@@ -444,6 +444,33 @@ TEST(MetronomeClockTest, ResetBarPhaseEmitsADownbeatAtTheNextBlockStart) {
 }
 
 
+TEST(MetronomeClockTest, PausingAndResumingPreservesTheSharedClockPhase) {
+  MetronomeClock clock;
+  clock.prepare(48000.0);
+  clock.setTempo(120.0);
+  clock.setTimeSignature(4, 4);
+  clock.start();
+
+  std::array<MetronomeClock::BeatEvent, 4> events{};
+  clock.collectBeatEvents(12000, events.data(), static_cast<int>(events.size()));
+  const float phaseBeforePause = clock.getBarPhase();
+  EXPECT_NEAR(phaseBeforePause, 0.125f, 0.0001f);
+
+  clock.pauseTransport();
+  EXPECT_FALSE(clock.isTransportRunning());
+  EXPECT_TRUE(clock.isRunning());  // The click preference is retained while paused.
+
+  const int pausedEvents = clock.collectBeatEvents(
+      12000, events.data(), static_cast<int>(events.size()));
+  EXPECT_EQ(pausedEvents, 0);
+  EXPECT_FLOAT_EQ(clock.getBarPhase(), phaseBeforePause);
+
+  clock.startTransport();
+  EXPECT_TRUE(clock.isTransportRunning());
+  clock.collectBeatEvents(12000, events.data(), static_cast<int>(events.size()));
+  EXPECT_NEAR(clock.getBarPhase(), 0.25f, 0.0001f);
+}
+
 TEST(MetronomeClockTest, SilentTransportStartDoesNotEnableTheClick) {
   MetronomeClock clock;
   clock.prepare(48000.0);

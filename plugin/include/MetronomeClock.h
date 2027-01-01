@@ -27,6 +27,15 @@ public:
     const bool wasRunning = running_.exchange(true, std::memory_order_acq_rel);
     if (!wasRunning)
       pendingCommand_.store(kStartCommand, std::memory_order_release);
+    else
+      transportPaused_.store(false, std::memory_order_release);
+  }
+
+  // Suspend the shared clock without resetting its beat phase. Resuming the
+  // looper can therefore stay aligned with the metronome.
+  void pauseTransport() noexcept {
+    if (running_.load(std::memory_order_acquire))
+      transportPaused_.store(true, std::memory_order_release);
   }
 
   void start() noexcept {
@@ -40,6 +49,7 @@ public:
   void startWithCountInBars(int bars) noexcept {
     bars = std::clamp(bars, 0, 4);
     const bool wasRunning = running_.exchange(true, std::memory_order_acq_rel);
+    transportPaused_.store(false, std::memory_order_release);
     if (wasRunning) {
       pendingCountInBarsAtNextBar_.store(bars, std::memory_order_release);
     } else {
@@ -62,6 +72,7 @@ public:
   void stop() noexcept {
     clickEnabled_.store(false, std::memory_order_release);
     running_.store(false, std::memory_order_release);
+    transportPaused_.store(false, std::memory_order_release);
     pendingCountInBarsAtNextBar_.store(-1, std::memory_order_release);
     pendingCommand_.store(kStopCommand, std::memory_order_release);
   }
@@ -71,7 +82,8 @@ public:
   }
 
   bool isTransportRunning() const noexcept {
-    return running_.load(std::memory_order_acquire);
+    return running_.load(std::memory_order_acquire) &&
+           !transportPaused_.load(std::memory_order_acquire);
   }
 
   float getBarPhase() const noexcept {
@@ -272,7 +284,8 @@ public:
       clickActive_ = false;
     }
 
-    if (!audioRunning_)
+    if (!audioRunning_ ||
+        transportPaused_.load(std::memory_order_acquire))
       return 0;
 
     const double sampleRate = sampleRate_.load(std::memory_order_relaxed);
@@ -513,6 +526,7 @@ private:
   // running_ is the transport; clickEnabled_ controls only its audible output.
   std::atomic<bool> running_{false};
   std::atomic<bool> clickEnabled_{false};
+  std::atomic<bool> transportPaused_{false};
 
   // Audio-thread-only clock and oscillator state.
   bool audioRunning_ = false;

@@ -87,6 +87,25 @@ TEST(MergeMixerTest, IdenticalLanesMergeBitExactly) {
   EXPECT_EQ(runMerge(in, in, {}), in);
 }
 
+TEST(MergeMixerTest, ParallelPathCrossfadeKeepsIdenticalSignalsAtUnity) {
+  const auto in = makeNoise(16 * kBlock, 19, 0.5f);
+  for (const float balance : {0.0f, 0.25f, 0.5f, 0.75f, 1.0f}) {
+    const auto out = runMerge(in, in, {.balance = balance, .parallelPaths = true});
+    for (size_t i = 0; i < in.size(); ++i)
+      ASSERT_NEAR(out[i], in[i], 1e-6f)
+          << "balance " << balance << ", sample " << i;
+  }
+}
+
+TEST(MergeMixerTest, ParallelPathPolarityCorrectionIsAppliedBeforeTheSum) {
+  const auto in = makeNoise(16 * kBlock, 20, 0.5f);
+  const auto out = runMerge(in, in, {.balance = 0.5f,
+                                     .invertRight = true,
+                                     .parallelPaths = true});
+  for (size_t i = 0; i < in.size(); ++i)
+    ASSERT_NEAR(out[i], 0.0f, 1e-7f) << "sample " << i;
+}
+
 TEST(MergeMixerTest, SumsAtHalfGainPerLane) {
   const auto a = makeNoise(16 * kBlock, 21, 0.5f);
   const auto b = makeNoise(16 * kBlock, 22, 0.5f);
@@ -132,6 +151,46 @@ TEST(MergeMixerTest, PolarityFlipNullsIdenticalLanes) {
   const auto out = runMerge(in, in, {.invertLeft = true, .invertRight = true});
   for (size_t i = 0; i < out.size(); ++i)
     ASSERT_EQ(out[i], -in[i]) << "sample " << i;
+}
+
+TEST(MergeMixerTest, OutputLevelIsAppliedAfterTheMergeMatrix) {
+  const auto left = makeNoise(16 * kBlock, 121, 0.25f);
+  const auto right = makeNoise(16 * kBlock, 122, 0.25f);
+  const float gain = dbGain(-6.0f);
+
+  const auto [stereoL, stereoR] =
+      runBus(left, right, {.outputGainDb = -6.0f, .stereoBus = true});
+  for (size_t i = 0; i < left.size(); ++i) {
+    ASSERT_NEAR(stereoL[i], gain * left[i], 1e-6f) << "left sample " << i;
+    ASSERT_NEAR(stereoR[i], gain * right[i], 1e-6f) << "right sample " << i;
+  }
+
+  const auto mono = runMerge(left, right, {.outputGainDb = -6.0f});
+  for (size_t i = 0; i < left.size(); ++i)
+    ASSERT_NEAR(mono[i], gain * (0.5f * left[i] + 0.5f * right[i]), 1e-6f)
+        << "mono sample " << i;
+}
+
+TEST(MergeMixerTest, OutputLevelMovesGlideInsteadOfStepping) {
+  const std::vector<float> dc(8 * kBlock, 1.0f), silence(8 * kBlock, 0.0f);
+  MergeMixer mixer;
+  mixer.prepare(kFs, kBlock);
+  mixer.snapTo({});
+
+  auto out = runMerge(mixer, dc, silence, {});
+  const auto lowered = runMerge(mixer, dc, silence, {.outputGainDb = -12.0f});
+  out.insert(out.end(), lowered.begin(), lowered.end());
+
+  const float targetGain = dbGain(-12.0f);
+  const float rampStep =
+      0.5f * (1.0f - targetGain) / static_cast<float>(0.02 * kFs);
+  float maxStep = 0.0f;
+  for (size_t i = 1; i < out.size(); ++i)
+    maxStep = std::max(maxStep, std::abs(out[i] - out[i - 1]));
+
+  EXPECT_LE(maxStep, rampStep * 1.05f) << "merge output gain stepped the waveform";
+  EXPECT_EQ(out.front(), 0.5f);
+  EXPECT_NEAR(out.back(), 0.5f * targetGain, 1e-6f);
 }
 
 TEST(MergeMixerTest, GainMovesGlideInsteadOfStepping) {

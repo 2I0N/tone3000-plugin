@@ -34,8 +34,10 @@ public:
 
   juce::var getChainState(int knownRevision) override;
   juce::uint32 chainRevision() override;
-  bool undoChain() override { return true; }
-  bool redoChain() override { return true; }
+  bool undoChain() override { ++undoCalls_; return true; }
+  bool redoChain() override { ++redoCalls_; return true; }
+  int undoCalls() const { return undoCalls_; }
+  int redoCalls() const { return redoCalls_; }
   bool resetToDefault() override { return true; }
 
   std::string loadTone(const juce::String&, const std::string&) override { return {}; }
@@ -65,10 +67,12 @@ public:
   std::string pasteChainBlock(const juce::String&, int) override { return {}; }
   bool swapChains() override { return true; }
   bool setChainBranch(const juce::String& side, const std::string& after) override;
-  bool clearChainBranch() override;
+  bool clearChainBranch(const juce::String& side) override;
   bool setChainMerge(const juce::String& side, const std::string& after) override;
-  bool clearChainMerge() override;
-  void setStereoMode(bool) override {}
+  bool clearChainMerge(const juce::String& side) override;
+  bool setChainBranchBalance(float balance, const juce::String& side) override;
+  bool setChainMergeBalance(float balance, const juce::String& side) override;
+  void setStereoMode(bool enabled) override;
   void setInputMode(const juce::String& mode) override;
   void setSpreadPre(bool pre) override;
   void setActiveEditChain(const juce::String&) override {}
@@ -128,6 +132,10 @@ public:
   bool setMidiCcMapping(const juce::String& targetId, int cc) override;
 
   juce::var getMeterLevels() override;
+  float getLooperPlaybackLevel() override { return looperPlaybackLevel_; }
+  void setLooperPlaybackLevel(float level) override {
+    looperPlaybackLevel_ = juce::jlimit(0.0f, 1.0f, level);
+  }
   // As the processor: closing the tuner clears the mute.
   void setTunerEnabled(bool enabled) override {
     if (!enabled) tunerMuted_ = false;
@@ -160,7 +168,7 @@ private:
   void notifyMidiMapChanged();
   // Set or clear the "branch" / "merge" routing.
   bool setRouting(const juce::String& routing, const juce::String& side, const std::string& after);
-  bool clearRouting(const juce::String& routing);
+  bool clearRouting(const juce::String& routing, const juce::String& side);
 
   // Parameters need a processor for change gestures; this one has no audio.
   struct Params;
@@ -173,10 +181,13 @@ private:
   std::vector<Move> presetMoves_;
   std::vector<ChainMove> chainMoves_;
   std::vector<juce::String> machineDefaults_;
+  int undoCalls_ = 0;
+  int redoCalls_ = 0;
   juce::var meters_;
   juce::var tuner_;
   bool tunerMuted_ = false;
   juce::var autoMeasure_;
+  float looperPlaybackLevel_ = 1.0f;
   juce::String version_;
   std::unique_ptr<MockSignal> signal_;
 };

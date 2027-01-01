@@ -200,24 +200,31 @@ bool ChainStore::route(const std::function<bool()>& call, const char* done, cons
 
 bool ChainStore::setBranch(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainBranch(toString(side), afterBlockId); },
-               "Chains branched. The effects up to this one now feed both chains.",
-               "Could not branch here. Branching requires Stereo mode and unbranched chains.");
+               "Parallel path added. The selected channel now feeds two paths.",
+               "Could not split here. Select a channel with no existing parallel split.");
 }
 
-bool ChainStore::clearBranch() {
-  return route([&] { return backend_.clearChainBranch(); },
-               "Branch removed. The shared effects went back to their chain.", "Could not remove branch.");
+bool ChainStore::clearBranch(ChainSide home) {
+  return route([&] { return backend_.clearChainBranch(toString(home)); },
+               "Branch removed. Its effects went back to the source chain.", "Could not remove branch.");
 }
 
 bool ChainStore::setMerge(ChainSide side, const std::string& afterBlockId) {
   return route([&] { return backend_.setChainMerge(toString(side), afterBlockId); },
-               "Chains merged. The effects after this one are now shared by both chains.",
-               "Could not merge here. Merging requires Stereo mode and unmerged chains.");
+               "Merge added. The following effects now process the combined signal.",
+               "Could not merge here. Choose a valid point on the signal chain.");
 }
 
-bool ChainStore::clearMerge() {
-  return route([&] { return backend_.clearChainMerge(); },
-               "Merge removed. The shared effects went back to their chain.", "Could not remove merge.");
+bool ChainStore::clearMerge(ChainSide home) {
+  return route([&] { return backend_.clearChainMerge(toString(home)); },
+               "Merge removed. Its suffix went back to its source path.", "Could not remove merge.");
+}
+
+void ChainStore::setBranchBalance(double balance, ChainSide home) {
+  backend_.setChainBranchBalance(static_cast<float>(balance), toString(home));
+}
+void ChainStore::setMergeBalance(double balance, ChainSide home) {
+  backend_.setChainMergeBalance(static_cast<float>(balance), toString(home));
 }
 
 void ChainStore::setBlockParam(const std::string& blockId, const juce::String& param, double value) {

@@ -34,12 +34,11 @@ void MainScreen::syncMeters() {
   // is on (stereo mode, mono-mode spread, dual mono's two voices, or an IR
   // running in stereo) AND the rig can reproduce it (dualMonoActive and
   // stereoIrActive already imply that).
-  // Merged chains stay two-sided unless the merge sums them (an amp after
-  // it): then one bar, unless a stereo IR in the tail images the sum again
-  // (stereoIrActive).
+  // A merge joins Main and Parallel within each source channel. It does not
+  // collapse the independent Left and Right chains into mono.
   const auto image = outputImage(chain, spreadEnabled_.boolValue());
-  const bool stereoChains =
-      image == OutputImage::twoChains && chain.stereoOutput && !(chain.merge && chain.merge->mono);
+  const bool globalMergeMono = chain.merge && chain.merge->global && chain.merge->mono;
+  const bool stereoChains = image == OutputImage::twoChains && chain.stereoOutput && !globalMergeMono;
   outputMeter_.setStereo(stereoChains || image == OutputImage::spread || image == OutputImage::spreadPre ||
                          image == OutputImage::twoVoices || chain.stereoIrActive);
 }

@@ -91,9 +91,11 @@ public:
   /** Lag search half-window: what the Offset knob can express. */
   static constexpr float kMaxLagMs = StereoOffsetParams::kMaxOffsetMs;
 
-  /** Builds the sweep and sizes the capture for this rate. Any measurement
-      in flight is dropped (a rate change invalidates the capture anyway). */
-  void prepare(double sampleRate);
+  /** Builds the probe and capture buffers at the chain-processing rate.
+      The output mute runs after the chain boundary at the host rate, so its
+      ramp uses outputSampleRate (defaults to sampleRate for standalone tests).
+      Any measurement in flight is dropped by a prepare. */
+  void prepare(double sampleRate, double outputSampleRate = 0.0);
 
   void arm();     // message thread: start the fade-out -> probe sequence
   void cancel();  // any state; the output ramps back if it was down
@@ -147,7 +149,8 @@ private:
   void buildSweep();
   void setState(State s) { stateFlag.store(static_cast<int>(s), std::memory_order_release); }
 
-  double sampleRate = 48000.0;
+  double sampleRate = 48000.0;       // probe and captured chain-output rate
+  double outputSampleRate = 48000.0;  // post-chain output-mute rate
   int sweepSamples = 0;
   int capacity = 0;  // sweepSamples + tail
 
