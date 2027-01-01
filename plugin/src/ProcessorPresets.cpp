@@ -1143,7 +1143,11 @@ void TONE3000Processor::presetsImported() {
 }
 
 bool TONE3000Processor::isChainAtDefault() const {
-  if (activePresetId.isNotEmpty() || stereoEnabled.load() || isSpreadPre())
+  // A route graph is part of the rig even when every tone has since been
+  // removed. Without these flags the New/Clean action could be disabled or
+  // return early while split/merge junctions were still active.
+  if (activePresetId.isNotEmpty() || activeQuickSlot > 0 || stereoEnabled.load() || isSpreadPre() ||
+      chainBranch.active || chainBranchRight.active || chainMerge.active || chainMergeRight.active)
     return false;
   for (const auto& l : lanes)
     for (const auto& b : l)
