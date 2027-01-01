@@ -555,6 +555,15 @@ void ChainView::resized() {
 // middle line between them. A branch or merge point is the junction gap
 // between a shared lane and the chains, where their rails meet.
 void ChainView::layoutColumn() {
+  // The column painter draws every junction that has an x-coordinate,
+  // independently of whether its lane or dot is visible. Clear all four
+  // points first: a Right-side route may become hidden when a preset switches
+  // from stereo to mono, so its layoutRoute() is not called to clear itself.
+  for (const auto home : {ChainSide::left, ChainSide::right}) {
+    branchPoint(home).x.reset();
+    mergePoint(home).x.reset();
+  }
+
   const int tileSizePx = tileSize();
   const int junction = gallery::kJunctionGap;
   const auto& state = services_.chain.state();
